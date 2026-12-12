@@ -49,10 +49,10 @@ model, lalu membuat motion yang halus dan ter-grounding pada rig itu.
 
 Tiga prinsip yang tidak boleh dilanggar sepanjang pipeline ini:
 
-1. **LLM tidak pernah memegang ID param mentah.** Dia bicara dalam kosakata
-   semantik hasil approve user (§3 MOTION-SYSTEM-SPEC tetap berlaku);
-   resolusi label → ID param + range dilakukan **kode** (role mapping /
-   compiler) dari rig report.
+1. **LLM memilih target dari kosakata terbatas.** Planner bisa memilih role
+   kanonik atau ID param tambahan yang disetujui user dan dikirim dalam
+   `probeParams`. Parser memeriksa daftar target dan compiler menentukan
+   nilai dari rig. Batasnya ada di MOTION-SYSTEM-SPEC §3 dan §17c.
 2. **Compiler bekerja dari field terstruktur, bukan teks bebas.** Notes
    berupa kalimat ("membuka kelopak mata kiri") terlalu lemah untuk memutuskan
    arah dan tanda — resolver membaca `sign`, `side`, `region`, dll.; teks hanya

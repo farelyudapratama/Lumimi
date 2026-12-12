@@ -24,13 +24,13 @@ mood dari webcam, dan punya mode dasar `stage` plus 3 mode (VTuber, Assistant,
 Pet). Backend **Rust** (`core/`, axum HTTP loopback) di-host **in-process di dalam
 shell Tauri** (`agent-shell/`): produk = **satu exe satu proses** (`Lumimi.exe`;
 dobel-klik menyalakan server dan jendela sekaligus). Inti logika **TypeScript**
-(`src/`) di-bundle ke `static/js/bundle.js`, `static/js/live2d-view.mjs`, dan
-`static/js/i18n.js`; driver karakter dan UI di `static/js/app.js` (dijaga guard).
+(`src/`) dibundel menjadi lima entry frontend (lihat peta kode). Driver
+panggung utama dan sebagian UI ada di `static/js/app.js` (dijaga guard).
 **Bun = alat build/dev saja** (bundle, test, tsc), bukan runtime. Renderer satu
 jalur: **Pixi 8 + Cubism SDK Framework 5-r.5** (teruji dengan Core 6.0.1) di
 `src/live2d/view/`; stack lama (Pixi 6 + pixi-live2d) sudah dipensiunkan.
 
-Produk ini juga membawa **agent-nya sendiri** sebagai fitur (loop, 29 tool,
+Produk ini juga membawa **Agent** sebagai fitur (loop, registry tool,
 dan permission gate di `core/src/agent/`). Jangan tertukar: itu kode produk, bukan instruksi untukmu.
 
 ## Urutan baca wajib (mengikat)
@@ -50,11 +50,11 @@ dan permission gate di `core/src/agent/`). Jangan tertukar: itu kode produk, buk
 
 ```bash
 bun run build          # WAJIB sebelum run: static/js/bundle.js di-gitignore
-bun run test           # SEMUA TS: 647 unit (bun, 41 file, scope test/) + 338 guard (6 suite)
+bun run test           # unit TS di test/ dan guard legacy
 bun run test:unit      # hanya unit test TS
 bun run test:guards    # hanya guard legacy
 bunx tsc --noEmit      # type-check (harus bersih)
-cargo test --workspace # backend Rust (283 test: 275 core + 8 engine), bagian gate
+cargo test --workspace # test workspace Rust, bagian gate
 ```
 
 **Selesai** = build bersih + `tsc` bersih + `bun run test` hijau + `cargo test
@@ -87,12 +87,12 @@ Jebakan yang harus diingat:
   jadi rilis dapat TTS SuperTonic tapi bukan STT Whisper native (STT mode `browser` tetap
   jalan). Untuk mengikutkan STT native, tambah flag itu di `src/dist.ts` (mesin build butuh
   cmake + LLVM/libclang).
-- **Versi terpusat di `0.1.0`.** Satu versi produk dipakai di `package.json`,
-  `agent-shell/tauri.conf.json`, dan ketiga `Cargo.toml` (plus fallback di
-  `installer.iss`). `installer.iss` mengambil versi dari `package.json`, exe Tauri
-  dari `tauri.conf.json`, dan `live2d_core::VERSION` (IPC `core_version` + `/api/version`)
-  dari `core/Cargo.toml` lewat `env!("CARGO_PKG_VERSION")`. Saat menaikkan versi, ubah
-  semua tempat itu bersama dan jalankan `cargo update --workspace` untuk `Cargo.lock`.
+- **Versi produk selaras di semua manifest.** Saat menaikkan versi, ubah
+  `package.json`, `agent-shell/tauri.conf.json`, `Cargo.toml` ketiga crate, dan
+  fallback `APP_VERSION` di `installer.iss`. Skrip dist meneruskan versi dari
+  `package.json` ke ISCC. IPC `core_version` dan `/api/version` melaporkan versi
+  crate core lewat `CARGO_PKG_VERSION`. Perbarui `Cargo.lock` dengan
+  `cargo update --workspace`.
 - **Trace rilis = tag + changelog.** Angka manifest saja bukan trace. Setiap rilis
   ditandai annotated tag `v<semver>` dan punya entri di [`CHANGELOG.md`](CHANGELOG.md);
   ketiganya (bump versi, entri changelog, tag) dibuat pada commit yang sama.
@@ -112,21 +112,23 @@ Jebakan yang harus diingat:
    tulisan user); `paramGroups` ≠ `presets`, dua struktur, jangan digabung;
    benturan nama gerak dicegah saat **simpan**; angka hanya dari engine (LLM tidak
    pernah boleh mengirim range). → [`docs/SHEET-SYSTEM.md`](docs/SHEET-SYSTEM.md)
-3. **Motion.** Satu pipeline: LLM hanya memilih id semantik plus properti tingkat
-   tinggi, **tidak** boleh menyentuh id param Live2D langsung; `motion-dsl`
-   satu-satunya sanitize; runtime satu-satunya pemutar (priority + blend + watchdog
-   rAF). → [`docs/MOTION-SYSTEM-SPEC.md`](docs/MOTION-SYSTEM-SPEC.md)
-4. **Mode.** Satu mode aktif; `POST /api/mode` satu-satunya pintu; pindah mode
-   berarti **teardown dulu** runtime lama (interval/WS/feed/riwayat, client dan
-   server) sebelum menyalakan yang baru; mode non-aktif tidak diproses sama sekali.
+3. **Motion.** LLM chat memilih id semantik dan properti tingkat tinggi.
+   Planner Motion Studio boleh memilih role kanonik atau param ekstra dari
+   daftar persetujuan user. Compiler menentukan nilai dari rig, `motion-dsl`
+   menjadi gerbang sanitize dan runtime menangani prioritas, blend, serta
+   watchdog rAF. → [`docs/MOTION-SYSTEM-SPEC.md`](docs/MOTION-SYSTEM-SPEC.md)
+4. **Mode.** Satu mode aktif di core. Pindah panel melepas lifecycle UI lama
+   dan menghentikan speech panggung. HTTP `POST /api/mode` dan IPC `set_mode`
+   memakai fungsi core yang sama. VTuber berhenti saat mode ditinggalkan.
+   Runtime Assistant dan overlay Pet punya kontrol siklus hidup sendiri.
    → [`docs/MODES.md`](docs/MODES.md)
 5. **Keamanan & privasi.** `data/config.json` tidak pernah disajikan via HTTP;
    bind loopback default; batas body per endpoint; guard path traversal; **frame
    webcam TIDAK PERNAH di-upload** (inferensi kamera 100% lokal, aturan tak
-   berubah). **Audio mic** (revisi 2026-09-21): default STT provider `local` =
-   whisper in-process di server Rust **loopback 127.0.0.1** (proses lokal, bukan
-   jaringan); provider `browser` = 100% dalam tab; provider cloud HANYA bila user
-   memilihnya sadar. Cloud tak pernah default.
+   berubah). **Audio mic.** STT `auto` di panggung memakai Whisper in-process
+   lewat loopback ketika tersedia, dengan fallback inferensi browser. Pet
+   mengirim WAV ke `/api/stt` dan `auto` di server memakai native. Provider
+   cloud hanya dipakai bila user memilihnya secara sadar.
 
 ## Aturan kerja
 
@@ -164,8 +166,9 @@ Jebakan yang harus diingat:
 
 ## Jebakan yang sering terjadi
 
-- Lupa `bun run build` → `bundle.js` dan `live2d-view.mjs` tidak ada (dua-duanya
-  di-gitignore) → chat **dan panggung** mati (agent degrade gracefully, bukan crash).
+- Jalankan `bun run build` sebelum dev atau build shell. Bundel frontend dan
+  Cubism Core hasil setup diabaikan Git. Tanpa bundel, Chat, panggung, atau
+  Pet dapat kehilangan fungsinya.
 - Hardcode `127.0.0.1:8310` → pakai `location.origin` (frontend) atau `appRoot()`
   (`src/shared/paths.ts`, akar app dev vs exe compile).
 - Menulis angka literal ke param role (bypass skala) → gagal senyap, karakter datar;
@@ -222,13 +225,10 @@ core/                        backend Rust (axum, loopback), SATU-SATUNYA backend
 static/harness-motion.html   halaman harness render critic visual (juga
 src/client/harness/          entry build ke-4 harness-motion.mjs) — capture
                              sinkron canvas.toDataURL, tanpa rAF/kompositor
-agent-shell/                 SATU exe SATU proses: host server Rust in-process
-                             (`ensure_server`) + 6 command IPC (core_version,
-                             server_port, pet_model, get_mode, set_mode,
-                             import_model_dialog)
-src/client/transport/        seam transport: HTTP (apiBase/apiUrl/apiFetch/getJson/
-                             postJson) + helper IPC per-domain (modeGet/modeSet/
-                             coreVersion/modelImportDialog/initLoopback)
+agent-shell/                 shell Tauri: Axum in-process, command IPC, jendela
+                             utama dan Pet, serta event kursor native
+src/client/transport/        HTTP (apiBase/apiUrl/apiFetch/getJson/postJson),
+                             helper IPC mode/versi/impor, discovery loopback
 src/shared/                  types, config, llm-client (role routing)
 src/client/animation/        easing, motion-dsl, motion-io (dua arah .motion3.json),
                              motion-registry, motion-runtime, motion-compiler
@@ -239,12 +239,15 @@ src/client/engine/           motion-taxonomy (klasifikasi klip .motion3.json),
                              native-clips (daftar per-file + alias rename),
                              role-mapping (inferensi role), native-expressions
 src/client/agent/            brain + directive-parser → window.__agent
-src/client/agent/panel/      panel agent (remake ala ZCode): stream/transcript/
-                             actor/view/panel/diff/md/registry → window.__agentPanel
+src/client/agent/panel/      Workbench: workbench/workbench-view/workbench-model,
+                             stream, transcript, actor, diff, md, registry
+                             → window.__agentPanel
 src/client/browser/          control plane browser preview/CDP → window.__browserPanel
 src/client/shell/            rail projek shell (sesi & project) → window.__shellProjek
 src/client/i18n/             core i18n zero-dep + kamus id/en
-src/build.ts                 bundle-entry → static/js/bundle.js (IIFE)
+src/client/pet/              interaksi kursor, reaksi, doze, chat suara Pet
+src/build.ts                 keluaran ke static/js/: bundle.js, i18n.js,
+                             live2d-view.mjs, harness-motion.mjs, pet.js
 src/dist.ts                  bun run dist, rakit dist/Lumimi/ (exe + static)
 src/cli/agent.ts             bun run agent, REPL Assistant di terminal
 src/live2d/                  renderer satu jalur: Pixi 8 + Cubism 5-r.5 (teruji Core 6.0.1)
@@ -270,7 +273,7 @@ data/                        data user, TIDAK di-commit
 - ❌ Menambah regex/id khusus satu model (begitulah 7 pola khusus Ichika dulu
   menyusup).
 - ❌ Menggabungkan `paramGroups` dan `presets` jadi satu.
-- ❌ Melewatkan teardown saat pindah mode.
+- ❌ Melewatkan teardown UI saat pindah panel atau meninggalkan feed VTuber aktif.
 - ❌ Mengirim frame webcam ke server/provider mana pun (tetap mutlak).
 - ❌ Mengirim audio mic ke **cloud** sebagai default; loopback lokal (whisper
   in-process di core) boleh, cloud HANYA bila user memilih provider cloud sadar.

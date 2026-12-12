@@ -15,7 +15,7 @@ src/client/animation/motion-runtime.ts    Satu-satunya pemutar animasi (schedule
 src/client/animation/motion-compiler.ts   Beat storyboard → keyframe deterministik (§17c)
 src/client/animation/motion-critic.ts     Critic numerik read-only: skor + temuan (§17c)
 src/client/animation/motion-probe.ts      Metrik diff piksel probe (logika murni, §17d)
-src/client/engine/motion-taxonomy.ts      Klasifikasi klip .motion3.json (dipakai server & bundle)
+src/client/engine/motion-taxonomy.ts      Klasifikasi klip .motion3.json di frontend (padanan Rust: core/src/motion_taxonomy.rs)
 src/client/engine/native-clips.ts         Daftar klip native per-file + overlay alias rename
 src/client/engine/role-mapping.ts         Inferensi role → parameter id milik model
 src/client/agent/brain.ts                 AI Motion Director (prompt, directive, arbitrase)
@@ -52,9 +52,13 @@ Semuanya tampak sama bagi LLM:
 motion ID · description · tags · emotion compatibility · duration · intensity range · availability
 ```
 
-# 3. Jangan expose parameter mentah ke LLM
+# 3. Batas target yang boleh dipilih LLM
 
-❌ `{"ParamAngleX": -12, ...}` — ✅ `{"type":"motion","id":"think","intensity":0.7}`
+Di percakapan, LLM memilih aksi semantik seperti
+`{"type":"motion","id":"think","intensity":0.7}`. Di Motion Studio, planner
+beat juga boleh memilih param tambahan dari daftar yang disetujui user
+(§17c–17d). Compiler menentukan nilai dalam range rig. ID arbitrer dan
+nilai absolut bebas berada di luar kontrak LLM.
 
 Layer semantik memakai nama field kanonik. Kosakata v1: `ax ay ex ey bodyX
 bodyY bodyZ mouthForm`; **diperluas 2026-09-29** (field ekspresi, semua role

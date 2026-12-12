@@ -1,13 +1,19 @@
-# Catatan: Cubism 5.3 (SDK Web 5-r.5 / Core 6.0.1) + PixiJS 8 (Pendahuluan → Fase 2 terkunci)
+# Arsip spike Cubism 5.3 dan PixiJS 8
 
-> Wajib sebelum Fase 0. SDK diunduh dari situs resmi Live2D
+> Catatan riset pra-migrasi. Renderer saat ini ada di
+> [`src/live2d/view/`](../../src/live2d/view) dan
+> [`Live2DRenderer.ts`](../../src/live2d/Live2DRenderer.ts). Core 6.0.1 di
+> bawah adalah versi yang diuji. `setup:core` mengambil Core dari CDN
+> bila file lokal belum tersedia.
+>
+> SDK diunduh dari situs resmi Live2D
 > (`CubismSdkForWeb-5-r.5.zip`) dan diekstrak ke direktori temp lokal.
 > Tidak ada kode aplikasi yang diubah di fase ini; hanya riset + spike terisolasi.
 > Fase 2 (2026-09-18): versi di atas dikunci sebagai target.
 > (Catatan historis: hack `patchCubismCore` + stack Pixi 6 sudah DIHAPUS total
 > pasca-migrasi — tidak ada MOC-version-hack di kode sekarang.)
 
-## 1. Versi yang dipakai + alasan
+## 1. Versi yang dipakai pada spike
 
 | Komponen | Versi pasti | Sumber verifikasi |
 |---|---|---|
@@ -41,7 +47,7 @@ Alasan: 5-r.5 adalah tag stabil terbaru (rilis 2026-04-02, post-R5 beta3). Core 
 - **Ticker callback**: `(ticker) => ticker.deltaTime` (bukan `dt` langsung).
 - **Wajib cek**: `Bundle` + `Extensions` system; `Culler`/`CullerPlugin` opsional.
 
-## 3. Adapter yang akan dipakai (keputusan)
+## 3. Desain adapter yang diuji pada spike
 
 **Tidak memakai `pixi-live2d-display@0.4.0` (Pixi 6 only, issue Pixi 8 belum ada solusi upstream). Tidak memakai fork pihak ketiga sebagai ketergantungan langsung.**
 

@@ -14,41 +14,43 @@ pergi dia tetap melakukan sesuatu: bergumam sendiri, menyapa saat kamu kembali. 
 
 ## Apa yang bikin Lumimi berbeda
 
-**Model Live2D apa pun jadi.** Punya file `.model3.json` Cubism 4 atau 5? Impor foldernya,
-Lumimi yang cari tahu kemampuan modelmu sendiri. Tidak ada penyetelan per model, tidak ada
-daftar nama yang didukung.
+**Impor model Live2D sendiri.** Pilih folder model Cubism 4 atau 5 yang
+berisi `.model3.json`, atau impor ZIP. Lumimi mendeteksi ekspresi dan gerak
+yang tersedia. Kemampuan karakter mengikuti aset dan parameter pada rig.
 
 **Aktingnya ikut isi obrolan.** Jawabannya bukan teks datar. Kalau dia bilang senang, badannya
 ikut senang; kalau malu, tatapannya kabur. Kamu bisa atur seberapa ekspresif dia per sendi.
 
-**Dia benar-benar bisa bertindak.** Selain jadi teman ngobrol, Lumimi punya mode asisten yang
-boleh membaca file, mencari kode, sampai menjalankan perintah di komputermu. Yang bersifat
-mengubah selalu minta izinmu dulu lewat kartu persetujuan, dan setiap langkah bisa dibatalkan.
+**Kerja bersama Assistant.** Ia bisa membaca file, mencari kode, dan
+menjalankan perintah di folder kerja. Panel meminta persetujuan untuk tool
+mutasi kecuali tindakan itu sudah diizinkan untuk sesi tersebut. Tab Review
+bisa memulihkan snapshot perubahan dari tool file yang didukung selama
+runtime masih hidup.
 
-**Suaranya lokal.** Dia bicara lewat mesin suara bawaan yang jalan di prosesmu sendiri, dan
-mendengar lewat pengenalan suara yang sama-sama lokal. Tidak ada butuh langganan cloud khusus
-buat bisa diajak ngobrol pakai suara.
+**Ngobrol pakai suara.** SuperTonic berjalan lokal setelah modelnya dipasang.
+Mic di Chat bisa memakai pengenalan suara lokal di browser, atau Whisper
+native pada build yang mengaktifkan fiturnya. Provider suara cloud bisa
+dipilih melalui pengaturan. Deteksi mood lewat webcam memproses frame di
+perangkatmu.
 
-**Kameramu tetap milikmu.** Deteksi mood dari webcam dihitung sepenuhnya di browser. Frame
-kamera dan suara mic tidak pernah dikirim ke mana pun.
+## Pilih mode
 
-## Tiga cara pakai
-
-- **AI VTuber.** Sambungkan ke chat Twitch atau YouTube Live, dan Lumimi jadi pembawa acara
-  yang membaca komentar dan membalas sambil akting. Ada overlay untuk OBS.
-- **Asisten.** Panel kerja ala agentic: dia menyusun rencana, memakai tool, dan melaporkan
-  hasilnya. Kamu mengawasi dan menyetujui langkah yang berisiko.
-- **Desktop pet.** Jendela transparan yang selalu di atas. Dia cuma
-  duduk manis di pojok layar.
-
-Satu aplikasi, pindah peran cukup sekali klik, tanpa restart.
+- **Chat.** Ngobrol lewat teks atau push-to-talk, dengan ekspresi dan gerak di
+  panggung Live2D. Isyarat kehadiran dan mood bisa memicu reaksi saat idle.
+- **AI VTuber.** Balas chat Twitch atau YouTube Live sambil berakting. Ada
+  overlay OBS dan filter komentar penonton.
+- **Assistant.** Kirim tugas, periksa rencana, dan setujui tindakan tool dari
+  Workbench.
+- **Desktop Pet.** Karakter melayang di jendela transparan yang selalu di atas,
+  bereaksi terhadap kursor dan sentuhan, dan bisa diajak bicara dengan
+  konfigurasi suara yang sesuai.
 
 ## Cara kerjanya
 
-Semua hidup di **satu file aplikasi**: panggung Live2D dan server otaknya dalam satu proses,
-tanpa instal runtime lain. Server itu menghubungkan tiga hal: model Live2D pilihanmu, provider
-AI yang kamu tentukan sendiri (OpenAI-compatible, Gemini, Anthropic, Groq), dan perangkat
-kamu: keyboard, mic, kamera. Koneksi keluar cuma ke tempat yang kamu izinkan.
+Aplikasi Windows menggabungkan shell Tauri, frontend Live2D ter-embed, dan
+backend Rust di `Lumimi.exe`. Chat memakai koneksi AI yang kamu konfigurasi.
+Di **Pengaturan → AI**, tetapkan role seperti chat dan Assistant ke setiap
+koneksi, atau kosongkan daftar role untuk menjadikannya kandidat umum.
 
 ```mermaid
 flowchart LR
@@ -64,8 +66,9 @@ flowchart LR
     LUMI --> LIVE
 ```
 
-Pengaturan, model, sheet, dan motion-mu tersimpan di folder `data/` milikmu. Pindah
-komputer? Copy foldernya, selesai.
+Pengaturan, model, sheet, dan motion tersimpan di `data/`. Jika pindah mesin,
+salin juga `.agent-memory/` bila kamu memakai memori Assistant dan pulihkan
+model suara native yang sudah dipasang.
 
 ## Dapatkan Lumimi
 
@@ -74,13 +77,16 @@ sekali, lalu pakai atau bagikan hasilnya.
 
 ```bash
 bun install
-bun run build          # siapkan aset + bundle aplikasi
-bun run dist           # hasil: folder portable di dist/ + installer opsional
+bun run setup:core
+bun run dist
 ```
 
-`bun run dist` menghasilkan folder portable berisi satu `Lumimi.exe` plus installer
-per-user tanpa admin bila Inno Setup 6 terpasang. Aplikasi butuh WebView2, yang
-biasanya sudah ada di Windows 10/11.
+`bun run dist` menghasilkan `dist/Lumimi/` berisi `Lumimi.exe` dan aset
+`static/`. Jika Inno Setup 6 terpasang, skrip juga menghasilkan installer
+per-user `dist/Lumimi-Setup.exe`. Aplikasi memerlukan WebView2. Taruh folder
+portable di lokasi yang bisa ditulis karena data disimpan di samping
+executable. Build paket menyertakan dukungan SuperTonic. Whisper native
+memerlukan fitur Cargo `engine-stt` dan unduhan model terpisah.
 
 ## Jalankan dari source
 
@@ -97,11 +103,13 @@ lisensinya sendiri, tidak ikut di-commit).
 
 ## Privasi, garis besarnya
 
-- Semua koneksi default terikat ke loopback; tidak ada port yang terbuka ke jaringan.
-- Frame webcam tidak pernah di-upload; deteksinya jalan lokal.
-- Suara mic diproses lokal; layanan cloud cuma dipakai kalau kamu memilihnya sendiri.
-- API key-mu tersimpan lokal dan tidak pernah disajikan lewat HTTP.
-- Langkah asisten yang mengubah file atau menjalankan perintah selalu butuh persetujuan.
+- Server HTTP Lumimi bind ke loopback secara default.
+- Deteksi mood berjalan lokal dan menyimpan frame webcam di perangkat.
+- Audio mic dikirim ke endpoint cloud hanya jika kamu memilih provider STT
+  cloud. Teks chat dan konteks untuk menghasilkan balasan dikirim ke koneksi
+  AI yang dikonfigurasi.
+- API key disimpan di konfigurasi lokal. API pengaturan mengembalikan key
+  dalam bentuk tersamar.
 
 ## Lisensi
 

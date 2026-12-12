@@ -1,9 +1,10 @@
 # AGENT-HARNESS.md — Desain & matriks fitur (hasil riset 2026-10-11)
 
 > Dokumen desain untuk harness agent di `core/src/agent/`. Bukan dokumen aturan
-> mengikat seperti SHEET-SYSTEM/MODES — ini peta keputusan + matriks use case,
-> supaya perubahan berikutnya punya acuan "kenapa begini". Kode yang benar tetap
-> menang bila bertentangan.
+> mengikat seperti SHEET-SYSTEM atau MODES. Bagian riset dan uji live di
+> bawah mencatat sesi 2026-10-11. Lihat
+> [runtime Assistant saat ini](MODES.md#ai-assistant)
+> untuk siklus tugas, izin, dan alur event.
 
 ## 1. Sumber riset (2026-10-11)
 
@@ -45,7 +46,7 @@
 
 | Use case | Fitur kunci yang dilibatkan |
 |---|---|
-| Tanya-jawab singkat | tanpa tool (aturan 1), streaming chat SSE |
+| Tanya-jawab singkat | jawaban langsung tanpa tool, keluaran Assistant via SSE saat hasil tersedia |
 | Riset web / berita | browser_open→navigate→inspect(+tabs)→click/type, captcha & login human-in-the-loop |
 | Coding multi-file | update_plan + approval gate plan, write/edit (read-back), run_command (test), git_diff, verifikasi aturan 13 |
 | Debugging | search_code, read_file, run_command, run_history (jejak percobaan sebelumnya) |
@@ -78,5 +79,5 @@
 - Frame webcam TIDAK pernah di-upload; audio mic cloud hanya dengan persetujuan
   sadar (aturan berlaku juga ke semua fitur baru).
 - Panel membaca observability via HTTP `/api/assistant/runs` (mengikuti pola
-  bridge assistant yang ada); migrasi IPC per-domain menyusul sesuai aturan
-  ARSITEKTUR-TAURI-RUST.
+  bridge Assistant). Aturan untuk perubahan transport ada di
+  [ARCHITECTURE-TAURI-RUST.md](ARCHITECTURE-TAURI-RUST.md).

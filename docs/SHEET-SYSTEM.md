@@ -56,9 +56,9 @@ kelihatan seperti pembersihan. Semuanya punya alasan, bukan selera.
    registry (klip native model / motion user / preset `gerak`). Semua value preset di-clamp ke range
    terukur saat apply (`applyPreset()`), jadi file sheet pun tidak dipercaya.
 
-## Skema sheet v4
+## Skema sheet v5
 
-Migrasi non-destruktif v0→v4 di `migrateSheet()` (`static/js/app.js`).
+Migrasi non-destruktif v0→v5 di `migrateSheet()` (`static/js/app.js`).
 
 ```
 v0  legacy tanpa versi
@@ -100,14 +100,20 @@ lama (`sheets/*.json` dari arsip) kompatibel: cukup copy ke `data/sheets/`.
 | `loadCharacterSheet()` | baca + migrasi dari localStorage |
 | `deleteUserPreset(category, name)` | hapus satu preset user |
 | `applyAISuggestion(category, name)` | promosikan satu entri `.ai` → `.user` (butuh klik user) |
-| `triggerAIParamClassification()` | tulis `paramGroups.ai`, tidak menimpa heuristik |
+| `classifyParams()` (`triggerAIParamClassification` di app.js) | tulis `paramGroups.ai`, tidak menimpa heuristik |
 | `approveProbeParams(entries)` | satu pintu promosi hasil probe panel → `probeApprovals.user` (+ label kategori `paramGroups.user`); sekalian re-apply override role ke runtime (`applyRoleOverrides`) |
 | `removeProbeApproval(paramId)` / `getProbeApprovals()` | hapus / baca kembali entri approve |
 | `roleOverridesFromSheet(sheet)` | ekstrak `{role: paramId}` dari entri ber-role — tier 0 `mapRoles` (di atas grup resmi; `USER_AUTHORED_FIELDS` menjaga kekalnya) |
 
-Endpoint analisa: `POST /api/model/analyze-sheet` lewat `llmWithFallback()`
-(`src/shared/llm-client.ts`). Nol kebocoran `min`/`max`/`def`/`steps` ke LLM,
-dedupe terhadap `existingNames`, params kosong → 200 + warning (bukan 500).
+Core melayani `POST /api/model/classify-params` untuk label grup dan
+`POST /api/model/analyze-sheet` untuk saran preset. Keduanya berada di
+[`core/src/sheet_ai.rs`](../core/src/sheet_ai.rs) dan memakai
+`llm::llm_for_role` dengan role `sheet`. Prompt preset membawa identitas, label,
+dan `min`/`max`/`def` yang diukur dari model. Model bahasa boleh
+mengusulkan nilai pose, sedangkan range, default, dan steps dilarang
+dalam jawaban. Core memvalidasi target dan nilai usulan serta melakukan
+deduplikasi terhadap `existingNames`. Daftar parameter kosong
+menghasilkan respons sukses dengan warning.
 
 ## Adopsi `.exp3` yatim
 
@@ -124,7 +130,7 @@ Dua bagian:
 | Bagian | Apa |
 |---|---|
 | `GET /api/model/expressions?name=X` (`core/src/expressions.rs`) | Menyusuri folder model di `data/model/`, melaporkan setiap `.exp3` dengan `File` **relatif terhadap direktori `model3.json`** (itu yang di-resolve loader), plus flag `declared` per file dan `orphanCount` |
-| `buildModelSettings()` (`static/js/app.js`) | Menggabungkan hanya yang **belum** terdaftar ke salinan **in-memory** manifest, lalu menyerahkan objek itu ke `Live2DModel.from()` alih-alih string URL |
+| `buildModelSettings()` (`static/js/app.js`) | Menggabungkan hanya yang **belum** terdaftar ke salinan **in-memory** manifest, lalu meneruskannya ke `window.__live2dView.loadModel(modelUrl, settings)` |
 
 Aturan yang wajib dipertahankan:
 
@@ -149,14 +155,16 @@ expression file(s) for <model>`.
 
 ## Keputusan agen reaktif yang terkunci
 
-- **Kamera opt-in, default MATI.** Inferensi 100% lokal di browser
-  (transformers.js); frame webcam tidak pernah di-upload ke server mana pun.
-- **STT (🎤) push-to-talk, filosofi yang sama.** Inferensi 100% lokal
-  (Whisper via transformers.js); audio tidak pernah di-upload. Tidak ada
-  perekam latar, dan memulai rekam **ditolak saat karakter bicara TTS**
-  (anti-echo — kalau tidak, karakter mentranskripsi suaranya sendiri).
-  Integrasi nol perubahan `app.js`: `#btn-mic`, guard `state.talking` via
-  `window.__l2dDebug`, kirim lewat klik `#btn-bubble`.
+- **Kamera opt-in, default mati.** Inferensi berjalan lokal di browser
+  melalui transformers.js. Frame webcam tetap di perangkat.
+- **STT push-to-talk.** Panggung memakai `static/js/voice-input.js` dan tombol
+  `#btn-mic`. Pilihan `auto` atau `local` memakai Whisper melalui loopback
+  jika build dan model native tersedia, lalu jatuh ke Whisper dalam browser
+  jika belum siap. Mode `browser` selalu memakai inferensi dalam tab.
+  Provider cloud memerlukan pilihan eksplisit. Rekaman ditolak saat TTS
+  sedang bermain. Transkrip mengisi composer atau langsung dikirim jika
+  auto-send aktif. Jalur Pet dijelaskan di [MODES.md](MODES.md#desktop-pet).
+
 - **Ekspresi wajah user = INPUT mood**, bukan untuk dicermin balik tiap frame.
   Mood adalah gabungan kamera + teks ketikan.
 - **Presence punya satu hub.** Dua produsen (modul webcam `static/js/camera-presence.js`,
@@ -177,22 +185,21 @@ State runtime bisa dibaca lewat `window.__agent._reactiveState()`.
 ## Test
 
 ```bash
-bun run test          # unit test TS + guard legacy (termasuk sheet schema v4: 220 assertion)
+bun run test          # unit test TS dan guard legacy (termasuk migrasi sheet)
 bun run test:guards   # hanya guard legacy
 ```
 
-Guard schema v4 (`test/legacy/test-fase1-sheet-schema.js`)
+Guard sheet (`test/legacy/test-fase1-sheet-schema.js`)
 mengekstrak `migrateSheet()` dll. langsung dari `static/js/app.js` via `vm` —
 menguji fungsi **asli** yang jalan di aplikasi, bukan salinan, jadi perubahan
 `migrateSheet` yang melanggar kontrak langsung memerah.
 
 ## Utang teknis / catatan
 
-- **`motionGroups` kosong di kedua model bundled** dan hanya ada 1 file
-  `.motion3.json` deklarasi. Sejak 2026-09-27 (tabel `GESTURE_LIBRARY` dihapus),
-  `[GESTURE:]` resolve ke klip native adopsi / preset `gerak` user — bila model
-  tak punya keduanya, director tidak mengiklankan gesture sama sekali dan LLM
-  dilarang mengarang nama. Konsekuensi aset, bukan bug.
+- Ketersediaan `[GESTURE:]` bergantung pada klip native hasil discovery dan
+  preset `gerak` user. Untuk model yang tidak memiliki keduanya, director
+  tidak mengiklankan gesture.
+
 - `config.json` milik user berisi koneksi + apiKey — file itu ada di
   `data/config.json`, **di-gitignore** dan **tidak pernah disajikan** lewat HTTP
   statis (403). Ini data milik user, minta izin dulu sebelum menyentuh.

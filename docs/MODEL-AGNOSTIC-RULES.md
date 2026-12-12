@@ -5,16 +5,15 @@
 > kebetulan ada di `data/model/` sekarang (lumine, 神宫白子). Jangan pernah
 > menyetel parameter spesifik hanya untuk model-model itu.
 >
-> Berlaku untuk SEMUA kode di repo ini, legacy maupun TS. Setiap pelanggaran
-> pada tabel di bawah nyata pernah terjadi — kode yang memicunya masih hidup
-> di `static/js/app.js`, jadi aturan ini jauh dari teoretis.
+> Berlaku untuk driver legacy, TypeScript, dan Rust. Contoh di bawah berasal
+> dari kegagalan historis pada rig yang pernah diuji di repo ini.
 
 ## Kenapa aturan ini ada
 
 Kegagalannya **senyap**. Kalau sebuah fitur mengambil makna dari nama, angka,
 atau urutan yang bebas ditentukan rigger, tidak akan ada error — karakternya
 cuma jadi datar, salah gerak, atau menggerakkan bagian tubuh yang keliru.
-User baru sadar setelah lama memakai. Empat pelanggaran nyata yang pernah ada
+User baru sadar setelah lama memakai. Tujuh pelanggaran nyata yang pernah ada
 di kode ini:
 
 | # | Pelanggaran | Akibat terukur |
@@ -24,7 +23,7 @@ di kode ini:
 | 3 | `mapRoles()` memakai `lipSyncIds[0]` | Urutan grup `model3.json` **arbitrer**. Di lumine indeks 0 = `ParamMouthForm`, jadi `mouthOpenY` beralias ke `mouthForm` → 3 penulis berebut 1 param → **mulut tidak pernah membuka** |
 | 4 | `eyeBlinkIds[0]`/`[1]` diasumsikan L-lalu-R | Rigger yang menulis R dulu akan membuat mata kiri/kanan tertukar |
 | 5 | `ParamHair*` spekulatif di `PARAM_META` | 0/3 cocok di kedua model — murni tebakan |
-| 6 | **Nilai literal ditulis langsung ke param role** (bypass skala) | `pokeParam(eyeLOpen, 0/1)`, `pokeParam(breath, 0..1)`, lip-sync `Math.min(1, …)`, mouth-rest `0`. Kedua model bundled **sama-sama** pakai `eyeOpen` 0..1 dan `angle` ±30 — itulah kenapa bypass ini tak pernah kelihatan |
+| 6 | **Nilai literal ditulis langsung ke param role** (bypass skala) | `pokeParam(eyeLOpen, 0/1)`, `pokeParam(breath, 0..1)`, lip-sync `Math.min(1, …)`, mouth-rest `0`. Kedua model uji **sama-sama** pakai `eyeOpen` 0..1 dan `angle` ±30 — itulah kenapa bypass ini tak pernah kelihatan |
 | 7 | **Kemampuan model dibaca dari manifest saja, bukan dari disk** | `model3.json` lumine mendaftarkan 0 `FileReferences.Expressions` padahal ada 19 `.exp3.json` di folder. `pixi-live2d-display` hanya membuat ExpressionManager kalau `settings.expressions` truthy, jadi 19 aset mati **tanpa error** dan model tampak "tidak punya ekspresi" |
 
 Nomor 3 dan 4 satu spesies dengan 1 dan 2: **mengambil makna dari urutan array
@@ -52,7 +51,13 @@ Begitu juga rig yang `mouthOpen`-nya istirahat di nilai bukan-nol, atau yang
 range kepalanya asimetris (`-10..+40`, netral di `+15`) — mengasumsikan `0`
 sebagai tengah membuat kepalanya miring permanen.
 
-## Tingkatan sumber makna (pakai dari atas)
+## Bukti untuk menyimpulkan makna
+
+Override yang disetujui user di sheet v5 menempati tier 0 pada `mapRoles`
+jika param masih dimiliki model. Pemetaan role memakai kelompok resmi
+sebagai kandidat tanpa mengandalkan urutan, lalu nama kanonik dan label
+yang dapat dikenali. Untuk klasifikasi klip motion, bandingkan bukti di
+bawah dengan mengutamakan kurva.
 
 1. **Kurva `.motion3.json`** — mengukur apa yang klip *benar-benar lakukan*. Paling tepercaya.
 2. **`.cdi3.json` display name** — label asli si rigger (`Param92` → `"生气"`). Ikut di setiap ekspor Cubism dan sering dilupakan.
@@ -73,7 +78,7 @@ sebagai tengah membuat kepalanya miring permanen.
 
 - ✅ **Ukur dari model**, jangan asumsikan dari daftar
 - ✅ Gate setiap penulisan param: `state.modelParams.has(id)` / `sheet.controls`
-- ✅ Invariant eksplisit: `mouthOpenY !== mouthForm` (dicek di `mapRoles`, `static/js/app.js`)
+- ✅ Invariant eksplisit: `mouthOpenY !== mouthForm` (dicek di `src/client/engine/role-mapping.ts`)
 - ✅ Tolak id dari `Groups` yang tidak dimiliki model (metadata bisa basi)
 - ✅ Laporkan provenance, bukan cuma persen: `curveClassified / nameOnly / unclassified`
 - ✅ Kalau melengkapi manifest yang tidak lengkap: **in-memory saja**, jangan tulis
@@ -87,7 +92,7 @@ sebagai tengah membuat kepalanya miring permanen.
 | Role mapping renderer (roleInfo, faktor look/breath, fallback blink) | `src/live2d/RoleController.ts` + `Live2DRenderer.ts` |
 | Tulis parameter dari driver/UI | backend `coreModel` di `src/live2d/view/Live2DView.ts` (SET + ADD, flush order 900) |
 | Pipeline motion (evaluator, sanitize, bounds) | `src/client/animation/motion-dsl.ts` → `static/js/bundle.js` |
-| Klasifikasi klip native (kurva + cdi3 + name-hint) | `src/client/engine/motion-taxonomy.ts` (server & bundle) |
+| Klasifikasi klip native (kurva + cdi3 + name-hint) | `src/client/engine/motion-taxonomy.ts` (frontend) dan `core/src/motion_taxonomy.rs` (server) |
 | Adopsi `.exp3` yatim (discovery) | `core/src/expressions.rs` (`expressions::discover`) → diteruskan ke renderer via `loadModel(path, settings)` |
 
 Aturan model-agnostic berlaku ke SEMUA lokasi itu — termasuk file TS baru: jangan
@@ -105,16 +110,13 @@ sendiri:
 
 ```bash
 bun run test:guards   # hanya guard legacy
-bun run test:unit     # unit test TS (parser, DSL/registry, dispatcher server)
+bun run test:unit     # unit test TS di test/
 bun run test          # keduanya
 ```
 
-`test-role-mapping.js` melakukan **uji invariansi penggantian nama**: rig yang
-sama dideskripsikan dalam kosakata Inggris / Jepang / Mandarin harus me-resolve
-ke *role* yang sama. Ada juga kasus **model opaque** (`m_001`..`m_020`) yang
-harus resolve ke **nol role** — membuktikan tidak ada positif palsu — dan dua
-**guard yang membaca `static/js/app.js` langsung**, sehingga id bernomor tidak
-bisa menyusup balik tanpa memerahkan test.
+Uji invariansi nama tinggal di `test/role-mapping.test.ts`. Kasus nama
+opaque memastikan mapper tidak memberi role tanpa bukti. Guard legacy
+memeriksa driver asli, dan uji taxonomy memeriksa inferensi klip.
 
 Kalau menambah logika yang menyimpulkan makna: jalankan ulang dengan semua nama
 diganti `m_001` / `モーション1` / hash, lalu bandingkan. Kalau distribusi
@@ -122,7 +124,6 @@ hasilnya kolaps, logika itu masih bergantung nama.
 
 ## Catatan sheet
 
-`data/sheets/*.json` adalah **cache hasil scan**, bukan sumber kebenaran. Kalau
-logika role-mapping berubah, sheet lama jadi basi dan menyimpan hasil resolusi
-yang salah. Bagian H `test-role-mapping.js` me-resolve ulang dari daftar param
-dan akan memberi tahu kalau sheet di disk perlu di-scan ulang.
+Bagian hasil inspeksi di `data/sheets/*.json` adalah cache scan. Jika logika
+role-mapping berubah, re-inspeksi model untuk memperbarui hasil resolusi
+sambil mempertahankan field yang disunting user, termasuk override probe.
