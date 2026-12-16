@@ -46,6 +46,37 @@ providers. Webcam mood detection processes frames on your device.
   desktop. It reacts to the cursor and touch, idles on its own, and can chat
   by voice with a compatible speech setup.
 
+## Use the agenda without an API
+
+In **Chat**, type `Note buy coffee`, `Remind me to drink water in 10 minutes`,
+or `Focus 25 minutes`. Type `Agenda` to see your list. Notes and reminders
+stay on this device and work before you install a Live2D model. Reminders
+appear while Lumimi is open. Overdue items return at the next launch.
+Open the agenda to edit dates, repeat on weekdays, snooze, or mark an
+item done. The focus timer pauses spontaneous greetings.
+
+**Settings → AI → Chat and Pet** lets you choose **Agenda only** to stop
+Companion language model calls, **Local AI** for one enabled OpenAI-compatible
+server on this computer, or **Selected connections** for normal routing.
+You can also review, edit or forget memories, set quiet hours and export
+your agenda. Speech recognition, speech synthesis, Assistant and VTuber
+have separate settings.
+
+Chat and Pet share a conversation until you exit the desktop app. Clearing
+Chat resets that conversation and leaves your agenda and saved memories intact.
+
+Open **Agenda → Routines and weekly summary** to schedule a morning or
+evening habit. You can set a daily target and opt into routine suggestions
+in Chat and Pet settings. Suggestions use the last seven days of local
+completion history. You decide whether to save a reminder.
+
+On Windows, **Set up local AI** checks an existing Ollama or llama.cpp
+server. **Windows integration** lets you enable sign-in launch, tray
+reminders and global shortcuts. Press **Ctrl + Alt + N** to save a note
+without opening Chat, or **Ctrl + Alt + L** to type in Chat. With tray mode
+enabled, closing the window keeps Lumimi running. Right-click its tray
+icon and choose **Quit Lumimi** to stop it.
+
 ## How it works
 
 The Windows app combines a Tauri shell, an embedded Live2D frontend, and a

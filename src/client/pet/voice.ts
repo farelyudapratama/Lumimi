@@ -37,45 +37,66 @@ export function createRecorder(opts: { sampleRate?: number } = {}): Recorder {
   let stream: MediaStream | null = null;
   let chunks: Float32Array[] = [];
   let on = false;
+  let generation = 0;
+  let opening = false;
+
+  function release() {
+    stream?.getTracks().forEach((track) => track.stop());
+    stream = null;
+    const previous = ctx;
+    ctx = null;
+    if (previous) void previous.close().catch(() => {});
+    chunks = [];
+  }
 
   return {
     isOn() {
       return on;
     },
     async start(): Promise<void> {
-      if (on) return;
-      chunks = [];
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-      });
-      ctx = new AudioContext({ sampleRate: targetRate });
-      const url = URL.createObjectURL(
-        new Blob([WORKLET_SRC], { type: "application/javascript" }),
-      );
+      if (on || opening) return;
+      opening = true;
+      const own = ++generation;
+      let url = "";
       try {
+        const input = await navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        });
+        // Pengguna bisa melepas tombol saat izin OS masih terbuka.
+        if (own !== generation) {
+          input.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = input;
+        ctx = new AudioContext({ sampleRate: targetRate });
+        url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "application/javascript" }));
         await ctx.audioWorklet.addModule(url);
+        if (own !== generation) return;
         const node = new AudioWorkletNode(ctx, "pet-collector");
         node.port.onmessage = (e: MessageEvent) => {
-          if (on && e.data instanceof Float32Array) chunks.push(e.data);
+          if (on && own === generation && e.data instanceof Float32Array) chunks.push(e.data);
         };
         ctx.createMediaStreamSource(stream).connect(node);
         // Worklet tidak ke destination (mic tidak di-echo ke speaker).
+        on = true;
+      } catch (e) {
+        if (own !== generation) return;
+        release();
+        throw e;
       } finally {
-        URL.revokeObjectURL(url);
+        if (url) URL.revokeObjectURL(url);
+        if (own === generation) opening = false;
       }
-      on = true;
     },
     async stop(): Promise<{ wav: Uint8Array; sampleRate: number } | null> {
-      if (!on || !ctx) return null;
+      generation++;
+      opening = false;
+      const rate = ctx?.sampleRate;
+      const data = on ? chunks : [];
       on = false;
-      const rate = ctx.sampleRate;
-      try {
-        await ctx.close();
-      } catch {}
-      ctx = null;
-      stream?.getTracks().forEach((t) => t.stop());
-      stream = null;
-      return { wav: encodeWav(concatFloat32(chunks), rate), sampleRate: rate };
+      release();
+      if (!rate || !data.length) return null;
+      return { wav: encodeWav(concatFloat32(data), rate), sampleRate: rate };
     },
   };
 }

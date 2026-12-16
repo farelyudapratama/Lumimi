@@ -111,6 +111,12 @@ export const IDLE_DEFAULTS = {
 
 export type AwakeState = "awake" | "doze";
 
+/** Nol mengembalikan batas asli ticker. Ucapan dan interaksi selalu didahulukan. */
+export function idleFrameLimit(idleMs: number, sleeping: boolean, interacting: boolean) {
+  if (interacting || idleMs < 60_000) return 0;
+  return sleeping ? 15 : 30;
+}
+
 export interface DozeGovernor {
   /** Update tiap detik; return keadaan baru. */
   update(nowMs: number, sinceMovementMs: number | null): AwakeState;

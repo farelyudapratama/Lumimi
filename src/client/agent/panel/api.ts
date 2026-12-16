@@ -28,7 +28,6 @@ export function createAssistantApi(origin: string) {
     return response.json() as Promise<T>;
   }
   return {
-    status: (signal?: AbortSignal) => json<AssistantStatus>("/api/assistant/status", signal),
     history: (signal?: AbortSignal) => json<any[]>("/api/assistant/history", signal),
     events: (since: number, signal?: AbortSignal) =>
       json<{ latest?: number; busy?: boolean; events?: any[] }>("/api/assistant/events?since=" + since, signal),

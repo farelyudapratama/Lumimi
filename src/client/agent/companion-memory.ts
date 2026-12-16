@@ -252,14 +252,14 @@ export function handoffAcks(lang: string): { ok: string; busy: string; paused: s
   if (lang === "en") {
     return {
       ok: "Okay, I'm on it — give me a moment.",
-      busy: "Hold on, I'm still finishing the previous task. I'll take this one right after.",
+      busy: "I'm still working on the previous task. Please resend this request when I'm done.",
       paused: "I need your permission to continue — please open the Assistant panel.",
       failed: "Hmm, something went wrong while I was working on it. Try again, okay?",
     };
   }
   return {
     ok: "Oke, aku kerjakan ya — tunggu sebentar.",
-    busy: "Bentar ya, aku masih ada tugas yang belum beres. Yang ini ku kerjakan setelahnya.",
+    busy: "Tugas sebelumnya belum beres. Kirim lagi permintaan ini setelah selesai, ya.",
     paused: "Aku butuh izinmu buat lanjut — buka panel Assistant sebentar ya.",
     failed: "Hmm, ada yang gagal waktu aku kerjakan tadi. Coba lagi ya.",
   };

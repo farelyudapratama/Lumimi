@@ -51,7 +51,11 @@ declare global {
     MotionProbe?: any;
     MotionTaxonomy?: typeof MotionTaxonomy;
     LipSync?: typeof LipSync;
-    __agentPanel?: { start(): Destroy };
+    __agentPanel?: { start(focusWorker?: boolean): Destroy };
+    __restoreTaskDraft?: (text: string) => void;
+    __handleAgenda?: (text: string) => Promise<string | null>;
+    __offerAssistant?: (text: string) => void;
+    __chatRecovery?: (message?: string, retry?: () => void) => void;
     __shellProjek?: { start(): Destroy };
     __browserPanel?: { start(): Destroy };
     __roleMapping?: typeof RoleMapping;

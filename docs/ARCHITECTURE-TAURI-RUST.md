@@ -80,7 +80,56 @@ chat, Agent, VTuber, dan media. Dalam browser dev, HTTP memakai
    mengirim keputusan semantik, teks, atau audio. Input kursor Pet memakai
    event native, tanpa IPC per frame render.
 
+### Sesi dan agenda harian
+
+`agent-shell/src/daily.rs` menerima IPC dari jendela lokal utama dan Pet.
+Hanya jendela utama menulis sesi Companion melalui `companion_session`.
+`begin` mengembalikan snapshot dan menaikkan generasi. `finish` atau
+`cancel` harus cocok dengan permintaan aktif. `clear` menaikkan epoch.
+Ringkasan dan hasil Worker memakai `summary` dan `report`. Tidak ada
+endpoint HTTP untuk membaca transkrip sesi.
+
+`agenda_command` menjalankan transaksi di luar thread render. Skema
+SQLite v1 ada di [agenda.rs](../core/src/agenda.rs). Revisi mencegah
+penimpaan perubahan dari jendela lain. Penyelesaian memakai ID operasi.
+Impor menyimpan ID lama agar pengulangan tidak menghidupkan kembali
+entri yang sudah dihapus. Ekspor JSON membawa entri, tanpa tabel
+penyelesaian dan ID impor. Penjadwal core aktif selama aplikasi hidup.
+
+`companion_settings` membaca konfigurasi tersamarkan, menyimpan preferensi
+`companion`, mengelola memori, dan memeriksa kategori proses terdepan
+di Windows bila diizinkan. Aktivitas tidak ditulis ke disk atau ke prompt.
+
+### Integrasi desktop
+
+Di Windows, `agent-shell/src/desktop.rs` memasang handler pesan pada HWND
+utama. Perubahan waktu dan peristiwa bangun menyegarkan agenda. IPC
+`desktop_control` hanya menerima pemanggil utama. Preferensi baki, notifikasi
+dan pintasan ada di `data/desktop.json`, terpisah dari konfigurasi HTTP.
+Startup memakai nilai Lumimi pada Run milik pengguna Windows. Lokasi exe
+diperiksa sebelum membatalkan startup agar instalasi lain tetap utuh.
+Jendela `capture` memuat `capture.html` dan entry i18n. Jalur agenda
+jendela ini hanya menerima penyimpanan entri baru dengan revisi nol.
+
+Operasi `models` dan `probe` di `companion_settings` tersedia bagi
+jendela utama. Keduanya memakai `core/src/local_ai.rs` dengan kebijakan
+loopback yang sama seperti Chat. Probe menguji respons streaming dan
+permintaan tool fiktif tanpa menjalankan tool. Nama dan konteks model
+berasal dari daftar yang dilaporkan server bila ada. Deteksi RAM tersedia
+di desktop. Rekomendasi ukuran model merupakan perkiraan awal.
+
 ## 4. API Management dan model AI
+
+Kebijakan `companion.ai` disaring di `llm::companion_order` sebelum fallback.
+Default `configured` mempertahankan perilaku koneksi lama. `agenda`
+menghasilkan nol kandidat. `local` hanya menerima `localId` aktif dengan
+provider `openai-compatible` dan IP loopback literal. Klien ini menolak
+redirect dan melewati proxy. Layanan lokal tetap dikelola pengguna.
+Pembatasan berlaku pada percakapan, intent, ringkasan, ekstraksi,
+director dan perilaku Companion. STT, TTS, Worker dan konfigurasi siaran
+dikelola terpisah. Uji koneksi eksplisit mencatat waktu dan hasil uji.
+Streaming tidak berpindah koneksi sesudah delta pertama.
+
 
 [`core/src/llm.rs`](../core/src/llm.rs) menentukan urutan kandidat per role.
 `order_for_role` mengambil koneksi `enabled: true` dengan role eksplisit
@@ -89,19 +138,28 @@ Konfigurasi lama tanpa field `enabled` dimigrasikan saat dibaca. Tab **AI**
 menampilkan kandidat dan cooldown dari `GET /api/llm/routing`, dan
 menyimpan perubahan lewat `POST /api/config`.
 
-Daftar yang kosong masih bisa menghasilkan request. Jika tidak ada kandidat
-role, `llm_for_role` mencoba koneksi enabled dengan `activeId` lebih dulu
-dan melewati koneksi yang masih cooldown. Jalur `POST /api/chat-stream`
-di `core/src/lib.rs` mempunyai fallback tersendiri yang memakai
-`activeId` lalu daftar koneksi tanpa memfilter `enabled` saat daftar
-kandidat kosong. Tab AI menampilkan daftar kandidat role yang dihitung
-sebelum fallback ini.
+Jika daftar kandidat role kosong, `llm::request_order` memakai koneksi
+enabled dan mendahulukan `activeId` bila masih aktif. Ini berlaku pada
+routing biasa. Untuk Chat, tab AI menyertakan fallback dan pembatasan
+`companion.ai`. Role lain menampilkan kandidat role sebelum fallback.
+Jalur biasa dan streaming melewati koneksi dalam masa cooldown.
+Chat dengan beberapa kandidat mengistirahatkan koneksi 30 detik sesudah
+gangguan transport, 408 atau 5xx yang bertahan setelah retry sebelum teks
+pertama. Koneksi bisa dipilih kembali setelah jeda saat ada permintaan baru.
+Jalur streaming berhenti beralih provider setelah delta pertama atau
+pembatalan. EOF tanpa penanda akhir saat menerima SSE dianggap terputus.
+
+Stream chat berakhir dengan event `done`. Saat gagal, `ok: false` disertai
+`error`, `status` dari kegagalan terakhir (null bila tak ada percobaan), dan
+`noConnection` jika tidak ada kandidat yang diizinkan. Chat memakai status itu
+untuk menawarkan pengaturan atau pengiriman ulang. Percobaan ulang memakai
+giliran pengguna yang sama. Pesan kesalahan tidak masuk memori.
 
 Role yang dikenal adalah `chat`, `motion`, `sheet`, `assistant`,
 `motion-vision`, `behavior`, `memory`, dan `moderation`. Vision motion
 hanya memakai koneksi enabled yang ditandai `motion-vision` eksplisit.
 Jalur `behavior` memerlukan role eksplisit untuk membuka gate keputusan
-remote. Jika gate terbuka, SystemOne yang eligible didahulukan. Lihat
+remote. SystemOne yang cocok didahulukan dalam mode koneksi biasa. Lihat
 [alur moderasi VTuber](MODES.md#ai-vtuber) untuk gate role `moderation`.
 
 ## 5. Kontrak data, event dan privasi

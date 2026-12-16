@@ -14,14 +14,11 @@
 - **Worker satu slot.** `core/src/agent/assistant.rs` menolak task kedua
   ketika busy atau paused. Antrean, cancel berdasarkan ID, dan replacement
   yang mewarisi posisi antrean masih desain (§9–12 ARSITEKTUR-TARGET).
-- **Gate proaktivitas Worker.** `brain.ts` mengecek `assistant.busy` dari
-  mode, tetapi `core/src/mode.rs` mengembalikan placeholder. Kerja Assistant
-  dari Chat atau CLI di mode `stage` belum bisa menahan idle lewat gate itu.
 - **STT Pet.** Pet memakai `/api/stt` langsung. Inferensi STT browser dan
   fallback native-ke-browser saat ini hanya ada di panggung utama.
-- **Routing chat stream.** Jika kandidat role `chat` kosong, fallback handler
-  `/api/chat-stream` dapat mencoba koneksi yang dinonaktifkan. Panel routing
-  menampilkan kandidat sebelum fallback. Lihat
+- **Routing chat stream.** Chat stream dan request biasa menyaring koneksi
+  nonaktif. Panel routing belum memperlihatkan kandidat fallback saat role
+  kosong dan stream belum memakai cooldown lintas request. Lihat
   [API Management](ARCHITECTURE-TAURI-RUST.md#4-api-management-dan-model-ai).
 
 ## Known by-design (bukan TODO, jangan "diperbaiki" tanpa alasan)

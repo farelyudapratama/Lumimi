@@ -300,6 +300,7 @@ export function startLlmRouting(): () => void {
       if (!alive || signal.aborted || generation !== revision) return;
       if (configResult.status === "fulfilled") {
         renderConnections(configResult.value);
+        window.dispatchEvent(new CustomEvent("daily:connections", {detail:configResult.value.connections}));
       } else {
         message(t("api.loadFailed"), true);
         notice.append(button(t("api.retry"), () => { void refresh(true); }));
@@ -315,6 +316,7 @@ export function startLlmRouting(): () => void {
       if (alive && generation === revision && visible()) timer = window.setTimeout(() => { void refresh(); }, 15000);
     }
   }
+  window.addEventListener("daily:routes", () => void refresh(true), {signal:lifetime.signal});
   const visibility = () => {
     if (visible()) void refresh();
     else { window.clearTimeout(timer); controller?.abort(); }

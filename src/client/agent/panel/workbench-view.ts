@@ -717,7 +717,7 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     emptyVisible = visible;
     emptyWrap.hidden = !visible;
     streamWrap.hidden = visible;
-    controls.hidden = visible;
+    controls.hidden = visible || !apprCards.size;
   }
 
   // ── Header ─────────────────────────────────────────────────────
@@ -767,7 +767,6 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
   // ── Controls: kartu approval ───────────────────────────────────
   type ApprUi = { apId: string; card: HTMLElement; sel: number; options: Array<{ label: string; sub: string; ok: boolean; always: boolean }> };
   const apprCards = new Map<string, ApprUi>();
-  let keyHandler: ((e: KeyboardEvent) => void) | null = null;
 
   function apprOptionRow(ui: ApprUi, idx: number): HTMLElement {
     const opt = ui.options[idx];
@@ -810,41 +809,22 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     return i > 0 ? p.slice(0, i) : ".";
   }
 
-  function ensureKeyHandler(): void {
-    if (keyHandler || !apprCards.size) return;
-    keyHandler = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) return;
-      // Keyboard HANYA menyasar kartu TERATAS (tertua). Dulu Tab/angka/Enter
-      // diterapkan ke SEMUA kartu sekaligus — satu Enter menyetujui seluruh
-      // izin yang pending sekaligus, padahal tiap kartu keputusannya sendiri.
-      // Kartu lain tetap bisa diklik langsung.
-      const ui = apprCards.values().next().value as ApprUi | undefined;
-      if (!ui) return;
-      if (e.key === "Tab") {
+  // Pintasan hanya berlaku di kartu yang sedang difokuskan. Tab tetap bisa
+  // keluar dari kartu dan Enter pada tombol navigasi tidak menyetujui izin.
+  function wireApprovalKeys(ui: ApprUi): void {
+    ui.card.addEventListener("keydown", e => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+      if (e.key === "Enter" && e.repeat) {
         e.preventDefault();
-        ui.sel = (ui.sel + (e.shiftKey ? -1 : 1) + ui.options.length) % ui.options.length;
-        paintSel(ui);
         return;
       }
-      const idx = Number(e.key);
-      if (idx >= 1 && idx <= 9) {
-        if (idx <= ui.options.length) { ui.sel = idx - 1; paintSel(ui); }
-        return;
-      }
-      if (e.key === "Enter") {
-        e.preventDefault();
-        confirmAppr(ui);
-      }
-    };
-    document.addEventListener("keydown", keyHandler);
-  }
-
-  function releaseKeyHandler(): void {
-    if (keyHandler && !apprCards.size) {
-      document.removeEventListener("keydown", keyHandler);
-      keyHandler = null;
-    }
+      const index = Number(e.key) - 1;
+      if (!Number.isInteger(index) || index < 0 || index >= ui.options.length) return;
+      e.preventDefault();
+      ui.sel = index;
+      paintSel(ui);
+      ui.card.querySelector<HTMLButtonElement>(".wb-appr-foot button")?.focus();
+    });
   }
 
   function approvalOptions(ap: ApprovalView): ApprUi["options"] {
@@ -890,9 +870,12 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     return opts;
   }
 
-  function buildApprovalCard(ap: ApprovalView): HTMLElement {
+  function buildApprovalCard(ap: ApprovalView): ApprUi {
     const card = el("div", "wb-appr");
     card.dataset.apid = ap.apId;
+    card.tabIndex = -1;
+    card.setAttribute("role", "group");
+    card.setAttribute("aria-label", t("worker.pending"));
     const titleRow = el("div", "wb-appr-title");
     const titleText = ap.captcha ? t("wb.appr.captchaTitle") : ap.login ? t("wb.appr.loginTitle") : ap.plan ? t("as.approve.planTitle") : t("as.approve.title");
     const pillText = ap.captcha ? t("wb.appr.captchaTag") : ap.login ? t("wb.appr.loginTag") : ap.plan ? t("wb.appr.planTag") : ap.tool;
@@ -954,7 +937,21 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     confirm.addEventListener("click", () => confirmAppr(ui));
     foot.append(hint, confirm);
     card.appendChild(foot);
-    return card;
+    wireApprovalKeys(ui);
+    return ui;
+  }
+
+  function focusWork(): void {
+    const card = controls.querySelector<HTMLElement>(".wb-appr");
+    if (card) {
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const target = emptyVisible ? emptyWrap : streamWrap;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    scrollToBottom();
   }
 
   function setControls(list: ApprovalView[]): void {
@@ -967,16 +964,16 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     }
     for (const ap of list) {
       if (!apprCards.has(ap.apId)) {
-        const card = buildApprovalCard(ap);
-        apprCards.set(ap.apId, { apId: ap.apId, card, sel: 0, options: approvalOptions(ap) });
+        apprCards.set(ap.apId, buildApprovalCard(ap));
       }
     }
-    // Susun ulang DOM sesuai urutan list.
-    const byId = new Map(list.map((a) => [a.apId, apprCards.get(a.apId)!.card]));
-    controls.replaceChildren(...list.map((a) => byId.get(a.apId)!));
+    // Jangan lepas kartu yang sedang difokuskan saat poll tidak mengubah urutan.
+    list.forEach((ap, index) => {
+      const card = apprCards.get(ap.apId)!.card;
+      const current = controls.children.item(index);
+      if (current !== card) controls.insertBefore(card, current);
+    });
     controls.hidden = emptyVisible || list.length === 0;
-    ensureKeyHandler();
-    releaseKeyHandler();
   }
 
   // ── Composer ───────────────────────────────────────────────────
@@ -1053,7 +1050,10 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
       }
     });
     input.addEventListener("input", grow);
-    send.addEventListener("click", submit);
+    send.addEventListener("click", () => {
+      if (send.dataset.kind === "stop") deps.onCancel();
+      else submit();
+    });
 
     return {
       root, input, send,
@@ -1063,9 +1063,12 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
         if (v) { wdTxt.style.direction = "rtl"; wdTxt.title = v; }
         else wdTxt.style.direction = "";
       },
-      setBusy(busy: boolean, streaming: boolean): void {
+      setBusy(busy: boolean, streaming: boolean, unavailable = false): void {
+        if (unavailable) input.placeholder = t("worker.unavailable");
+        else input.placeholder = t("wb.composer.ph", { name: deps.agentName });
         composerBusy = busy;
-        input.disabled = busy;
+        // Izinkan penyuntingan saat slot sibuk. Kirim hanya setelah bebas.
+        send.disabled = busy && !streaming;
         send.innerHTML = "";
         if (streaming) {
           send.dataset.kind = "stop";
@@ -1074,8 +1077,10 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
         } else {
           delete send.dataset.kind;
           send.appendChild(icon("arrowup"));
-          send.title = t("wb.composer.send");
+          send.title = unavailable ? t("worker.unavailable")
+            : busy ? t("worker.busy") : t("wb.composer.send");
         }
+        send.setAttribute("aria-label", send.title);
       },
       focus(): void { input.focus(); },
     };
@@ -1305,12 +1310,10 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
   function setStreamPinned(): void { pinned = true; }
 
   return {
-    renderItems, setHeader, setControls, setEmpty, setDock, setTab, setTabBadges,
+    renderItems, setHeader, setControls, focusWork, setEmpty, setDock, setTab, setTabBadges,
     composer, stickBottom, scrollToBottom, setStreamPinned,
     ensureBrowserMount, headerElapsed, headerDot,
     destroy(): void {
-      if (keyHandler) document.removeEventListener("keydown", keyHandler);
-      keyHandler = null;
       capsule.remove();
       root.textContent = "";
       if (browserMount) browserMount.textContent = "";

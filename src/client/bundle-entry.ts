@@ -1,3 +1,7 @@
+import { handleAgenda } from "./shell/agenda";
+import { mountDailySettings } from "./shell/daily-settings";
+import { mountAgenda } from "./shell/agenda-view";
+
 /**
  * client/bundle-entry.ts — Single entrypoint that bundles the TS client core into
  * static/js/bundle.js and installs it onto `window` for the legacy static/js/app.js
@@ -115,5 +119,7 @@ if (typeof window !== "undefined") {
   // Mount ada setelah panel Assistant membangun halaman teknis; panel memanggil
   // start ulang saat tab Browser tersedia.
   i18n.init();
+  window.__handleAgenda = handleAgenda;
+  if (document.getElementById("agenda")) void mountDailySettings().finally(mountAgenda);
   console.log("🎭 Lumimi: TS core installed (MotionDSL/Registry/Runtime/Taxonomy/LipSync + brain + i18n)");
 }

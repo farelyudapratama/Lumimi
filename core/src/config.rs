@@ -172,6 +172,7 @@ pub fn api_config_response(path: &Path) -> Value {
         "i18n": sect("i18n"),
         "browser": sect("browser"),
         "chatFilter": sect("chatFilter"),
+        "companion": sect("companion"),
     })
 }
 
@@ -262,6 +263,101 @@ fn now_ms() -> u128 {
 }
 
 /// Tulis {...prev, activeId, connections} atomik (padanan saveConnections).
+pub fn cool_connection(path:&Path,id:&Value,ms:u64) {
+    let _guard=config_write_guard();
+    let mut cfg=read_raw(path);
+    let Some(c)=cfg["connections"].as_array_mut().and_then(|a|a.iter_mut().find(|v| &v["id"]==id)) else{return;};
+    let until=chrono::Utc::now()+chrono::Duration::milliseconds(ms.min(86_400_000) as i64);
+    c["rateLimitedUntil"]=json!(until.to_rfc3339());
+    let _=crate::sheet::write_json_atomic(path,&cfg);
+}
+
+/// Tambah hasil probe lokal di bawah kunci tulis. Jangan mengganti koneksi aktif Worker.
+pub(crate) fn add_local(path: &Path, mut conn: Value) -> Result<String, String> {
+    let _guard = config_write_guard();
+    let mut cfg = match std::fs::read(path) {
+        Ok(raw) => serde_json::from_slice::<Value>(&raw).map_err(|_| "config")?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => default_config(),
+        Err(_) => return Err("config".into()),
+    };
+    if !cfg.is_object() || !crate::llm::local_endpoint(&conn) {
+        return Err("config".into());
+    }
+    if cfg["connections"].is_null() {
+        cfg["connections"] = json!([]);
+    }
+    let list = cfg["connections"].as_array_mut().ok_or("config")?;
+    let existing = list.iter_mut().find(|c| {
+        c["provider"] == conn["provider"]
+            && c["baseUrl"] == conn["baseUrl"]
+            && c["model"] == conn["model"]
+            && c["enabled"] == true
+            && c["apiKey"].as_str().unwrap_or("").is_empty()
+    });
+    let item = if let Some(c) = existing {
+        c
+    } else {
+        let mut seq = now_ms();
+        while list
+            .iter()
+            .any(|c| c["id"] == format!("local_{}", base36(seq)))
+        {
+            seq += 1;
+        }
+        conn["id"] = json!(format!("local_{}", base36(seq)));
+        list.push(conn);
+        list.last_mut().unwrap()
+    };
+    let id = item["id"].as_str().ok_or("config")?.to_string();
+    item["testedAt"] = json!(now_ms());
+    item["lastTestOk"] = json!(true);
+    item["testStatus"] = json!("success");
+    item["rateLimitedUntil"] = Value::Null;
+    item["lastError"] = Value::Null;
+    crate::sheet::write_json_atomic(path, &cfg).map_err(|_| "config")?;
+    Ok(id)
+}
+
+pub fn save_companion(path: &Path, options: &Value) -> Result<Value, String> {
+    let _guard = config_write_guard();
+    let mut cfg: Value = match std::fs::read(path) {
+        Ok(raw) => serde_json::from_slice(&raw).map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !cfg.is_object() {
+        return Err("Konfigurasi tidak valid".into());
+    }
+    let ai = options["ai"].as_str().unwrap_or_default();
+    let local_id = options["localId"].as_str().unwrap_or("");
+    if !matches!(ai, "configured" | "local" | "agenda") {
+        return Err("Pilihan AI tidak valid".into());
+    }
+    if ai == "local"
+        && !cfg["connections"].as_array().is_some_and(|a| {
+            a.iter().any(|c| {
+                !local_id.is_empty()
+                    && c["id"] == local_id
+                    && c["enabled"] == true
+                    && crate::llm::local_endpoint(c)
+            })
+        })
+    {
+        return Err("Pilih koneksi loopback yang aktif".into());
+    }
+    let data = json!({"ai":ai,"localId":local_id,"pauseMemory":options["pauseMemory"]==true,
+        "quietStart":options["quietStart"].as_str().unwrap_or(""),"quietEnd":options["quietEnd"].as_str().unwrap_or(""),
+        "silentUntil":options["silentUntil"].as_i64().unwrap_or_default(),"suggestions":options["suggestions"]!=false,
+        "activity":options["activity"]==true,"briefing":options["briefing"]!=false,
+        "goal":options["goal"].as_u64().unwrap_or(0).min(99),
+        "learnRoutines":options["learnRoutines"]==true,
+        "tone":match options["tone"].as_str(){Some("brief")=>"brief",Some("warm")=>"warm",_=>"default"}});
+    cfg["companion"] = data.clone();
+    crate::sheet::write_json_atomic(path, &cfg).map_err(|e| e.to_string())?;
+    crate::companion_memory::invalidate();
+    Ok(data)
+}
+
 pub fn save_connections(path: &Path, conns: Vec<Value>, active_id: Value) -> std::io::Result<()> {
     let _guard = config_write_guard();
     let prev = read_raw(path);
@@ -431,6 +527,10 @@ pub fn handle_config_post(path: &Path, body: &Value) -> (u16, String) {
         .unwrap_or_default();
 
     match action {
+        "saveCompanion" => return match save_companion(path,&body["options"]) {
+            Ok(data)=>(200,json!({"ok":true,"companion":data}).to_string()),
+            Err(e)=>(400,json!({"error":e}).to_string()),
+        },
         "add" => {
             let id = format!("conn_{}", base36(now_ms()));
             let mut conn = json!({ "id": id, "testStatus": "idle", "provider": "openai-compatible" });
@@ -472,6 +572,11 @@ pub fn handle_config_post(path: &Path, body: &Value) -> (u16, String) {
                 }
             }
             let mut merged = merge_obj(&conns[i], &upd);
+            if ["provider","apiKey","baseUrl","model"].iter().any(|&key| merged[key]!=conns[i][key]) {
+                if let Some(fields)=merged.as_object_mut() {
+                    for key in ["testedAt","lastTestOk","testStatus","lastError","rateLimitedUntil"] {fields.remove(key);}
+                }
+            }
             if let Some(o) = merged.as_object_mut() {
                 o.insert("id".into(), json!(bid));
             }
@@ -574,6 +679,34 @@ pub fn handle_config_post(path: &Path, body: &Value) -> (u16, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_lokal_idempoten_dan_tidak_mengubah_koneksi_lain() {
+        let dir =
+            std::env::temp_dir().join(format!("lumimi-local-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trial.json");
+        let old = json!({"id":"worker","enabled":true,"roles":["assistant"],"apiKey":"uji"});
+        save_connections(&path, vec![old.clone()], json!("worker")).unwrap();
+        let local = json!({"provider":"openai-compatible","baseUrl":"http://127.0.0.1:11434/v1","model":"demo","enabled":true});
+        let id = add_local(&path, local.clone()).unwrap();
+        assert_eq!(add_local(&path, local).unwrap(), id);
+        let prefs = json!({"ai":"local","localId":id,"tone":"brief","goal":100,"learnRoutines":true});
+        let saved = save_companion(&path, &prefs).unwrap();
+        assert_eq!(saved["goal"], 99);
+        assert_eq!(saved["tone"], "brief");
+        assert_eq!(saved["learnRoutines"], true);
+        let cfg = load(&path);
+        assert_eq!(cfg["connections"].as_array().unwrap().len(), 2);
+        assert_eq!(cfg["connections"][0], old);
+        assert_eq!(cfg["activeId"], "worker");
+        assert_eq!(
+            crate::llm::companion_order(&cfg, "chat", cfg["connections"].as_array().unwrap()),
+            vec![1]
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn mask_key_seperti_ts() {

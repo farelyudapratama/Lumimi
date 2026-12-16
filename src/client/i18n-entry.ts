@@ -11,8 +11,45 @@
  * t() di pet.html selalu mengembalikan kunci mentah (i18n pet mati senyap).
  */
 import * as i18n from "./i18n/index";
+import { agendaCommand } from "./transport/daily";
 
 if (typeof window !== "undefined") {
   i18n.init();
   window.__i18n = i18n;
+  const capture = document.querySelector<HTMLFormElement>("#capture");
+  if (capture) {
+    const note = capture.querySelector("input")!;
+    const save = capture.querySelector("button")!;
+    const close = () => (window as any).__TAURI__.window.getCurrentWindow().destroy();
+    note.focus();
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !save.disabled) void close();
+    });
+    capture.onsubmit = async (event) => {
+      event.preventDefault();
+      const title = note.value.trim();
+      if (!title || save.disabled) return;
+      save.disabled = true;
+      try {
+        await agendaCommand({
+          op: "save",
+          item: {
+            id: crypto.randomUUID(),
+            title,
+            kind: "note",
+            due: null,
+            recurrence: "none",
+            state: "open",
+            revision: 0,
+          },
+        });
+        note.value = "";
+        await close();
+      } catch {
+        capture.querySelector("output")!.textContent = i18n.t("agenda.storage");
+        save.disabled = false;
+        note.focus();
+      }
+    };
+  }
 }

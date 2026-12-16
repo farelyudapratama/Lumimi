@@ -256,6 +256,7 @@ function makeHarness(opts: {
   memory?: any[];
   intent?: any;
   workerBusy?: boolean;
+  workerApproval?: boolean;
   intentFail?: boolean;
   intentHang?: boolean;
 } = {}) {
@@ -314,7 +315,8 @@ function makeHarness(opts: {
     if (url.includes("/api/companion/summarize"))
       return ok({ summary: "ringkasan sesi terkompres", ok: true });
     if (url.includes("/api/assistant/status"))
-      return ok({ running: true, busy: opts.workerBusy ?? false });
+      return ok({ running: true, busy: opts.workerBusy ?? false,
+        pendingApprovals: opts.workerApproval ? [{ id: "ap_1", tool: "write_file", args: {} }] : [] });
     if (url.includes("/api/assistant/ask"))
       return ok({ reply: "Sudah beres, hasilnya ada di panel.", paused: false });
     if (url.includes("/api/animate-text"))
@@ -400,6 +402,19 @@ describe("brain × memory/routing", () => {
     // Ack + hasil agent diumumkan companion.
     await h.until(() => h.speakLog.some((s) => s.text.includes("Sudah beres")));
     expect(h.speakLog.some((s) => s.text.includes("kerjakan"))).toBe(true);
+  });
+
+  test("izin tertunda tanpa flag busy → draf kembali dan tugas tidak masuk antrean", async () => {
+    const h = makeHarness({ intent: { isTask: true, task: "cek tugas" }, workerApproval: true });
+    const drafts: string[] = [];
+    g.window.__restoreTaskDraft = (text: string) => drafts.push(text);
+    const input = "coba cek kenapa build error";
+    await h.brain.think(input);
+    await h.until(() => drafts.length > 0);
+    expect(drafts).toEqual([input]);
+    expect(call(h, "/api/assistant/ask")).toHaveLength(0);
+    expect(handoffAcks("id").busy).toContain("Kirim lagi");
+    expect(handoffAcks("en").busy).toContain("resend");
   });
 
   test("worker sedang busy → ack ramah, tidak menumpuk ask", async () => {

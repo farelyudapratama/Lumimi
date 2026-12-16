@@ -16,11 +16,13 @@ dan `pet`. Start feed VTuber juga menyetel mode server ke `vtuber`.
 
 Status mode menyertakan `active`, status VTuber dan Pet, serta placeholder
 Assistant. Status Worker yang sebenarnya tersedia di `GET /api/assistant/status`.
-Guard proaktivitas panggung membaca `modeGet` dan menekan idle, away, return,
-dan mood saat mode selain `stage`. Guard juga memeriksa `assistant.busy`,
-tetapi core mengisi placeholder `false`, sehingga Worker yang sibuk di
-`stage` belum terdeteksi oleh pemeriksaan ini. Kegagalan baca mode bersifat
-fail-open. Pet memiliki governor sendiri.
+Guard proaktivitas panggung menahan idle, away, return, dan mood saat
+mode selain `stage`. Di Chat, guard juga memeriksa status Worker melalui
+[worker-status.ts](../src/client/agent/worker-status.ts). Serah terima
+yang sedang berlangsung, `busy`, atau satu izin tertunda sudah cukup
+untuk menahan komentar spontan. Bila pembacaan gagal, sumber yang masih
+tersedia tetap diperiksa. Input eksplisit dan pengingat lokal tetap
+berjalan. Pet memiliki governor sendiri.
 
 ## Tata letak Assistant
 
@@ -73,7 +75,19 @@ migrasi sekali dari `assistant-history.json` lama + arsip `.bak`):
 
 - `GET /api/assistant/status` menyajikan `running`, `busy`, `activeTask`,
   `pendingApprovals`, `plan`, `lastEvent`, dan metadata registry tool. Rail
-  membaca status berkala meski Workbench ditutup.
+  memakai pembaca yang sama dengan Chat dan Workbench. Rail memeriksa
+  setiap empat detik di luar Assistant. Di Assistant, Workbench memeriksa
+  setiap dua detik. Pembacaan bersamaan memakai satu request. Aksi dan
+  kembalinya fokus jendela memicu penyegaran. Status gagal dibaca ditandai
+  tidak diketahui.
+- **Lihat pekerjaan** dan **Tinjau izin** di panggung membuka Workbench
+  melalui pergantian mode biasa. Saat slot terisi, `POST /api/assistant/start`
+  mengembalikan `attached: true` dan mempertahankan tugas, izin, sesi, folder
+  serta bus event. Kembali ke Chat mempertahankan draf dan posisi gulir.
+- Tombol tinjau memfokuskan kartu pertama yang masih menunggu izin. Tekan
+  angka saat berada di kartu untuk memilih opsi, lalu Enter untuk konfirmasi.
+  Navigasi ke panel lain tidak mengirim keputusan. Pengguna bisa mengetik
+  draf di Workbench ketika sibuk. Kirim tersedia setelah slot bebas.
 - `POST /api/assistant/cancel` menargetkan tugas aktif. Saat tugas berjalan,
   sinyal dibaca oleh loop, panggilan LLM yang bisa dibatalkan, dan
   `run_command`. Saat menunggu approval, cancel membuang kartu dan melepas
@@ -201,13 +215,69 @@ stream, dan tab dock.
   tool secara fail-soft. Riwayat tersedia melalui `/api/assistant/runs`
   dan tool `run_history`.
 
+## Agenda lokal di Chat dan Pet
+
+Chat teks bisa berjalan sebelum model Live2D siap. Untuk balasan AI, Chat
+tetap memerlukan koneksi yang berfungsi. Untuk perintah berikut,
+`src/client/shell/agenda.ts` memproses teks di perangkat sebelum klasifikasi
+intent, memori, dan panggilan LLM. Perintah tetap bisa dipakai saat toggle
+otak mati.
+
+| Contoh di Chat | Hasil |
+|---|---|
+| `Catat beli kopi` | Catatan tanpa waktu |
+| `Ingetin gue minum 10 menit lagi` | Pengingat satu kali |
+| `Ingatkan rapat besok jam 15.30` | Pengingat dengan jam lokal |
+| `Fokus 25 menit` | Pengingat istirahat |
+| `Agenda` | Daftar yang belum selesai, diurutkan berdasarkan tenggat |
+
+Tombol Catat dan Ingatkan memakai draf di kolom pesan. Pengingat seperti
+`Ingatkan besok pagi rapat` membuka pilihan waktu di jendela utama.
+**Selesai** mencatat penyelesaian dan memajukan pengulangan menurut jam
+lokal. **Urungkan** berlaku tujuh detik bila belum ada perubahan lain.
+**Tunda 10 menit** dan **Besok** hanya menggeser kejadian yang sedang tampil.
+Timer fokus dihitung dari tenggat absolut. Fokus, jam tenang, mode siaran
+dan izin Worker menahan sapaan spontan. Pengingat yang diminta tetap tampil.
+Jam tenang memakai waktu lokal dan bisa melintasi tengah malam.
+
+Desktop menyimpan agenda di `data/daily.sqlite3`. Core membangunkan kedua
+jendela melalui `agenda-changed`. Jendela utama menampilkan pengingat.
+Pet memberi isyarat bila jendela utama tersembunyi. Saat aplikasi ditutup,
+pengingat yang terlewat muncul pada pembukaan berikutnya. Browser dev
+menggunakan `lumimi.daily.v2` di profil dan origin tersebut. STT mengikuti
+pengaturan provider sebelum agenda menerima transkrip.
+
+### Rutinitas dan pintasan
+
+**Rutinitas dan ringkasan mingguan** membuka editor pengingat berulang.
+Pagi memakai jam 08.00 dan malam jam 20.00 sebagai isian awal. Jam, judul
+dan frekuensi bisa diubah sebelum menyimpan. Ringkasan mencakup hari ini
+dan enam tanggal lokal sebelumnya. Penyelesaian yang diurungkan dikeluarkan
+dari perhitungan. Target nol mematikan tampilan kemajuan.
+
+Jika diizinkan, Lumimi mencari judul yang selesai pada tiga tanggal berbeda
+selama tujuh hari tersebut. Timer, fokus, pengingat berulang dan judul yang
+masih terbuka dikecualikan. Hanya tindakan simpan di editor yang membuat
+pengingat baru. Menonaktifkan saran menghentikan perhitungan berikutnya.
+
+**Integrasi Windows** tersedia di pengaturan AI. Pilihan startup, baki,
+notifikasi dan pintasan awalnya mati. Ctrl + Alt + L membuka Chat dan
+memfokuskan kolom pesan. Ctrl + Alt + N membuka jendela catatan cepat.
+Enter menyimpan satu catatan lokal dan Esc membatalkan. Klik kiri ikon
+baki untuk memulihkan jendela. Klik kanan untuk memilih catatan atau keluar.
+Pengingat Windows menampilkan jumlah tenggat baru tanpa isi agenda.
+Keluar sepenuhnya menghentikan penjadwal sampai peluncuran berikutnya.
+
 ## Memori Companion dan hand-off Chat ke Agent
 
-Chat panggung menggunakan dua lapis konteks.
+Chat dan Pet desktop memakai satu koordinator di jendela utama. Setelah
+parser agenda, Pet mengirim transkrip via BroadcastChannel untuk proses
+tersebut. Chat menampilkan jawaban, jendela asal memutar suara. Preview
+Pet mandiri di browser masih punya konteks sendiri jika tidak ada koordinator.
 
-1. **Session context** (client, RAM — mati saat app/browser ditutup; TIDAK
-   ada persistensi transcript):
-   `src/client/agent/companion-memory.ts`. Giliran user+assistant penuh
+1. **Konteks sesi** di RAM. Pada desktop, `core/src/companion_session.rs`
+   memegang snapshot dan generasi melalui IPC. Di browser, koordinator
+   memakai `src/client/agent/companion-memory.ts` langsung. Giliran percakapan
    disimpan dalam sesi (cap 400 giliran FIFO); per request dikirim:
    potongan lama paling relevan (skor tumpang-tindih token, maks 6) +
    jendela terakhir (16 giliran) — splice mentah 24-entry lama DIHAPUS,
@@ -238,8 +308,13 @@ Chat panggung menggunakan dua lapis konteks.
 
 **Hand-off Chat → Agent.** `looksTaskish` menentukan apakah pesan masuk ke
 klasifikasi intent `POST /api/companion/intent` (role `memory`). Jika gagal,
-alur kembali ke chat biasa. Untuk tugas, Chat mengecek status Worker lalu
-meneruskan pesan, ringkasan dan memori relevan ke `/api/assistant/ask` dengan
+Chat menawarkan **Buka di Assistant** sebagai draf. Pada AI lokal, tugas
+juga perlu diteruskan secara eksplisit. Dalam mode koneksi biasa, untuk
+tugas yang teridentifikasi, Chat memeriksa status Worker.
+Saat slot terisi, permintaan kembali ke kolom Chat untuk diedit dan dikirim
+ulang. Bila sudah ada draf baru, tombol **Sunting** di pesan asal dapat
+menyisipkan teks tanpa menghapus draf. Tidak ada antrean otomatis.
+Saat slot bebas, Chat meneruskan pesan, ringkasan dan memori relevan ke `/api/assistant/ask` dengan
 `session:"run"`. Companion membacakan hasil ringkas dan laporan penuh
 tersedia di panel Assistant. Role `memory` mengikuti [routing dan
 fallback koneksi core](ARCHITECTURE-TAURI-RUST.md#4-api-management-dan-model-ai).
@@ -250,8 +325,18 @@ memory companion tidak menyentuh `assistant-sessions.json` maupun
 mengosongkan sesi IN PLACE (giliran + ringkasan); long-term memory tidak
 tersentuh dan tetap mengalir ke percakapan berikutnya. Ringkasan sesi
 TIDAK PERNAH otomatis ditulis ke store memori — jalur tulis long-term
-memory hanya ekstraksi terkurasi dan POST manual. Pet berbagi store memori
-jangka panjang melalui API, dengan riwayat di RAM jendelanya sendiri.
+memory melalui ekstraksi terkurasi, POST manual dan koreksi pengguna.
+**Yang Lumimi ingat** menyediakan pencarian, koreksi dan penghapusan.
+Di bagian **Saran, ringkasan dan privasi**, jeda penyimpanan otomatis
+berlaku untuk kedua jendela. Koreksi atau
+penghapusan membatalkan hasil ekstraksi lama. Ingatan yang sudah masuk
+konteks sesi bisa tetap terbaca sampai percakapan dibersihkan.
+
+Gaya bicara mengikuti karakter atau pilihan ringkas dan hangat di pengaturan.
+Konteks waktu sapaan memakai periode hari lokal. Sapaan spontan diperiksa
+lagi sebelum disuarakan. Pet membatasi laju gambar setelah satu menit tanpa
+input ke 30 fps dan saat doze ke 15 fps pada renderer dengan ticker.
+Interaksi, input baru atau suara mengembalikan batas semula.
 
 ## Desktop Pet
 
@@ -315,9 +400,11 @@ tak ada mode CLI `pet` lagi.
       lip-sync (`AudioLipSync` modul yang sama dengan app.js, provider ke
       `setLipsyncProvider`). Jalur Pet memakai `/api/stt` langsung, sehingga
       STT `browser` dan fallback browser milik panggung tidak tersedia.
-      Pet mengambil memori relevan, menyertakan hingga 12 pesan terakhir
-      untuk chat, lalu mencoba ekstraksi memori setelah playback.
-      Jalur suara Pet menuju chat dan director.
+      Pada desktop, koordinator utama mengambil konteks dan menjalankan
+      pemeliharaan memori satu kali. Pet menjalankan director dan suara
+      untuk jawaban yang dimintanya.
+      Perintah agenda berhenti setelah transkripsi. Hanya percakapan
+      biasa yang dilanjutkan ke memori, chat dan director.
    Semua reaksi/gerak dieksekusi lokal (framework); IPC hanya event input
    + command, render loop tidak pernah lewat IPC.
 4. Panel Pet membuka overlay jika jendela belum berjalan. Overlay yang

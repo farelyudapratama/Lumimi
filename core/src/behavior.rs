@@ -161,6 +161,7 @@ KEMBALIKAN HANYA satu objek JSON valid, tanpa markdown/pengantar, skema:\n\
 /// pertama yang cocok, atau None → pakai jalur LLM chat biasa.
 fn find_systemone_conn(config_path: &Path) -> Option<Value> {
     let cfg = crate::config::load(config_path);
+    if matches!(cfg["companion"]["ai"].as_str(),Some("local"|"agenda")) {return None;}
     let conns = cfg.get("connections").and_then(|v| v.as_array())?;
     let is_enabled = |c: &Value| c.get("enabled").and_then(|v| v.as_bool()) == Some(true);
     let is_systemone = |c: &Value| {
@@ -369,7 +370,7 @@ pub async fn handle_decide(config_path: &Path, body: &Value) -> Value {
 
     let prompt = build_prompt(&state, &actions, &emotions, &gazes, &motions, &persona, &char_name);
     let msgs = vec![llm::ChatMessage { role: "user".into(), content: prompt }];
-    let reply = match llm::llm_for_role(config_path, "behavior", &msgs, "").await {
+    let reply = match llm::companion_llm(config_path, "behavior", &msgs, "").await {
         Ok(ok) => ok.reply,
         // Mesin ada tapi panggilan gagal → serahkan ke siklus lokal (engine=false).
         Err(_) => return json!({ "decision": Value::Null, "engine": false }),

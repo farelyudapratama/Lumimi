@@ -217,7 +217,7 @@ Skema (bukan contoh isi — hanya struktur):\n\
     );
 
     let msgs = vec![llm::ChatMessage { role: "user".into(), content: prompt }];
-    let reply = match llm::llm_for_role(config_path, "motion", &msgs, "").await {
+    let reply = match llm::companion_llm(config_path, "motion", &msgs, "").await {
         Ok(ok) => ok.reply,
         Err(_) => return fallback(),
     };

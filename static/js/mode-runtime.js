@@ -69,8 +69,17 @@
     if (lbl) lbl.textContent = labels[mode] || mode;
   }
 
-  async function switchMode(mode) {
-    if (mode === active) { setPanel(mode); return; }
+  // Urutkan klik cepat agar hanya satu panel memiliki lifecycle aktif.
+  let transition = Promise.resolve();
+  let chatScroll = 0;
+  function switchMode(mode, focusWorker = false) {
+    transition = transition.catch(e => console.warn("[mode]", e)).then(() => activate(mode, focusWorker));
+    return transition;
+  }
+
+  async function activate(mode, focusWorker) {
+    if (mode === active) return;
+    if (active === "chat") chatScroll = $("#chat-log")?.scrollTop ?? 0;
     // 1) hancurkan runtime client lama (UI saja — assistant & pet di server
     //    adalah layanan mandiri, tidak ikut dimatikan). Speech aktif ikut
     //    dihentikan (checklist §36 arsitektur: bicara tidak menyambung silang
@@ -89,8 +98,12 @@
     setPanel(mode);
     // 3) nyalakan runtime client baru
     if (mode === "vtuber") destroyFn = startVtuberClient();
-    else if (mode === "assistant") destroyFn = startAssistantClient();
+    else if (mode === "assistant") destroyFn = startAssistantClient(focusWorker);
     else if (mode === "pet") destroyFn = startPetClient();
+    else if (mode === "chat" && $("#chat-log")) {
+      $("#chat-log").scrollTop = chatScroll;
+      $("#bubble-input")?.focus?.({ preventScroll: true });
+    }
   }
 
   // ═════════════════════════════════════════════════════════════
@@ -320,10 +333,10 @@
   // Panel ini hanya LAYAR: runtime assistant di server adalah layanan
   // mandiri (tetap hidup saat pindah panel / CLI agent memakainya juga).
   // ═════════════════════════════════════════════════════════════
-  function startAssistantClient() {
+  function startAssistantClient(focusWorker) {
     if (window.__agentPanel && typeof window.__agentPanel.start === "function") {
       try {
-        return window.__agentPanel.start();
+        return window.__agentPanel.start(focusWorker);
       } catch (e) {
         console.warn("[assistant] panel gagal nyala:", e);
         return function () {};
@@ -426,10 +439,9 @@
 
   // ── Boot ─────────────────────────────────────────────────────
   $$("#mode-switch button").forEach((b) => b.addEventListener("click", () => switchMode(b.dataset.mode)));
-  modeGet().then((st) => {
-    // mode tersimpan di server hanya berlaku sesi runtime; UI selalu mulai chat
-    setPanel("chat");
-  }).catch(() => setPanel("chat"));
+  $("#stage-agent-chip")?.addEventListener("click", () => switchMode("assistant", true));
+  // Panel awal tidak perlu menunggu jaringan atau menimpa navigasi pengguna.
+  setPanel("chat");
 
   // ekspor untuk debug
   window.__modeRuntime = { switchMode, get active() { return active; } };

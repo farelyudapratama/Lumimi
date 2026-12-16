@@ -3659,7 +3659,6 @@
           // sini TIDAK mengosongkan array internal brain). Ringkasan sesi
           // ikut dibuang; long-term memory tetap ada.
           window.__agent.clearSession?.();
-          window.__agent.history = [];
         }
         window.showToast?.(__t("chat.clearedToast"), "info");
       });
@@ -3711,9 +3710,34 @@
     // Jalur kirim bersama: input manual & quick phrase menempuh alur yang
     // sama (entri chat + bubble + mood + Mode Otak) supaya dua pintu "bicara
     // ke karakter" tidak berperilaku berbeda.
-    function submitUtterance(text) {
+    window.__offerAssistant = function (text) {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "mini-btn";
+      action.textContent = __t("daily.assistant");
+      action.onclick = async () => {
+        await window.__modeRuntime?.switchMode("assistant");
+        const composer = $(".wb-composer textarea");
+        if (!composer || composer.value.trim()) {
+          window.__restoreTaskDraft?.(text);
+          window.showToast?.(__t("daily.draft"), "info");
+          return;
+        }
+        composer.value = text;
+        composer.dispatchEvent(new Event("input", { bubbles:true }));
+        composer.focus();
+        action.remove();
+      };
+      $("#chat-log")?.append(action);
+    };
+    async function submitUtterance(text) {
       addChat("user", text);
       resetAgentIdle();
+      const local = await window.__handleAgenda?.(text);
+      if (local) {
+        addChat("agent", local);
+        return;
+      }
       const brainOn = $("#toggle-brain") && $("#toggle-brain").checked;
 
       const g =
@@ -3748,7 +3772,7 @@
     }
     $("#btn-bubble").addEventListener("click", sendBubble);
     $("#bubble-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") sendBubble();
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); sendBubble(); }
     });
     // Tombol Stop: hanya tampil selama brain sibuk; Esc juga menghentikan.
     const stopBtn = $("#btn-chat-stop");
@@ -3763,8 +3787,58 @@
       sendBtn.classList.toggle("hidden", on);
     };
 
+    window.__restoreTaskDraft = (text) => {
+      const input = $("#bubble-input");
+      if (!input.value) {
+        input.value = text;
+        return;
+      }
+      // Pengguna mungkin sudah mengetik pesan berikutnya selama klasifikasi.
+      // Pertahankan draf baru dan izinkan penyuntingan dari pesan asal.
+      const row = Array.from($$("#chat-log .msg.user .msg-bubble")).reverse()
+        .find(el => el.textContent === text)?.parentElement;
+      if (!row || row.querySelector(".task-edit")) return;
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "mini-btn task-edit";
+      edit.textContent = __t("worker.edit");
+      edit.onclick = () => {
+        // Sisipkan tanpa menghapus pilihan atau draf yang sudah ditulis.
+        const pos = input.selectionEnd ?? input.value.length;
+        input.setRangeText(text, pos, pos, "end");
+        input.focus();
+      };
+      row.appendChild(edit);
+    };
+    window.__chatRecovery = (message, retry) => {
+      const panel = $("#chat-recovery");
+      panel.classList.toggle("hidden", !message);
+      panel.querySelector("span").textContent = message || "";
+      $("#chat-retry").onclick = retry || null;
+    };
+    $("#chat-settings").addEventListener("click", () => {
+      setControlsOpen(true);
+      $('.tab[data-tab="ai"]').click();
+      $("#api-connections-tab")?.click();
+      $("#conn-list")?.scrollIntoView({ block: "nearest" });
+    });
+
     $$(".phrase-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (btn.dataset.agenda) {
+          const input = $("#bubble-input");
+          const remind = btn.dataset.agenda === "remind";
+          const draft = input.value.trim();
+          const title = draft || (remind ? __t("agenda.placeholder") : "");
+          const [prefix, suffix] = remind
+            ? __t("agenda.template").split("{title}")
+            : [__t("agenda.note") + " ", ""];
+          input.value = prefix + title + suffix;
+          input.focus();
+          const end = prefix.length + title.length;
+          input.setSelectionRange(draft ? end : prefix.length, end);
+          return;
+        }
         const p = btn.textContent.trim() || btn.dataset.phrase;
         if (!p) return;
         submitUtterance(p);
@@ -9040,6 +9114,7 @@
   }
 
   window.__live2dAgent = {
+    isSpeaking: () => !!state.talking,
     speak,
     stopSpeaking,
     setExpression: applyExpression,
@@ -9850,7 +9925,7 @@
         return m[1];
       }
     }
-    return "Live2D Agent";
+    return "Lumimi";
   }
 
   function characterInitial() {
@@ -9912,7 +9987,7 @@
   function applyCharacterIdentity() {
     const name = characterName();
     const initial = characterInitial();
-    document.title = name + " — Live2D Agent";
+    document.title = name === "Lumimi" ? name : name + " — Lumimi";
     const nameEl = $(".sb-name");
     if (nameEl) nameEl.textContent = name;
 

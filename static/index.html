@@ -66,23 +66,24 @@
 
       <!-- Aktivitas agent konkret di panggung; tampil hanya saat bekerja /
            menunggu izin supaya karakter terasa bagian dari agent workflow. -->
-      <div id="stage-agent-chip" class="hidden" aria-live="polite">
-        <span class="sac-dot"></span>
+      <button type="button" id="stage-agent-chip" class="hidden" aria-live="polite" aria-controls="as-root">
+        <span class="sac-dot" aria-hidden="true"></span>
         <span class="sac-text"></span>
-      </div>
+        <span class="sac-action"></span>
+      </button>
 
       <!-- Empty state: repo tidak membawa model (data/ di-gitignore, aset
            berlisensi). Muncul saat data/model/ kosong — mengarah ke impor
            folder/.zip lewat UI, atau copy manual ke data/model/. -->
         <div id="stage-empty" class="stage-empty hidden">
         <div class="se-box">
-          <div class="se-title" data-i18n="stage.empty.title">Belum ada model Live2D</div>
-          <p><span data-i18n="stage.empty.desc1">Repo ini tidak menyertakan model (aset berlisensi). Impor model Cubism 4 milikmu lewat sini, atau copy folder model ke</span> <code>data/model/</code> <span data-i18n="stage.empty.desc2">lalu muat ulang.</span></p>
+          <div class="se-title" data-i18n="stage.empty.title">Mulai dari Chat</div>
+          <p data-i18n="stage.empty.hint">Coba ketik “Catat beli kopi” atau “Fokus 25 menit” di Chat. Agenda bisa dipakai tanpa model Live2D dan tanpa API.</p>
           <div class="se-actions">
             <button id="btn-empty-folder" class="mini-btn" data-i18n="sys.pickFolder">Pilih Folder Model</button>
             <button id="btn-empty-zip" class="mini-btn" data-i18n="stage.empty.pickZip">Impor .zip</button>
           </div>
-          <p class="hint" data-i18n="stage.empty.hint">Model juga bisa ditambah kapan saja lewat Pengaturan → Model. Model terakhir yang dibuka diingat otomatis.</p>
+          <p class="hint"><span data-i18n="stage.empty.desc1">Untuk menampilkan karakter, impor model Cubism 4 atau 5 milikmu atau salin foldernya ke</span> <code>data/model/</code> <span data-i18n="stage.empty.desc2">lalu muat ulang.</span></p>
         </div>
       </div>
 
@@ -129,6 +130,10 @@
 
       <div id="mode-chat" class="mode-panel">
       <!-- Chat history -->
+      <details id="agenda" class="hidden">
+        <summary data-i18n-title="agenda.local"></summary>
+        <div class="agenda-list"></div>
+      </details>
       <div id="chat-log">
         <div class="msg agent">
           <div class="msg-avatar">?</div>
@@ -139,6 +144,11 @@
       <!-- Thinking indicator -->
       <div id="thinking" class="thinking hidden" data-i18n="chat.thinking">lagi dipikir...</div>
 
+      <div id="chat-recovery" class="hidden" role="status">
+        <span></span>
+        <button class="mini-btn" id="chat-settings" data-i18n="chat.settings">Koneksi AI</button>
+        <button class="mini-btn" id="chat-retry" data-i18n="chat.retry">Coba lagi</button>
+      </div>
       <!-- Input -->
       <div class="chat-input">
         <button id="btn-mic" data-i18n-title="chat.micTip" data-i18n="chat.mic">Mic</button>
@@ -146,13 +156,11 @@
         <button id="btn-bubble" data-i18n-title="chat.sendTip" data-i18n="chat.send">Kirim</button>
         <button id="btn-chat-stop" class="hidden" data-i18n-title="chat.stopTip" data-i18n="chat.stop">Stop</button>
       </div>
-      <!-- Quick phrase: 4 icebreaker saja (dipangkas dari 7 — dock bawah
-           tidak boleh lebih ramai dari inputnya; sisanya tetap bisa diketik). -->
       <div class="quick-phrases">
         <button class="phrase-btn" data-phrase="Halo~" data-i18n="chat.phrase1">Halo~</button>
-        <button class="phrase-btn" data-phrase="Apa kabar?" data-i18n="chat.phrase2">Apa kabar?</button>
-        <button class="phrase-btn" data-phrase="Ceritakan tentang dirimu" data-i18n="chat.phrase3">Cerita dong</button>
-        <button class="phrase-btn" data-phrase="Semangat ya!" data-i18n="chat.phrase5">Semangat!</button>
+        <button class="phrase-btn" data-agenda="note" data-i18n="agenda.note" data-i18n-title="agenda.local">Catat</button>
+        <button class="phrase-btn" data-agenda="remind" data-i18n="agenda.remind" data-i18n-title="agenda.example">Ingatkan</button>
+        <button class="phrase-btn" data-i18n="agenda.focus" data-i18n-title="agenda.local">Fokus 25 menit</button>
       </div>
       <label class="brain-toggle">
         <input type="checkbox" id="toggle-brain" checked />

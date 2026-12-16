@@ -45,6 +45,40 @@ perangkatmu.
   bereaksi terhadap kursor dan sentuhan, dan bisa diajak bicara dengan
   konfigurasi suara yang sesuai.
 
+## Agenda tanpa API
+
+Di **Chat**, ketik `Catat beli kopi`, `Ingetin gue minum 10 menit lagi`,
+atau `Fokus 25 menit`. Ketik `Agenda` untuk melihat daftar. Catatan dan
+pengingat ini disimpan di perangkat dan bisa dipakai sebelum model Live2D
+dipasang. Pengingat tampil selama Lumimi terbuka. Yang terlewat muncul
+saat aplikasi dibuka kembali. Buka agenda untuk menyunting tanggal,
+mengulang setiap hari kerja, menunda atau menandai selesai. Timer fokus
+menahan sapaan spontan.
+
+Di **Pengaturan → AI → Chat dan Pet**, pilih **Agenda saja** untuk menghentikan
+panggilan model bahasa Companion, **AI lokal** untuk satu server
+OpenAI-compatible aktif di komputer ini, atau **Koneksi yang dipilih** untuk
+memakai aturan koneksi biasa. Kamu juga bisa memeriksa, mengoreksi atau
+melupakan memori, mengatur jam tenang dan mengekspor agenda. Pengenalan
+suara, pembacaan teks, Assistant dan VTuber punya pengaturan masing-masing.
+
+Chat dan Pet berbagi percakapan sampai aplikasi ditutup. Bersihkan Chat
+mereset percakapan itu. Agenda dan memori tersimpan tetap ada.
+
+Buka **Agenda → Rutinitas dan ringkasan mingguan** untuk menjadwalkan
+kebiasaan pagi atau malam. Di pengaturan Chat dan Pet, kamu bisa mengatur
+target harian dan mengaktifkan saran rutinitas. Saran memakai riwayat
+penyelesaian tujuh hari terakhir di perangkat. Kamu yang memilih pengingat
+yang akan disimpan.
+
+Di Windows, **Siapkan AI lokal** memeriksa server Ollama atau llama.cpp
+yang sudah berjalan. **Integrasi Windows** menyediakan pilihan startup,
+pengingat di baki sistem dan pintasan global. Tekan **Ctrl + Alt + N**
+untuk mencatat tanpa membuka Chat atau **Ctrl + Alt + L** untuk mengetik
+di Chat. Saat mode baki aktif, menutup jendela membuat Lumimi tetap
+berjalan. Klik kanan ikon baki lalu pilih **Keluar dari Lumimi** untuk
+menghentikannya.
+
 ## Cara kerjanya
 
 Aplikasi Windows menggabungkan shell Tauri, frontend Live2D ter-embed, dan

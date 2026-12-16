@@ -742,9 +742,9 @@ Companion proactive sebaiknya ditekan agar tidak mengganggu task.
 
 Companion proactive tidak berjalan.
 
-Gate panggung memeriksa toggle Brain dan mode lewat transport. Suppression
-saat Worker berjalan di mode `stage` masih menjadi gap karena sub-status
-Assistant di payload mode adalah placeholder. Rincian implementasi ada di
+Gate panggung memeriksa toggle Brain, mode aktif dan status Worker.
+Di `stage`, pekerjaan aktif atau permintaan izin tertunda menahan
+komentar spontan. Input pengguna tetap dapat diproses. Lihat
 [MODES.md](MODES.md#mode-aktif-dan-teardown).
 
 ---

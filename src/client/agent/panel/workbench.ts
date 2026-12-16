@@ -21,6 +21,7 @@
 
 import { createLifecycle } from "../../lifecycle";
 import { httpBase } from "../../transport";
+import { workerOccupied, workerStatus } from "../worker-status";
 import { deriveAgentState } from "./state";
 import type { AgentStateView } from "./state";
 import { createAssistantApi, bootThenPoll } from "./api";
@@ -93,7 +94,7 @@ function speakAsCharacter(text: string, cls: string = "worker_actor"): void {
   try { window.__live2dAgent?.speak?.(clean, undefined, { cls }); } catch {}
 }
 
-export function startWorkbench(): () => void {
+export function startWorkbench(focusWorker = false): () => void {
   activeDestroy?.();
   API = httpBase();
   assistantApi = createAssistantApi(API);
@@ -139,7 +140,8 @@ export function startWorkbench(): () => void {
     onWorkdirCommit: (v) => {
       void postJson(API + "/api/assistant/start", { workDir: v || undefined })
         .then((d) => {
-          if (d?.warning) pushMarker("⚠ " + d.warning, "warn");
+          if (d?.attached) pushMarker(t("worker.workdirBusy"), "warn");
+          else if (d?.warning) pushMarker("⚠ " + d.warning, "warn");
           else if (v) pushMarker(t("as.workdirSet", { dir: v }), "ok");
           render();
           refreshStatus();
@@ -190,6 +192,9 @@ export function startWorkbench(): () => void {
   let destroy = false;
   let lastSeq = 0;
   let prevBusy = false;
+  // Tunggu snapshot pertama sebelum mengizinkan pengiriman ke slot.
+  let workerBusy = true;
+  let statusUnavailable = false;
   let busySinceMs = 0;
   let currentPlan: any[] = [];
   let dockCollapsed = (() => {
@@ -347,11 +352,11 @@ export function startWorkbench(): () => void {
   }
 
   function render(): void {
-    view.setEmpty(transcript.blocks.length === 0 && !liveAsk);
+    view.setEmpty(!transcript.blocks.length && !liveAsk && !workerBusy);
     if (transcript.blocks.length || liveAsk) {
       view.renderItems(itemsForRender(), expanded, changesOpen, todoOpen);
     }
-    view.composer.setBusy(!!liveAsk || isBusy(), !!liveAsk);
+    view.composer.setBusy(!!liveAsk || workerBusy, !!liveAsk, statusUnavailable);
     renderHeader();
   }
 
@@ -365,10 +370,6 @@ export function startWorkbench(): () => void {
     const run = () => { renderQueued = false; render(); renderDock(); };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
     else setTimeout(run, 32);
-  }
-
-  function isBusy(): boolean {
-    return !!lastSv && (lastSv.state === "thinking" || lastSv.state === "executing");
   }
 
   function renderDock(): void {
@@ -427,6 +428,7 @@ export function startWorkbench(): () => void {
 
   function finishLive(): void {
     liveAsk = null;
+    if (destroy) return;
     transcript.endLive();
     pushTurnChangesMarker();
     render();
@@ -471,12 +473,14 @@ export function startWorkbench(): () => void {
     transcript.beginLive();
     render();
     try {
-      const r = await fetch(API + path, {
+      const request = fetch(API + path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
         signal: ac.signal,
       });
+      refreshStatus();
+      const r = await request;
       await readSseStream(r, (ev) => {
         if (liveAsk) liveAsk.receivedAnyEvent = true;
         handleSse(ev);
@@ -494,8 +498,11 @@ export function startWorkbench(): () => void {
         return;
       }
       // Kasus A: belum ada event — cek status FRESH sebelum memutuskan.
-      let busyNow = false;
-      try { busyNow = !!(await assistantApi.status(requestSignal)).busy; } catch {}
+      const status = await workerStatus.refresh();
+      if (destroy) return;
+      if (ac.signal.aborted) { finishLive(); return; }
+      // Hanya kirim ulang bila slot benar-benar diketahui bebas.
+      const busyNow = !status || workerOccupied(status);
       if (decideFallback({ receivedAnyEvent: false, busyNow }) === "resend") {
         try {
           const d = await postJson(API + fallback.path, fallback.body);
@@ -528,7 +535,7 @@ export function startWorkbench(): () => void {
 
   function send(text: string): void {
     const txt = String(text || "").trim();
-    if (!txt || liveAsk) return;
+    if (!txt || liveAsk || workerBusy) return;
     snapshotPlan();
     transcript.appendUser(txt);
     // Konteks input user untuk ack companion (aturan alur respons #2) —
@@ -542,6 +549,7 @@ export function startWorkbench(): () => void {
   }
 
   function approve(apId: string, ok: boolean, always = false): void {
+    if (destroy || localApprovals.has(apId) || queuedApprovals.some(item => item.id === apId)) return;
     if (liveAsk) {
       // Workbench sedang men-streaming giliran lain — antrekan keputusan.
       queuedApprovals.push({ id: apId, ok, always });
@@ -566,6 +574,7 @@ export function startWorkbench(): () => void {
   async function stopAgent(): Promise<void> {
     try { await postJson(API + "/api/assistant/stop", {}); } catch {}
     liveAsk?.abort.abort();
+    refreshStatus();
     pushMarker(t("as.stopped"), "warn");
     render();
   }
@@ -645,14 +654,19 @@ export function startWorkbench(): () => void {
   let lastQueue: Array<{ taskId: string; prompt: string }> = [];
   let lastFilesTouched = 0;
 
-  async function refreshStatus(): Promise<void> {
+  function refreshStatus(): void {
+    if (!destroy) void workerStatus.refresh();
+  }
+
+  function applyStatus(st: AssistantStatus | null): void {
     if (destroy) return;
-    let st: AssistantStatus;
-    try {
-      st = await assistantApi.status(requestSignal);
-    } catch {
+    statusUnavailable = !st;
+    if (!st) {
+      workerBusy = true;
+      render();
       return;
     }
+    workerBusy = workerOccupied(st);
     if (st.busy && !prevBusy) { busySinceMs = Date.now(); snapshotPlan(); }
     if (!st.busy) busySinceMs = 0;
     lastSv = deriveAgentState(st, busySinceMs, Date.now());
@@ -694,12 +708,16 @@ export function startWorkbench(): () => void {
     // izin dan tak akan terisi → pensiunkan (jangan spinner abadi).
     if (!liveAsk) transcript.retireStaleRunning(pendingIds);
     render();
-    if (prevBusy && !st.busy && !liveAsk) await syncHistory();
-    prevBusy = !!st.busy;
-    const histCount = typeof st.historyCount === "number" ? st.historyCount : null;
-    if (historyNeedsSync(histCount, lastHistoryCount, !!liveAsk)) {
-      lastHistoryCount = histCount as number;
-      await syncHistory();
+    if (focusWorker) {
+      focusWorker = false;
+      view.focusWork();
+    }
+    const finished = prevBusy && !workerBusy && !liveAsk;
+    prevBusy = workerBusy;
+    const count = typeof st.historyCount === "number" ? st.historyCount : null;
+    if (finished || historyNeedsSync(count, lastHistoryCount, !!liveAsk)) {
+      if (count !== null) lastHistoryCount = count;
+      void syncHistory();
     }
   }
 
@@ -798,15 +816,17 @@ export function startWorkbench(): () => void {
       const d = await assistantApi.events(0, signal);
       lastSeq = d.latest || 0;
     } catch {}
+    if (!lifecycle.alive) return;
+    lifecycle.add(workerStatus.subscribe(applyStatus));
+    refreshStatus();
   }, [
-    { run: () => { void refreshStatus(); }, ms: 2000 },
+    { run: () => { void workerStatus.read(); }, ms: 2000 },
     { run: () => { void pollBus(); }, ms: 1500 },
   ]);
 
   applyDock();
   wireDockDivider();
-  view.composer.setBusy(false, false);
-  view.composer.focus();
+  if (!focusWorker) view.composer.focus();
   render();
   renderDock();
 
@@ -815,6 +835,7 @@ export function startWorkbench(): () => void {
     if (destroy) return;
     destroy = true;
     lifecycle.destroy();
+    void workerStatus.refresh();
     view.destroy();
     actor.stop();
     liveAsk?.abort.abort();

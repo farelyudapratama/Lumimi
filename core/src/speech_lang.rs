@@ -115,7 +115,7 @@ pub async fn translate_for_speech(config_path: &Path, text: &str, tts_lang: &str
     );
     let clipped: String = src.chars().take(2000).collect();
     let messages = [ChatMessage { role: "user".into(), content: clipped.clone() }];
-    let first = match llm::llm_for_role(config_path, "chat", &messages, &sys).await {
+    let first = match llm::companion_llm(config_path, "chat", &messages, &sys).await {
         Ok(ok) => strip_quotes(&ok.reply),
         Err(_) => return src, // gagal = teks asli (bukan jalur kritis)
     };
@@ -136,7 +136,7 @@ pub async fn translate_for_speech(config_path: &Path, text: &str, tts_lang: &str
         role: "user".into(),
         content: format!("{clipped}\n\nPrevious wrong answer: {first}"),
     }];
-    match llm::llm_for_role(config_path, "chat", &messages2, &sys2).await {
+    match llm::companion_llm(config_path, "chat", &messages2, &sys2).await {
         Ok(ok2) => {
             let out = strip_quotes(&ok2.reply);
             if !out.is_empty() && detect_speech_lang_base(&out) == target {

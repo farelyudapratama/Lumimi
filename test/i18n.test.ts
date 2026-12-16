@@ -51,7 +51,7 @@ describe("i18n dictionaries", () => {
 });
 
 describe("i18n markup coverage", () => {
-  for (const file of ["static/index.html", "static/pet.html", "static/vtuber.html"]) {
+  for (const file of ["static/index.html", "static/pet.html", "static/vtuber.html", "static/capture.html"]) {
     test(`${file} — semua kunci data-i18n* dikenal`, () => {
       const missing = htmlKeys(file).filter((k) => !(k in DICT_ID) || !(k in DICT_EN));
       expect(missing).toEqual([]);

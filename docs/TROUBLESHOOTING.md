@@ -3,7 +3,47 @@
 Masalah umum dan solusinya. Detail arsitektur: [`AGENTS.md`](../AGENTS.md) untuk
 kontributor, README untuk ringkasan produk.
 
-- **Chat diam total atau panggung kosong?** Belum `bun run build`: `static/js/bundle.js` dan `static/js/live2d-view.mjs` tidak ada (dua-duanya di-gitignore), jadi `window.__agent` tidak terpasang dan renderer tidak termuat. Jalankan build, lalu refresh.
+- **Chat tidak membalas?** Ketik `Agenda` untuk memeriksa alur lokal.
+  Jika daftar muncul, Chat siap dipakai meski belum ada model Live2D.
+  Untuk percakapan AI, nyalakan **Biar dia mikir sendiri**. Saat ada
+  pesan kegagalan, buka **Koneksi AI**. Pastikan koneksi untuk chat
+  diaktifkan. Untuk akses ditolak, cek kunci dan izin model. Untuk 402,
+  cek saldo. Untuk 429, tunggu atau periksa kuota. Setelah memperbaiki
+  koneksi, pilih **Coba lagi** tanpa mengetik ulang pesan.
+- **Pengingat tidak muncul?** Ketik `Agenda` dan cek waktu yang tersimpan.
+  Di desktop, periksa folder data yang berisi `daily.sqlite3`. Di browser
+  dev, pakai profil dan origin yang sama. Pengingat yang terlewat muncul
+  saat Lumimi dibuka kembali.
+- **Pintasan tidak bekerja?** Aktifkan pintasan di Integrasi Windows lalu
+  simpan. Jika aplikasi lain memakai salah satu kombinasi, kedua pintasan
+  dibatalkan. Bebaskan kombinasi tersebut dan coba lagi.
+- **Pengingat Windows tidak muncul?** Aktifkan baki dan notifikasi, lalu
+  periksa pengaturan notifikasi Windows. Agenda dalam aplikasi tetap
+  menampilkan tenggat. Sebelum memindahkan instalasi portable, matikan
+  startup dan simpan. Aktifkan kembali dari lokasi baru.
+- **Agenda lama belum muncul?** Buka profil asal. Impor pertama memeriksa
+  `lumimi.agenda.v1.*` dan menyimpan ID lama. Untuk profil berbeda, pilih
+  **Pengaturan → AI → Data agenda → Ekspor agenda** lalu impor JSON di
+  profil tujuan. Periksa jumlah dan isi sebelum membersihkan salinan lama.
+  Ekspor sebelum downgrade. Versi lama tidak membaca SQLite dan tidak
+  mendukung seluruh aturan pengulangan.
+- **Database gagal dibuka?** Tutup aplikasi dan salin folder data ke
+  tempat aman. Periksa ruang serta izin. Untuk memulihkan, gunakan salinan
+  database dari aplikasi yang sudah ditutup atau impor ekspor ke instalasi
+  bersih. Jangan menimpa berkas yang rusak sebelum membuat salinan.
+- **AI lokal tidak merespons?** Pastikan server yang dipilih berjalan,
+  model tersedia dan alamat memakai IP loopback seperti
+  `http://127.0.0.1:11434/v1`. Aktifkan koneksi dan uji dari tab AI.
+  Tombol uji di daftar koneksi memeriksa jawaban teks. Di desktop,
+  **Siapkan AI lokal** juga mendeteksi streaming dan format panggilan
+  tool tanpa menjalankan tool. Panduan ini untuk server tanpa kunci API.
+  Kapasitas konteks yang dilaporkan model bisa berbeda dari kapasitas
+  efektif di komputer ini. Pilih **Agenda saja** untuk menghentikan
+  panggilan model bahasa Companion.
+- **Tombol Chat tidak merespons dan panggung kosong saat menjalankan dari source?**
+  Jalankan `bun run build`, lalu muat ulang. Build menghasilkan
+  `static/js/bundle.js` untuk Chat dan `static/js/live2d-view.mjs` untuk
+  panggung. Keduanya diabaikan Git.
 - **Karakter kurang atau terlalu lebay mengikuti mouse?** Panel konfigurasi, slider **Ekspresif kepala/mata/badan (gaze)**: per-model, live-apply, persist lewat Simpan.
 - **Diam 30 menit?** Tab AI, **Kelakuan**, **Hidup**, Simpan. Otak membaca `quietMs` langsung dari `window.__appEvents` (live, tanpa restart).
 - **0 emosi?** Cek console `[exp3] adopted N`. Kalau 0, model memang tanpa `.exp3`; bikin preset `emosi` di tab Sheet.
