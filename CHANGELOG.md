@@ -9,6 +9,26 @@
 > belum pernah punya trace rilis (nol tag). Rilis pertama yang ditandai
 > karena itu mulai dari `0.1.0`.
 
+## [0.1.3] — 2026-12-16
+
+### Added
+- **Lumimi untuk pemakaian sehari-hari (PR 01–12)** — paket fitur companion harian; rincian cakupan dan batas verifikasi di `docs/RENCANA-DAILY-COMPANION.md`, perilaku runtime di `docs/MODES.md`.
+- **Agenda lokal tanpa API** (`core/src/agenda.rs`) — catatan, pengingat, timer fokus, pengulangan kalender lokal, tunda, selesai/undo, dan riwayat; SQLite v1 transaksional di `data/daily.sqlite3` dengan konflik revisi, impor ID legacy, serta ekspor JSON. Parser perintah lokal (`src/client/shell/agenda.ts`) berjalan sebelum chat dan tidak membatalkan toggle otak.
+- **Satu percakapan Chat–Pet** (`core/src/companion_session.rs`) — sesi Companion di RAM (maks. 400 giliran/proses), urutan/epoch/kepemilikan permintaan lewat IPC, transkrip Pet dikirim via BroadcastChannel ber-port shell, satu pemilik suara. Clear Chat mereset percakapan tanpa menghapus agenda atau memori.
+- **AI lokal opsional** (`core/src/local_ai.rs`) — Ollama/llama.cpp hanya lewat loopback (proxy/redirect diblokir), probe dua pesan sintetis yang tidak menjalankan tool dan tidak menyalin kunci, serta mode **Agenda saja / AI lokal / Koneksi terpilih** di pengaturan Chat dan Pet. Default routing lama tidak berubah bila preferensi tidak diisi.
+- **Status Worker bersama** (`src/client/agent/worker-status.ts`) — Chat dan Workbench memakai satu pembaca status (`approval | busy | idle | off | unknown`); komentar idle ditahan saat Worker sibuk/approval; chip status bisa dibuka lewat keyboard tanpa mengirim ulang tugas atau menyetujui apa pun.
+- **Kendali memori** — cari, koreksi, hapus satu/semua, dan jeda ekstraksi di panel "Yang Lumimi ingat"; konflik teks dan hasil ekstraksi lama ditolak.
+- **Rutinitas dan ringkasan 7 hari** — preset pagi/malam/kebiasaan, target harian, serta saran pola dari riwayat penyelesaian tujuh tanggal lokal; semua data tetap lokal.
+- **Integrasi Windows** (`agent-shell/src/desktop.rs`) — startup per pengguna, baki + notifikasi jumlah pengingat, pintasan `Ctrl+Alt+L` (Chat) dan `Ctrl+Alt+N` (catatan cepat di jendela `capture`), hide-on-close, dan Quit eksplisit dari menu baki.
+- **Jendela catatan cepat** (`static/capture.html`) dengan capability `capture`; penyimpanan lewat IPC dan i18n id/en.
+
+### Catatan
+- Verifikasi perangkat yang belum dilakukan (lihat `docs/RENCANA-DAILY-COMPANION.md`): siklus sleep/perubahan zona waktu level OS, mic dan akurasi STT nyata, startup login + notifikasi Windows di akun pengguna asli, serta kapasitas model AI lokal di perangkat tujuan.
+
+### Tests
+- Gate hijau penuh: `bun run build`, `bunx tsc --noEmit`, `bun run test` (770 unit + 338 guard), `cargo test --workspace` (286 core + 8 engine; 2 ignored).
+- Uji baru: `agenda`, `daily`, `companion-desktop`, `worker-status`; perluasan `companion-concurrency` dan `companion-memory`.
+
 ## [0.1.2] — 2026-10-12
 
 ### Added
