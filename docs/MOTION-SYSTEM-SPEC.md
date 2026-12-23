@@ -10,7 +10,8 @@
 ```text
 src/client/animation/motion-dsl.ts        Format Motion Asset + evaluator keyframe + sanitize
 src/client/animation/motion-io.ts         Konversi dua arah Motion Asset ↔ .motion3.json (ekspor/impor)
-src/client/animation/motion-registry.ts   Registry 2 sumber gerakan
+src/client/animation/motion-registry.ts   Registry klip native, gerakan user, dan paket model
+src/client/motion-packs/                  Paket keyframe role per sidik jari rig
 src/client/animation/motion-runtime.ts    Satu-satunya pemutar animasi (scheduler + blending)
 src/client/animation/motion-compiler.ts   Beat storyboard → keyframe deterministik (§17c)
 src/client/animation/motion-critic.ts     Critic numerik read-only: skor + temuan (§17c)
@@ -145,17 +146,39 @@ MotionRegistry.createRegistry()  // src/build.ts → window.MotionRegistry
 register(asset) · get(id) · has(id) · list() · remove(id, source) · search({tags, emotion})
 ```
 
-Registry menggabungkan DUA sumber tanpa menyalin datanya:
+Registry menggabungkan tiga sumber:
 
 1. **native** — klip `.motion3.json` milik model, **per-klip** (priority 90,
    via `registerNativeClips`; tiap entri membawa `native:{group,index}` untuk
    playback exact)
 2. **user** — Motion Asset buatan Motion Studio / agent (`replaceUserMotions`)
+3. **builtin** dengan `fromPack` — paket gerakan untuk rig yang cocok. SHA-256
+   dihitung lokal dari buffer `.moc3` saat dimuat. Nama folder bebas. Paket
+   tidak menyertakan model, tidak ditulis ke `data/`, dan mengalah pada ID
+   klip native, motion user, serta preset gerak yang sudah ada saat pemuatan.
+   Untuk menambah paket, ikuti `src/client/motion-packs/lumine.json`, daftarkan
+   di `index.ts` sebelahnya dan tambahkan label `motionPack.<prefix>_<id>`
+   ke kedua kamus. Setiap kurva berisi pasangan detik dan nilai role; titik
+   netral awal dan akhir ditambahkan otomatis sebelum sanitasi.
+   Field opsional `reaction` memilih pemicu di Chat: `idle`, `listen`,
+   `question`, atau `return`. Setiap pemicu punya antrean acak sendiri
+   (`nextReaction`), tanpa pengulangan sampai satu putaran lengkap. Hanya
+   entri `fromPack` yang ikut; klip lokal dengan ID sama tidak diputar otomatis.
+
+   Untuk paket Lumine, `lumine-eyes.json` mengatur bukaan kedua kelopak
+   (`both`, dengan pengganti per sisi `left`/`right`), senyum dan aksen mata.
+   Nilai kelopak −1/0/+1 berarti minimum/default/maksimum rig. Saat registrasi,
+   `devToActual` mengubah kurva ke trek parameter berdasarkan role aktif dan
+   range Core. ID efek tambahan hanya berlaku pada hash paket yang cocok.
+   Kedip mengikuti waktu klip termasuk saat durasi mengikuti ucapan. Intensitas
+   tubuh tidak mengurangi penutupan kelopak. Setelah klip selesai, framework
+   kembali mengatur kedip. Trek mata hati hanya diputar jika afinitas dan
+   opsi berani aktif dengan skor minimal 80 saat klip dipilih.
 
 > **Gesture bawaan aplikasi (9 gesture prosedural `GESTURE_LIBRARY`) DIHAPUS**
 > (keputusan user, 2026-09-27): model Live2D tidak bisa memakainya secara
-> bermakna, dan daftarnya justru memenuhi prompt LLM. Gerakan kini seluruhnya
-> dari klip native model + motion user/preset 'gerak'.
+> bermakna, dan daftarnya justru memenuhi prompt LLM. Paket per rig hanya
+> masuk katalog saat sidik jari cocok.
 
 Setiap entri: `id, name, description, source, tags, duration,
 emotionCompatibility, intensityRange, cooldown, priority, capabilities`.
@@ -540,6 +563,17 @@ motion sebelumnya, cooldown, kemampuan model. Contoh: "Aku pergi dulu." →
 runtime = executor deterministik.**
 
 # 22. Idle System
+
+Di Chat, bila gerakan idle dan Mode Otak aktif, setiap kesempatan idle ketiga
+dapat memakai klip `idle` setelah gerbang proaktif (termasuk status Worker).
+Klip `listen` merespons aktivitas suara lokal pada rekaman mikrofon Chat,
+maksimal sekali per 7–9,5 detik, tanpa memicu saat tes mic. Klip `question`
+dipicu sesudah segmen terakhir balasan Chat selesai dengan tanda tanya.
+Klip `return` mengikuti gerbang sapaan saat pengguna kembali. Pemicu ini
+memakai prioritas 20, mengalah pada speech, edit, dan motion aktif. Saat
+berpindah panel, reaksi otomatis dihentikan. Preview manual melalui Motion
+Studio tetap tersedia. Director melihat hingga 48 deskripsi motion; klip
+percakapan didahulukan dari klip reaktif.
 
 Micro-motion/idle tetap ada, sebagai layer motion prioritas TERENDAH. Idle
 otomatis mundur saat motion prioritas lebih tinggi memegang parameter

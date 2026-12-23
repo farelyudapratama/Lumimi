@@ -89,31 +89,43 @@ export async function getDailyConfig() {
   Object.assign(options, defaults, cfg.companion);
   return cfg;
 }
+let saving = Promise.resolve();
+export function updateOptions(patch: Partial<DailyOptions>) {
+  const pending = saving.then(() => saveOptions({ ...options, ...patch }));
+  saving = pending.catch(() => {});
+  return pending;
+}
 export async function saveOptions(next: DailyOptions) {
   const saved = transport.isEmbedded()
     ? await settings<DailyOptions>({ op: "save", options: next })
     : (await transport.postJson("/api/config", { action: "saveCompanion", options: next })).companion;
   Object.assign(options, next, saved);
   window.dispatchEvent(new Event("daily:settings"));
-  localStorage.setItem("lumimi.settings.revision", crypto.randomUUID());
+  try { localStorage.setItem("lumimi.settings.revision", crypto.randomUUID()); } catch {}
 }
 export async function activity() {
   if (!transport.isEmbedded() || !options.activity) return null;
   return settings<string | null>({ op: "activity" }).catch(() => null);
 }
 
-export type PersonalMemory = { id: string; source?: string; text: string; updatedAt?: number };
+export type PersonalMemory = { id: string; source?: string; origin?: string; text: string; updatedAt?: number };
 export async function memoryCommand(request: Request): Promise<PersonalMemory[]> {
   const result = transport.isEmbedded()
     ? await settings<any>({ op: "memory", request })
     : request.op === "list"
       ? await transport.getJson("/api/companion/memory?review=1")
       : await transport.postJson("/api/companion/memory", request);
-  return result.entries ?? [];
+  if (!Array.isArray(result.entries)) throw new Error("memory");
+  if (request.op === "edit" || request.op === "forget") {
+    window.dispatchEvent(new Event("daily:memory-revised"));
+    try { localStorage.setItem("lumimi.memory.revision", crypto.randomUUID()); } catch {}
+  }
+  return result.entries;
 }
 
 export function listenOptions() {
   window.addEventListener("storage", (event) => {
+    if (event.key === "lumimi.memory.revision") window.dispatchEvent(new Event("daily:memory-revised"));
     if (event.key === "lumimi.settings.revision") {
       void getDailyConfig()
         .then(() => window.dispatchEvent(new Event("daily:settings")))

@@ -13,6 +13,7 @@
 //!   ldim=24 → latent_dim = 24*6 = 144.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 use ndarray::{Array, Array1, Array3, IxDyn};
 use ort::session::{builder::GraphOptimizationLevel, Session};
@@ -24,6 +25,117 @@ use crate::text::UnicodeProcessor;
 // Konstanta model (tetap untuk supertonic-3; dibaca dari tts.json saat load).
 const SAMPLE_RATE: u32 = 44100;
 
+/// ONNX Runtime dimuat dinamis (`load-dynamic`) dari DLL DirectML build
+/// (runtime 1.22, cocok dengan ORT_API_VERSION crate ort). Inisialisasi
+/// sekali; dipanggil core sebelum session pertama.
+static ORT_RUNTIME: OnceLock<Result<(), String>> = OnceLock::new();
+
+pub fn init_runtime(dll_path: &Path) -> Result<(), String> {
+    ORT_RUNTIME
+        .get_or_init(|| {
+            if !dll_path.exists() {
+                return Err(format!(
+                    "runtime ONNX Runtime belum ada di {} (jalankan setup:ort)",
+                    dll_path.display()
+                ));
+            }
+            ort::init_from(dll_path.to_string_lossy().into_owned())
+                .commit()
+                .map(|_| ())
+                .map_err(|e| format!("gagal memuat {}: {e}", dll_path.display()))
+        })
+        .clone()
+}
+
+/// Backend inferensi yang benar-benar dipakai + alasan fallback bila GPU gagal.
+#[derive(Clone, Debug)]
+pub struct BackendInfo {
+    pub backend: &'static str, // "directml" | "cpu"
+    pub device_id: Option<i32>,
+    pub adapter_name: Option<String>,
+    pub fallback_error: Option<String>,
+}
+
+/// Satu adapter DXGI (urutan = `device_id` DirectML).
+#[derive(Clone, Debug)]
+pub struct GpuAdapterInfo {
+    pub index: i32,
+    pub name: String,
+    pub vendor_id: u32,
+    pub dedicated_vram_mb: u64,
+    pub shared_memory_mb: u64,
+    pub is_software: bool,
+}
+
+/// Daftar adapter DXGI dalam urutan yang sama dengan `device_id` DirectML.
+/// Kosong di non-Windows atau bila DXGI tak bisa diinisialisasi.
+#[cfg(windows)]
+pub fn directml_adapters() -> Vec<GpuAdapterInfo> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
+    };
+    let mut out = Vec::new();
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return out;
+    };
+    for index in 0u32.. {
+        let adapter = match unsafe { factory.EnumAdapters1(index) } {
+            Ok(a) => a,
+            Err(_) => break, // DXGI_ERROR_NOT_FOUND = akhir daftar
+        };
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        let end = desc
+            .Description
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(desc.Description.len());
+        let name = String::from_utf16_lossy(&desc.Description[..end]);
+        out.push(GpuAdapterInfo {
+            index: index as i32,
+            name,
+            vendor_id: desc.VendorId,
+            dedicated_vram_mb: (desc.DedicatedVideoMemory / (1024 * 1024)) as u64,
+            shared_memory_mb: (desc.SharedSystemMemory / (1024 * 1024)) as u64,
+            is_software: (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0,
+        });
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn directml_adapters() -> Vec<GpuAdapterInfo> {
+    Vec::new()
+}
+
+/// Pilih adapter terbaik untuk inferensi: utamakan GPU diskrit (VRAM khusus
+/// >= 512 MB), lalu VRAM terbesar; adapter software (WARP) tidak pernah dipilih.
+fn select_adapter(adapters: &[GpuAdapterInfo]) -> Option<GpuAdapterInfo> {
+    let rank = |a: &GpuAdapterInfo| -> (u8, u64) {
+        let tier = if a.dedicated_vram_mb >= 512 {
+            2
+        } else if a.dedicated_vram_mb > 0 {
+            1
+        } else {
+            0
+        };
+        (tier, a.dedicated_vram_mb)
+    };
+    adapters
+        .iter()
+        .filter(|a| {
+            !a.is_software && !a.name.to_ascii_lowercase().contains("microsoft basic render")
+        })
+        .cloned()
+        .max_by_key(rank)
+}
+
+/// Adapter yang dipilih mode `auto` (None bila tidak ada GPU hardware).
+pub fn preferred_adapter() -> Option<GpuAdapterInfo> {
+    select_adapter(&directml_adapters())
+}
+
 pub struct SuperTonic {
     dp: Session,
     text_enc: Session,
@@ -34,6 +146,7 @@ pub struct SuperTonic {
     base_chunk_size: i64,
     chunk_compress_factor: i64,
     ldim: i64,
+    backend: BackendInfo,
 }
 
 /// Voice style: dua tensor (data flat + bentuk). Bentuk diambil dari file
@@ -63,26 +176,145 @@ impl SuperTonic {
             .map_err(|e| format!("gagal baca unicode_indexer.json: {e}"))?;
         let proc = UnicodeProcessor::from_indexer_json(&indexer_text)?;
 
-        let mk = |name: &str| -> Result<Session, String> {
-            Session::builder()
-                .map_err(|e| format!("session builder: {e}"))?
-                .with_optimization_level(GraphOptimizationLevel::Level3)
-                .map_err(|e| format!("opt level: {e}"))?
-                .commit_from_file(onnx.join(name))
-                .map_err(|e| format!("gagal muat {name}: {e}"))
+        type Sessions = (Session, Session, Session, Session);
+        let mk_all = |device: Option<i32>| -> Result<Sessions, String> {
+            let mk = |name: &str| -> Result<Session, String> {
+                let b = Session::builder()
+                    .map_err(|e| format!("session builder: {e}"))?
+                    .with_optimization_level(GraphOptimizationLevel::Level3)
+                    .map_err(|e| format!("opt level: {e}"))?;
+                let b = match device {
+                    Some(dev) => {
+                        #[cfg(windows)]
+                        {
+                            use ort::execution_providers::directml::DirectMLExecutionProvider;
+                            b.with_execution_providers([DirectMLExecutionProvider::default()
+                                .with_device_id(dev)
+                                .build()])
+                                .map_err(|e| format!("DirectML EP gagal: {e}"))?
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = dev;
+                            return Err("DirectML hanya tersedia di Windows".into());
+                        }
+                    }
+                    None => b,
+                };
+                b.commit_from_file(onnx.join(name))
+                    .map_err(|e| format!("gagal muat {name}: {e}"))
+            };
+            Ok((
+                mk("duration_predictor.onnx")?,
+                mk("text_encoder.onnx")?,
+                mk("vector_estimator.onnx")?,
+                mk("vocoder.onnx")?,
+            ))
         };
 
+        // Utamakan GPU (DirectML) bila device punya adapter hardware; fallback
+        // CPU otomatis saat GPU tidak ada atau sesi DirectML gagal dibuat.
+        // Env test: LUMIMI_TTS_ACCEL=cpu|gpu|auto (default auto),
+        //           LUMIMI_DML_DEVICE=<index adapter DXGI> (menimpa pilihan auto).
+        let accel = std::env::var("LUMIMI_TTS_ACCEL")
+            .unwrap_or_else(|_| "auto".into())
+            .to_ascii_lowercase();
+        let want_gpu = !matches!(accel.as_str(), "cpu" | "off" | "false" | "0");
+        let env_device = std::env::var("LUMIMI_DML_DEVICE")
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok());
+        let adapters = if want_gpu { directml_adapters() } else { Vec::new() };
+        let mut selection_error: Option<String> = None;
+        let chosen: Option<(i32, Option<String>)> = if !want_gpu {
+            None
+        } else if let Some(dev) = env_device {
+            // Override eksplisit tetap harus menunjuk adapter hardware yang
+            // terdaftar; device_id liar membuat DirectML memakai adapter default
+            // / software yang sangat lambat, bukan gagal cepat.
+            match adapters.iter().find(|a| a.index == dev && !a.is_software) {
+                Some(a) => Some((dev, Some(a.name.clone()))),
+                None => {
+                    selection_error = Some(format!(
+                        "adapter GPU DirectML device {dev} tidak ditemukan/tidak didukung"
+                    ));
+                    None
+                }
+            }
+        } else {
+            select_adapter(&adapters).map(|a| (a.index, Some(a.name)))
+        };
+        let (sessions, backend) = match chosen {
+            Some((device, adapter_name)) => match mk_all(Some(device)) {
+                Ok(s) => (
+                    s,
+                    BackendInfo {
+                        backend: "directml",
+                        device_id: Some(device),
+                        adapter_name,
+                        fallback_error: None,
+                    },
+                ),
+                Err(e) => {
+                    eprintln!(
+                        "[tts] DirectML gagal (device {device} {}): {e} - fallback CPU",
+                        adapter_name.as_deref().unwrap_or("?")
+                    );
+                    (
+                        mk_all(None)?,
+                        BackendInfo {
+                            backend: "cpu",
+                            device_id: None,
+                            adapter_name: None,
+                            fallback_error: Some(e),
+                        },
+                    )
+                }
+            },
+            None => {
+                if let Some(err) = &selection_error {
+                    eprintln!("[tts] {err} - fallback CPU");
+                } else if want_gpu && accel != "auto" {
+                    eprintln!("[tts] GPU diminta tetapi tidak ada adapter hardware terdeteksi - memakai CPU");
+                }
+                (
+                    mk_all(None)?,
+                    BackendInfo {
+                        backend: "cpu",
+                        device_id: None,
+                        adapter_name: None,
+                        fallback_error: selection_error.or_else(|| {
+                            (want_gpu && accel != "auto")
+                                .then(|| "tidak ada adapter GPU hardware terdeteksi".to_string())
+                        }),
+                    },
+                )
+            }
+        };
+        if backend.backend == "directml" {
+            eprintln!(
+                "[tts] DirectML aktif: device={} adapter={}",
+                backend.device_id.unwrap_or(-1),
+                backend.adapter_name.as_deref().unwrap_or("?")
+            );
+        }
+        let (dp, text_enc, vector_est, vocoder) = sessions;
+
         Ok(Self {
-            dp: mk("duration_predictor.onnx")?,
-            text_enc: mk("text_encoder.onnx")?,
-            vector_est: mk("vector_estimator.onnx")?,
-            vocoder: mk("vocoder.onnx")?,
+            dp,
+            text_enc,
+            vector_est,
+            vocoder,
             proc,
             sample_rate,
             base_chunk_size,
             chunk_compress_factor,
             ldim,
+            backend,
         })
+    }
+
+    pub fn backend(&self) -> &BackendInfo {
+        &self.backend
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -396,6 +628,32 @@ mod dsp_tests {
         // factor 1.0 / tak valid → salinan.
         assert_eq!(pitch_resample(&samples, 1.0), samples);
         assert_eq!(pitch_resample(&samples, 0.0), samples);
+    }
+
+    #[test]
+    fn select_adapter_utamakan_gpu_diskrit_dan_abaikan_software() {
+        let mk = |index: i32, name: &str, vram: u64, software: bool| GpuAdapterInfo {
+            index,
+            name: name.into(),
+            vendor_id: 0,
+            dedicated_vram_mb: vram,
+            shared_memory_mb: 0,
+            is_software: software,
+        };
+        let adapters = vec![
+            mk(0, "Intel(R) Iris(R) Xe Graphics", 128, false),
+            mk(1, "Microsoft Basic Render Driver", 4096, true),
+            mk(2, "NVIDIA GeForce RTX 4060 Laptop GPU", 8192, false),
+        ];
+        let best = select_adapter(&adapters).expect("ada GPU hardware");
+        assert_eq!(best.index, 2);
+        // Hanya iGPU hardware -> tetap dipilih (bukan software), fallback CPU
+        // baru terjadi bila sama sekali tak ada adapter hardware.
+        let only_igpu = vec![mk(0, "Intel(R) UHD Graphics", 128, false)];
+        assert_eq!(select_adapter(&only_igpu).map(|a| a.index), Some(0));
+        assert!(select_adapter(&[]).is_none());
+        let only_soft = vec![mk(0, "Microsoft Basic Render Driver", 4096, true)];
+        assert!(select_adapter(&only_soft).is_none());
     }
 
     #[test]

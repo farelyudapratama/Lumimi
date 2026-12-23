@@ -11,6 +11,8 @@
  */
 import { describe, test, expect, afterAll } from "bun:test";
 import { AgentBrain } from "../src/client/agent/brain";
+import { options } from "../src/client/transport/daily";
+import { currentAffinity, saveAffinity } from "../src/client/agent/affinity";
 
 /** Mock Response SSE untuk /api/chat-stream: satu delta lalu done. */
 function sseResponse(reply: string): any {
@@ -183,6 +185,34 @@ function makeHarness(
 
 const settle = () => new Promise((r) => setTimeout(r, 5));
 
+describe("Reaksi paket karakter", () => {
+  test("menunggu jawaban hanya setelah pertanyaan selesai, bukan saat dipotong", async () => {
+    const h = makeHarness();
+    const log: string[] = [];
+    g.window.__live2dAgent.playPackReaction = (kind: string) => log.push(kind);
+    const ask = () => (h.brain as any).playSegments(
+      [{ text: "Kamu bagaimana?", actions: {} }], "companion", { chatFull: true },
+    );
+    ask();
+    expect(log).toEqual([]);
+    h.speakLog[0].onDone?.();
+    await h.tick(210);
+    expect(log).toEqual(["question"]);
+    ask();
+    h.speakLog[1].opts.onPreempted();
+    h.speakLog[1].onDone?.();
+    await h.tick(210);
+    expect(log).toEqual(["question"]);
+  });
+
+  test("idle visual mengikuti gate mode, otak dan worker", async () => {
+    expect(await makeHarness({ mode: { active: "vtuber" } }).brain.allowIdleReaction()).toBe(false);
+    expect(await makeHarness({ brainOn: false }).brain.allowIdleReaction()).toBe(false);
+    expect(await makeHarness({ worker: { busy: true } }).brain.allowIdleReaction()).toBe(false);
+    expect(await makeHarness().brain.allowIdleReaction()).toBe(true);
+  });
+});
+
 /** Selesaikan seluruh chain segmen: panggil onDone tiap segmen sampai
  *  tidak ada segmen baru (jeda antar segmen 180ms). */
 async function drainChain(h: ReturnType<typeof makeHarness>) {
@@ -196,6 +226,45 @@ async function drainChain(h: ReturnType<typeof makeHarness>) {
 }
 
 describe("Satu sesi Chat dan Pet", () => {
+  test("afinitas: hanya balasan sukses yang aktif mengubah skor karakter", async () => {
+    const h = makeHarness();
+    const data = new Map<string, string>();
+    let model = "a";
+    g.window.__live2dAgent.modelKey = () => model;
+    g.window.localStorage = {
+      getItem: (key: string) => data.get(key),
+      setItem: (key: string, value: string) => data.set(key, value),
+    };
+    const a = currentAffinity();
+    const config = { enabled: true, automatic: true, bold: true, score: 76 };
+    saveAffinity(a.key, config);
+    const pending = h.brain.think("aku sayang kamu");
+    await settle();
+    expect(JSON.parse(h.calls[0].init.body).system).toContain("menggoda dengan berani");
+    expect(currentAffinity().value.score).toBe(76);
+    const pet = h.brain.think("thanks", false, "pet", "pet-affinity");
+    await settle();
+    h.resolveChat(0, "Jawaban lama");
+    h.resolveChat(1, "Sama-sama.");
+    await Promise.all([pending, pet]);
+    expect(currentAffinity().value.score).toBe(79);
+    const next = h.brain.think("I love you", false, "pet", "pet-affinity-2");
+    await settle();
+    model = "b";
+    h.resolveChat(2, "Hai");
+    await next;
+    expect(currentAffinity().value.enabled).toBe(false);
+    model = "a";
+    expect(currentAffinity().value.score).toBe(79);
+    const manual = h.brain.think("I hate you", false, "pet", "pet-affinity-3");
+    await settle();
+    saveAffinity(a.key, { ...config, score: 50 });
+    h.resolveChat(3, "Oke");
+    await manual;
+    expect(currentAffinity().value.score).toBe(50);
+    h.brain.clearSession();
+  });
+
   test("Pet menerima konteks Chat satu kali dan tidak memakai suara panggung", async () => {
     const h = makeHarness();
     g.window.__live2dAgent.isReady = () => false;
@@ -401,6 +470,22 @@ describe("§34 epoch — profil model lama tidak menimpa model baru", () => {
 });
 
 describe("§17–18 policy gate proactive", () => {
+  test("jeda sapaan saat menunggu balasan mencegah ucapan terlambat", async () => {
+    const h = makeHarness();
+    const before = options.silentUntil;
+    try {
+      const pending = h.brain.reactEvent("idle");
+      await settle();
+      expect(h.chatCalls()).toHaveLength(1);
+      options.silentUntil = Date.now() + 60000;
+      h.resolveChat(0, "Masih di sana?");
+      await pending;
+      expect(h.speakLog).toHaveLength(0);
+      expect(h.brain.isBusy()).toBe(false);
+    } finally {
+      options.silentUntil = before;
+    }
+  });
   test("balasan proaktif streaming (SSE) → diputar sebagai speech proactive", async () => {
     const h = makeHarness();
     const p = h.brain.reactEvent("idle");

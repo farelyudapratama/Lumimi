@@ -32,6 +32,9 @@ export type SpeakOpts = {
 };
 
 export type Live2DLegacyBridge = {
+  isReady?: () => boolean;
+  playPackReaction?: (trigger: "listen" | "question" | "return") => number;
+  stopPackReaction?: (trigger?: string) => void;
   getCapabilityProfile?: () => Promise<{ userNote?: string }>;
   /** Nama folder model aktif (untuk konteks tool motion di server). */
   modelKey?: () => string;
@@ -54,8 +57,9 @@ declare global {
     __agentPanel?: { start(focusWorker?: boolean): Destroy };
     __restoreTaskDraft?: (text: string) => void;
     __handleAgenda?: (text: string) => Promise<string | null>;
+    __isAgenda?: (text: string) => boolean;
     __offerAssistant?: (text: string) => void;
-    __chatRecovery?: (message?: string, retry?: () => void) => void;
+    __chatRecovery?: (message?: string, retry?: () => void, original?: string) => void;
     __shellProjek?: { start(): Destroy };
     __browserPanel?: { start(): Destroy };
     __roleMapping?: typeof RoleMapping;
@@ -84,9 +88,10 @@ declare global {
     /** Seam transport (Stage 1a) — titik tunggal komunikasi ke backend. */
     __transport?: Transport;
     __live2dAgent?: Live2DLegacyBridge;
-    __addChat?: (role: string, text: string) => void;
+    __addChat?: (role: string, text: string, reason?: string) => void;
     /** Policy speech (bundle) — app.js executor mendaftar lewat setExecutor. */
     __speech?: SpeechController;
+    voiceInput?: ReturnType<typeof import("./speech/microphone").mountMicrophone>;
   }
 }
 

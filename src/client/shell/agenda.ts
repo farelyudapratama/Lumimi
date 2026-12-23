@@ -19,6 +19,17 @@ export interface AgendaItem {
 type Command =
   { kind: "list" } | { kind: "help"; example?: string } | { kind: "add"; title: string; due: number | null };
 
+/** Tawaran draf saja. Jangan menebak waktu atau menyimpan komitmen dari obrolan. */
+export function commitmentDraft(text: string): string | null {
+  const line = text.trim();
+  if (line.length > 240 || /[?\n\r]/.test(line)) return null;
+  const match = /^(?:(?:aku|saya|gue|gw) (?:harus|perlu|mesti)|i (?:need to|have to|must))\s+(.+)$/i.exec(line);
+  if (!match) return null;
+  const title = match[1].replace(/[.!]+$/, "").trim();
+  if (!/\S+\s+\S+/.test(title) || /^(?:tidak|bukan|nggak|gak|not|never)\b/i.test(title)) return null;
+  return title;
+}
+
 function durationMs(amount: string, unit: string): number {
   const scale = /^(jam|h)/i.test(unit) ? 3600 : /^m/i.test(unit) ? 60 : 1;
   return Number(amount) * scale * 1000;

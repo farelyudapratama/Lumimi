@@ -3,12 +3,11 @@ import { transport } from "../transport";
 import {
   listenOptions,
   options,
-  memoryCommand,
-  saveOptions,
+  updateOptions,
   type DailyOptions,
-  type PersonalMemory,
 } from "../transport/daily";
 import { element, button } from "./agenda-view";
+import { memoryPanel, greetingPanel } from "./companion-settings";
 import { desktopPanel, healthPanel, localWizard } from "./desktop-settings";
 
 type Connection = {
@@ -46,88 +45,10 @@ function label(key: string, field: HTMLElement) {
   return el;
 }
 
-function memoryPanel() {
-  const panel = element("details");
-  const search = element("input");
-  search.type = "search";
-  search.placeholder = t("daily.search");
-  search.setAttribute("aria-label", search.placeholder);
-  const list = element("div", "", "memory-list");
-  let entries: PersonalMemory[] = [];
-  let version = 0;
-  const run = async (request: Record<string, unknown>) => {
-    const current = ++version;
-    try {
-      const data = await memoryCommand(request);
-      if (version === current) {
-        entries = data;
-        draw();
-      }
-    } catch {
-      if (version === current)
-        list.replaceChildren(element("p", t("daily.memoryError")), button(t("daily.reload"), reload));
-    }
-  };
-  const reload = () => void run({ op: "list" });
-  function draw() {
-    list.replaceChildren();
-    for (const e of entries) {
-      if (!e.text.toLowerCase().includes(search.value.trim().toLowerCase())) continue;
-      const row = element("article");
-      const body = element("p", e.text);
-      const source = t(
-        e.source === "ai" ? "daily.fromAi" : e.source === "user" ? "daily.fromUser" : "daily.unknown",
-      );
-      const info = element(
-        "small",
-        source + (e.updatedAt ? " · " + new Date(e.updatedAt).toLocaleString(getLang()) : ""),
-      );
-      const edit = button(t("worker.edit"), () => {
-        const field = element("textarea");
-        field.value = e.text;
-        field.maxLength = 400;
-        field.setAttribute("aria-label", t("daily.remember"));
-        row.replaceChildren(
-          field,
-          button(t("daily.save"), () => {
-            if (field.value.trim())
-              void run({ op: "edit", id: e.id, text: field.value.trim(), previous: e.text });
-          }),
-          button(t("daily.cancel"), draw),
-        );
-        field.focus();
-      });
-      row.append(
-        body,
-        info,
-        edit,
-        button(t("daily.delete"), () => {
-          if (confirm(t("daily.deleteOne", { title: e.text }))) void run({ op: "forget", id: e.id });
-        }),
-      );
-      list.append(row);
-    }
-    if (!list.childElementCount) list.append(element("p", t("daily.noMemory")));
-  }
-  search.oninput = draw;
-  panel.ontoggle = () => {
-    if (panel.open) reload();
-  };
-  panel.append(
-    element("summary", t("daily.remember")),
-    element("p", t("daily.memoryHelp")),
-    search,
-    list,
-    button(t("daily.forget"), () => {
-      if (confirm(t("daily.forgetConfirm"))) void run({ op: "forget", all: true });
-    }),
-  );
-  return panel;
-}
-
 export function mountDailySettings() {
   const box = element("section");
   box.id = "daily-settings";
+  box.className = "daily-section";
   const ai = element("select"),
     local = element("select");
   for (const value of ["configured", "agenda", "local"]) ai.add(new Option(t("daily." + value), value));
@@ -138,18 +59,31 @@ export function mountDailySettings() {
   const recent = element("p");
   const test = element("p");
   const controls = element("details");
+  const privacy = element("div");
+  const privacyStatus = element("p");
+  privacyStatus.setAttribute("role", "status");
   controls.append(element("summary", t("daily.preferences")));
-  function checkbox(key: string) {
+  function checkbox(key: string, group: HTMLElement = controls) {
     const field = element("input");
     field.type = "checkbox";
-    controls.append(label(key, field));
+    group.append(label(key, field));
     return field;
   }
-  const pause = checkbox("daily.pause"),
-    briefing = checkbox("daily.briefing"),
-    suggestions = checkbox("daily.suggestions");
-  const activity = checkbox("daily.activity");
+  const briefing = checkbox("daily.briefing");
+  const activity = checkbox("daily.activity", privacy);
   activity.disabled = !transport.isEmbedded();
+  const savePrivacy = button(t("daily.save"), async () => {
+    savePrivacy.disabled = true;
+    try {
+      await updateOptions({ activity: activity.checked });
+      privacyStatus.textContent = t("daily.saved");
+    } catch {
+      privacyStatus.textContent = t("daily.failed");
+    } finally {
+      savePrivacy.disabled = false;
+    }
+  });
+  privacy.append(element("p", t("daily.privacy")), ...(transport.isEmbedded() ? [savePrivacy] : []), privacyStatus);
   const learn = checkbox("routine.learn");
   const goal = element("input");
   goal.type = "number";
@@ -162,15 +96,7 @@ export function mountDailySettings() {
     label("routine.goal", goal),
     element("p", t("routine.privacy")),
   );
-  const start = element("input"),
-    end = element("input");
-  start.type = end.type = "time";
-  controls.append(
-    element("p", t("daily.privacy")),
-    label("daily.quietStart", start),
-    label("daily.quietEnd", end),
-  );
-  const data = element("details");
+  const data = element("details", "", "daily-section");
   data.id = "daily-data";
   data.append(element("summary", t("daily.data")));
   let connections: Connection[] = [];
@@ -199,44 +125,19 @@ export function mountDailySettings() {
     local.value = selected;
     display();
   }
-  const mute = button("", async () => {
-    try {
-      await saveOptions({
-        ...options,
-        silentUntil: options.silentUntil > Date.now() ? 0 : Date.now() + 3600000,
-      });
-      muteLabel();
-    } catch {
-      status.textContent = t("daily.failed");
-    }
-  });
-  const muteLabel = () => {
-    mute.textContent = t(options.silentUntil > Date.now() ? "daily.unmute" : "daily.mute");
-  };
   const save = button(t("daily.save"), async () => {
     if (!goal.reportValidity()) return;
-    if (!!start.value !== !!end.value || (start.value && start.value === end.value)) {
-      status.textContent = t("daily.invalidHours");
-      return;
-    }
     save.disabled = true;
     try {
-      await saveOptions({
-        ...options,
+      await updateOptions({
         ai: ai.value as DailyOptions["ai"],
         localId: local.value,
-        pauseMemory: pause.checked,
         briefing: briefing.checked,
-        suggestions: suggestions.checked,
-        activity: activity.checked,
         learnRoutines: learn.checked,
         goal: Number(goal.value),
         tone: tone.value as DailyOptions["tone"],
-        quietStart: start.value,
-        quietEnd: end.value,
       });
       status.textContent = t("daily.saved");
-      window.dispatchEvent(new Event("daily:routes"));
     } catch {
       status.textContent = t("daily.failed");
     } finally {
@@ -249,19 +150,19 @@ export function mountDailySettings() {
     display();
   });
   window.addEventListener("daily:connections", (event) => updateConnections((event as CustomEvent).detail));
+  if (transport.isEmbedded()) {
+    const wizard = localWizard((cfg, id) => {
+      ai.value = "local";
+      updateConnections(cfg.connections ?? []);
+      local.value = id;
+      display();
+    });
+    wizard.id = "local-wizard";
+    box.append(wizard);
+  }
   box.append(
     element("h3", t("daily.heading")),
     label("daily.mode", ai),
-    ...(transport.isEmbedded()
-      ? [
-          localWizard((cfg, id) => {
-            ai.value = "local";
-            updateConnections(cfg.connections ?? []);
-            local.value = id;
-            display();
-          }),
-        ]
-      : []),
     picker,
     hint,
     test,
@@ -269,33 +170,28 @@ export function mountDailySettings() {
     element("p", t("daily.scope")),
     controls,
     save,
-    mute,
     status,
-    healthPanel(),
-    ...(transport.isEmbedded() ? [desktopPanel()] : []),
-    memoryPanel(),
-    data,
   );
-  document.querySelector("#conn-list")?.before(box);
-  save.disabled = mute.disabled = true;
-  return listenOptions().then((cfg) => {
+  const ready = listenOptions();
+  document.querySelector("#chat-preferences")?.append(box, greetingPanel(ready));
+  document.querySelector("#privacy-settings")?.append(memoryPanel(ready), privacy);
+  document.querySelector("#app-settings")?.append(...(transport.isEmbedded() ? [desktopPanel()] : []), healthPanel());
+  document.getElementById("agenda")?.append(data);
+  savePrivacy.disabled = save.disabled = true;
+  return ready.then((cfg) => {
     if (!cfg) {
       status.textContent = t("daily.failed");
-      save.disabled = mute.disabled = true;
+      privacyStatus.textContent = t("daily.failed");
+      save.disabled = true;
       return;
     }
-    mute.disabled = false;
+    savePrivacy.disabled = false;
     ai.value = options.ai;
-    pause.checked = options.pauseMemory;
     briefing.checked = options.briefing;
-    suggestions.checked = options.suggestions;
     activity.checked = options.activity;
     learn.checked = options.learnRoutines;
     goal.value = String(options.goal);
     tone.value = options.tone;
-    start.value = options.quietStart;
-    end.value = options.quietEnd;
-    muteLabel();
     updateConnections(cfg.connections ?? []);
   });
 }

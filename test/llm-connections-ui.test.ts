@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectionNames, connectionPayload, connectionState, errorSummary, ROLE_KEYS, type EditorValues } from "../src/client/shell/llm-connections-model";
+import { chatConnectionState, connectionNames, connectionPayload, connectionState, errorSummary, ROLE_KEYS, type EditorValues, type RolePlan } from "../src/client/shell/llm-connections-model";
 import { DICT_ID } from "../src/client/i18n/dict-id";
 import { DICT_EN } from "../src/client/i18n/dict-en";
 
@@ -11,6 +11,21 @@ const values: EditorValues = {
 };
 
 describe("presentasi koneksi AI", () => {
+  test("status Chat mengikuti rute efektif, termasuk jeda dan pilihan Agenda saja", () => {
+    const cfg = { activeId: "a", connections: [
+      { id: "a", enabled: true, testStatus: "success" },
+      { id: "b", enabled: true },
+    ] };
+    const chat: RolePlan = { role: "chat", candidates: [
+      { id: "a", priority: 1, match: "explicit", status: "cooldown", lastError: "429" },
+      { id: "b", priority: 2, match: "wildcard", status: "ready", lastError: "" },
+    ] };
+    expect(chatConnectionState(cfg, [chat])).toBe("untested");
+    expect(chatConnectionState({ ...cfg, companion: { ai: "agenda" } }, [chat])).toBe("agenda");
+    expect(chatConnectionState(cfg, [{ ...chat, candidates: chat.candidates.slice(0, 1) }])).toBe("cooldown");
+    expect(chatConnectionState(cfg, [{ ...chat, candidates: [] }])).toBe("missing");
+    expect(chatConnectionState(cfg, [])).toBe("unknown");
+  });
   test("nonaktif mengalahkan default, error, dan cooldown", () => {
     expect(connectionState({ id: "off", enabled: false, testStatus: "error", rateLimitedUntil: "2999-01-01" })).toBe("disabled");
     expect(connectionState({ id: "missing" })).toBe("disabled");

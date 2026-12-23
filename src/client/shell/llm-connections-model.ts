@@ -27,7 +27,7 @@ export type Candidate = {
   lastError: string;
 };
 export type RolePlan = { role: string; candidates: Candidate[] };
-export type ConnectionConfig = { connections: Connection[]; activeId: string | null };
+export type ConnectionConfig = { connections: Connection[]; activeId: string | null; companion?: { ai?: string } };
 export type ConnectionState = "disabled" | "cooldown" | "error" | "success" | "untested";
 
 export const ROLE_KEYS: Record<string, string> = {
@@ -47,6 +47,17 @@ export function connectionState(conn: Connection, now = Date.now()): ConnectionS
   if (conn.lastError || conn.testStatus === "error") return "error";
   if (conn.testStatus === "success") return "success";
   return "untested";
+}
+
+export function chatConnectionState(config: ConnectionConfig, plans: RolePlan[]) {
+  if (config.companion?.ai === "agenda") return "agenda";
+  const chat = plans.find(plan => plan.role === "chat");
+  if (!chat) return "unknown";
+  if (!chat.candidates.length) return "missing";
+  const candidate = chat.candidates.find(c => c.status === "ready");
+  if (!candidate) return "cooldown";
+  const connection = config.connections.find(c => c.id === candidate.id);
+  return connection?.enabled ? connectionState(connection) : "unknown";
 }
 
 export function connectionNames(conns: Connection[]): Map<string, string> {

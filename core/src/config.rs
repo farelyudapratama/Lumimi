@@ -395,7 +395,27 @@ pub fn save_events(path: &Path, events: &Value) -> std::io::Result<Value> {
 pub fn save_tts(path: &Path, tts: &Value) -> std::io::Result<Value> {
     let _guard = config_write_guard();
     let prev = read_raw(path);
-    let merged = merge_obj(&prev.get("tts").cloned().unwrap_or_else(|| json!({})), tts);
+    let stored = &prev["tts"];
+    let mut merged = merge_obj(stored, tts);
+    if let Some(provider) = tts["provider"].as_str() {
+        if !provider.trim().eq_ignore_ascii_case(stored["provider"].as_str().unwrap_or("").trim()) {
+            for field in ["endpoint", "voice", "model", "style"] {
+                if tts.get(field).is_none() {
+                    merged[field] = json!("");
+                }
+            }
+        }
+    }
+    let key = tts["apiKey"].as_str().unwrap_or("").trim();
+    if key.is_empty() || key.contains('•') {
+        let provider = merged["provider"].as_str().unwrap_or("");
+        let endpoint = merged["endpoint"].as_str().unwrap_or("");
+        if !crate::media::same_tts_target(stored, provider, endpoint) {
+            merged["apiKey"] = json!("");
+        } else if key.contains('•') {
+            merged["apiKey"] = stored["apiKey"].clone();
+        }
+    }
     let data = merge_obj(&prev, &json!({ "tts": merged.clone() }));
     crate::sheet::write_json_atomic(path, &data)?;
     Ok(merged)
@@ -808,6 +828,16 @@ mod tests {
         // file simpan key ASLI (bukan mask)
         let cfg = load(&f);
         assert_eq!(cfg["tts"]["apiKey"], "el-secretkey123");
+        let same = save_tts(&f, &json!({ "voice": "test" })).unwrap();
+        assert_eq!(same["apiKey"], "el-secretkey123");
+        let other = save_tts(&f, &json!({ "provider":"openai", "endpoint":"https://a.invalid" })).unwrap();
+        assert_eq!(other["apiKey"], "");
+        let changed = save_tts(&f, &json!({ "endpoint":"https://b.invalid", "apiKey":"baru" })).unwrap();
+        assert_eq!(changed["apiKey"], "baru");
+        assert_eq!(save_tts(&f, &json!({ "endpoint":"https://c.invalid" })).unwrap()["apiKey"], "");
+        let next = save_tts(&f, &json!({ "provider": "elevenlabs", "apiKey": "lain" })).unwrap();
+        assert_eq!(next["endpoint"], "");
+        assert_eq!(next["voice"], "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

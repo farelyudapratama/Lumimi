@@ -981,7 +981,9 @@ body.mode-agent.agent-dock-collapsed .wb-dock-capsule { display: inline-flex; }
 @media (max-width: 780px) {
   body.mode-agent #agent-tech { display: none; }
   body.mode-agent #stage { grid-row: 1 / span 2; }
-  body.mode-agent .app { --wb-dock-w: 200px; }
+  body.mode-agent:not(.agent-dock-collapsed) .app {
+    grid-template-columns: auto minmax(0, 1fr) 6px min(var(--wb-dock-w), 27vw);
+  }
   .wb-col { padding: 16px 14px 8px; }
   .wb-controls { padding: 0 14px; }
   .wb-composer-zone { padding: 8px 14px 12px; }

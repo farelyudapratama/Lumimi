@@ -67,7 +67,7 @@ function sendMood(m) {
 async function webgpuReady() {
   if (typeof navigator === 'undefined' || !navigator.gpu) return false;
   try {
-    const adapter = await navigator.gpu.requestAdapter();
+    const adapter = (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })) || (await navigator.gpu.requestAdapter());
     return !!adapter;
   } catch (e) {
     return false;

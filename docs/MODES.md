@@ -14,6 +14,11 @@ dan `pet`. Start feed VTuber juga menyetel mode server ke `vtuber`.
 | Tinggalkan Assistant | Workbench melepas listener, polling, dan stream UI. Core Assistant tetap tersedia untuk tugas aktif, CLI, dan hand-off dari Chat. |
 | Tinggalkan Pet | Panel utama melepas listener dan polling. Overlay ditutup lewat kontrol Tutup atau `POST /api/pet/close`. |
 
+Saat masuk ke Pet, panel hanya membuka jendela otomatis bila karakter sudah
+siap dan status menyatakan Pet belum berjalan. Tanpa karakter, pilih
+**Pilih karakter** untuk mengimpor atau memuat model. **Kembali ke Chat**
+memulihkan draf dan posisi gulir. Jendela Pet tetap terbuka.
+
 Status mode menyertakan `active`, status VTuber dan Pet, serta placeholder
 Assistant. Status Worker yang sebenarnya tersedia di `GET /api/assistant/status`.
 Guard proaktivitas panggung menahan idle, away, return, dan mood saat
@@ -127,7 +132,7 @@ Cubism 5) memutar sendiri versinya saat on-air.
 Filter chat (moderasi komentar, `core/src/chat_filter.rs`): komentar
 audience yang lolos suppression DILEWATI dua lapis sebelum diproses LLM —
 (1) blocklist kata/frasa milik user (section `chatFilter` di
-data/config.json, diedit dari panel **Filter Chat** tab AI; cocok
+data/config.json, diedit dari **Siaran → Filter Chat**; cocok
 case-insensitive sebagai bagian teks), (2) mesin keputusan opsional
 (`useDecision`): koneksi SystemOne (Jev cloud / Laya lokal) dengan role
 `moderation` didahulukan lewat `v1/systemone` (pola sama dengan role
@@ -240,6 +245,13 @@ Timer fokus dihitung dari tenggat absolut. Fokus, jam tenang, mode siaran
 dan izin Worker menahan sapaan spontan. Pengingat yang diminta tetap tampil.
 Jam tenang memakai waktu lokal dan bisa melintasi tengah malam.
 
+Di Chat, kalimat seperti `Aku harus mengirim laporan besok` bisa memunculkan
+**Tambahkan ke Agenda** di bawah pesan pengguna. Pengenalan pola ini lokal,
+tetapi pesan tetap masuk percakapan AI seperti biasa. Tawaran mengikuti
+izin sapaan dan pemeriksaan gangguan. Lumimi menyalin teks ke draf tanpa
+menebak jamnya. **Salin ke Agenda** di Memori membuka editor yang sama.
+Keduanya baru menulis catatan atau pengingat setelah pengguna memilih **Simpan**.
+
 Desktop menyimpan agenda di `data/daily.sqlite3`. Core membangunkan kedua
 jendela melalui `agenda-changed`. Jendela utama menampilkan pengingat.
 Pet memberi isyarat bila jendela utama tersembunyi. Saat aplikasi ditutup,
@@ -268,6 +280,24 @@ baki untuk memulihkan jendela. Klik kanan untuk memilih catatan atau keluar.
 Pengingat Windows menampilkan jumlah tenggat baru tanpa isi agenda.
 Keluar sepenuhnya menghentikan penjadwal sampai peluncuran berikutnya.
 
+## Afinitas per karakter
+
+Di **Pengaturan → Karakter → Afinitas** pengguna bisa mengaktifkan gaya
+hubungan untuk Chat, Pet yang terhubung ke Chat, dan sapaan spontan panggung.
+Default mati. Skor awal 50; batas tahapnya 0–20 dingin, 21–39 menjaga jarak,
+40–60 saling mengenal, 61–79 akrab, 80–100 sangat dekat. Opsi respons lebih
+berani hanya mengubah gaya di kedua ujung. Gaya ikut konteks pembicara dan
+Animation Director. Pemilihan klip tetap keputusan Director.
+
+Slider dan sakelar langsung tersimpan di `localStorage` per `modelKey()`
+(`lumimi.affinity.v1:`). Perubahan jalur model dapat menghasilkan kunci baru.
+Mematikan fitur mempertahankan skor. Tombol kembali ke 50 menetralkan skor.
+Fitur ini tidak menyimpan teks. Jika penyesuaian otomatis diaktifkan,
+`src/client/agent/affinity.ts` hanya mengenali sejumlah ungkapan langsung
+Indonesia/Inggris. Skor baru berlaku untuk respons itu dan disimpan setelah
+balasan sukses. Jeda memori, pembatalan, pergantian karakter, atau penyuntingan
+skor selama permintaan mencegah penulisan lama. Sapaan spontan tidak mengubah skor.
+
 ## Memori Companion dan hand-off Chat ke Agent
 
 Chat dan Pet desktop memakai satu koordinator di jendela utama. Setelah
@@ -288,7 +318,7 @@ Pet mandiri di browser masih punya konteks sendiri jika tidak ada koordinator.
    user yang tersimpan — model tidak pernah tahu apa yang sudah diucapkannya).
 2. **Long-term memory** (persisten, core): `core/src/companion_memory.rs`,
    store `data/companion-memory.json` (cap 120 entri, dedupe Jaccard 0.7,
-   eviksi entri terlemah — hits + recency). Ekstraksi otomatis tiap ±6
+    eviksi entri terlemah berdasarkan jumlah dan waktu akses). Ekstraksi otomatis tiap ±6
    giliran user via LLM role "memory" (`POST /api/companion/memory/extract`,
    post-reply, tidak pernah menunda bicara); retrieval server-side
    (`GET /api/companion/memory?q=`) supaya semua surface berbagi logika yang
@@ -326,17 +356,60 @@ mengosongkan sesi IN PLACE (giliran + ringkasan); long-term memory tidak
 tersentuh dan tetap mengalir ke percakapan berikutnya. Ringkasan sesi
 TIDAK PERNAH otomatis ditulis ke store memori — jalur tulis long-term
 memory melalui ekstraksi terkurasi, POST manual dan koreksi pengguna.
-**Yang Lumimi ingat** menyediakan pencarian, koreksi dan penghapusan.
-Di bagian **Saran, ringkasan dan privasi**, jeda penyimpanan otomatis
-berlaku untuk kedua jendela. Koreksi atau
-penghapusan membatalkan hasil ekstraksi lama. Ingatan yang sudah masuk
-konteks sesi bisa tetap terbaca sampai percakapan dibersihkan.
+**Chat → Memori** membuka **Memori dan privasi**. Pengguna bisa mencari,
+menambah, menyunting dan menghapus ingatan. Daftar menampilkan asal dan
+waktu pembaruan bila tersedia. Penyuntingan oleh pengguna melindungi
+entri dari penggantian, penggabungan dan penggusuran oleh ekstraksi AI.
+Jika sudah ada 120 memori, hapus satu sebelum menambah memori manual.
+Jeda penyimpanan otomatis berlaku untuk Chat dan Pet. Pengguna tetap bisa
+menyimpan memori manual, dan AI masih bisa membaca memori yang relevan.
+Koreksi dan penghapusan membatalkan ekstraksi yang sedang berjalan dan
+melewati giliran yang sudah menunggu ekstraksi di koordinator. Isi sesi
+masih bisa terbaca sampai percakapan dibersihkan.
+
+**Chat → Sapaan** membuka pengaturan bersama Chat dan Pet. Izin dan jeda
+satu jam langsung tersimpan. Pilih **Simpan jam tenang** setelah mengisi
+dua jam berbeda. **Akhiri jeda sapaan** hanya membatalkan jeda satu jam.
+Pengaturan Inisiatif di bawahnya berlaku untuk panggung. Keterangan pada
+sapaan menunjukkan pemicunya, misalnya percakapan sepi atau pengguna
+kembali. Di Chat, klik keterangan untuk membuka pengaturan.
 
 Gaya bicara mengikuti karakter atau pilihan ringkas dan hangat di pengaturan.
 Konteks waktu sapaan memakai periode hari lokal. Sapaan spontan diperiksa
 lagi sebelum disuarakan. Pet membatasi laju gambar setelah satu menit tanpa
 input ke 30 fps dan saat doze ke 15 fps pada renderer dengan ticker.
 Interaksi, input baru atau suara mengembalikan batas semula.
+
+## Mikrofon di Chat dan Pet
+
+**Mic** di Chat dan **Bicara** di Pet membuka pemilih input. Panel memeriksa
+tujuan rekaman sebelum meminta izin. **Uji mic** hanya mengukur tingkat
+suara, tanpa menyimpan sampel atau mengirimnya untuk transkripsi. Pilihan
+perangkat tersimpan di profil dan berlaku di kedua jendela. Untuk Whisper
+di browser, **Bahasa ucapan** bisa mengikuti bahasa konfigurasi, memakai
+Indonesia atau Inggris, atau mendeteksi otomatis.
+
+- **Rekam** di Chat menambahkan transkrip di akhir draf. Pengiriman otomatis
+  perlu dicentang dan hanya berlaku bila kolom kosong. `stt.autoSend: false`
+  menonaktifkan pilihan itu. **Rekam dan kirim** di Pet langsung memproses
+  teks setelah pengguna berhenti bicara atau memilih **Selesai**.
+- **Batal** atau Esc membuang hasil dan melepas perangkat, termasuk bila izin
+  baru diberikan setelah pembatalan. Esc memerlukan fokus keyboard. Pindah
+  mode atau karakter juga membatalkan masukan suara. Jika audio sudah dikirim
+  ke penyedia, pembatalan hanya menghentikan penantian dan pemakaian hasil.
+- `speech/microphone.ts` memakai Web Locks untuk membatasi satu sesi aktif.
+  Pesan antarjendela menghentikan pemutaran saat perekaman mulai. Aktivitas
+  mikrofon menahan ucapan baru dan sapaan spontan. Uji maksimal 10 detik,
+  rekam maksimal 30 detik. Setelah mendeteksi suara, jeda `stt.silenceMs`
+  mengakhiri rekaman (bawaan 1,5 detik).
+- `speech/transcription.ts` memilih Whisper native bila tersedia untuk
+  `auto` atau `local`, dan Whisper di browser bila belum tersedia. `browser`
+  selalu memakai jalur kedua. Kode dan model browser perlu diunduh saat
+  pertama dipakai. `static/js/whisper-worker.js` menjalankan inferensi di
+  thread terpisah. Pembatalan menghentikan worker, sedangkan transkripsi
+  sukses mempertahankannya sampai dua menit tanpa pemakaian berikutnya.
+  `openai` mengirim WAV ke tujuan konfigurasi melalui core.
+  Pilihan transkripsi terpisah dari koneksi AI yang menerima teks.
 
 ## Desktop Pet
 
@@ -356,7 +429,7 @@ tak ada mode CLI `pet` lagi.
     - Klik-tembus + punch-through: toggle "Klik Tembus" di panel Pet
       → `POST /api/pet/clickthrough {on}` → pet page memanggil Tauri
       `setIgnoreCursorEvents`. Saat menyala, klik menembus ke desktop
-      KECUALI di atas model — thread indra native (`agent-shell/src/
+       kecuali di atas model dan kontrol Pet. Thread indra native (`agent-shell/src/
       pet_native.rs`, GetCursorPos + GetAsyncKeyState, ~25 Hz, event push
       `pet://cursor` — BUKAN polling IPC per-frame) memberi tahu pet.js
       di mana kursor berada; punch controller (`src/client/pet/punch.ts`)
@@ -392,14 +465,11 @@ tak ada mode CLI `pet` lagi.
       bergulir, tenang 30 menit pasca-sentuh dan syarat user hadir).
       `/api/chat-stream` menghasilkan caption singkat berdasarkan event.
       Stempel budget disimpan di localStorage.
-    - `voice.ts` + `wav.ts` + `chat.ts` — press-to-talk (tahan tombol
-      Bicara): mic → AudioWorklet → WAV PCM16 → `POST /api/stt` (whisper
-      in-process untuk `auto`/`local`, atau provider cloud bila dipilih
-      eksplisit di pengaturan STT) → `/api/chat-stream` → director
+    - `voice.ts` + `wav.ts` + `chat.ts`: AudioWorklet menangkap sampel mono
+      untuk [transkripsi](#mikrofon-di-chat-dan-pet), lalu `/api/chat-stream` → director
       `/api/animate-text` → per segmen `POST /api/tts` → playback +
       lip-sync (`AudioLipSync` modul yang sama dengan app.js, provider ke
-      `setLipsyncProvider`). Jalur Pet memakai `/api/stt` langsung, sehingga
-      STT `browser` dan fallback browser milik panggung tidak tersedia.
+      `setLipsyncProvider`).
       Pada desktop, koordinator utama mengambil konteks dan menjalankan
       pemeliharaan memori satu kali. Pet menjalankan director dan suara
       untuk jawaban yang dimintanya.
@@ -408,7 +478,10 @@ tak ada mode CLI `pet` lagi.
    Semua reaksi/gerak dieksekusi lokal (framework); IPC hanya event input
    + command, render loop tidak pernah lewat IPC.
 4. Panel Pet membuka overlay jika jendela belum berjalan. Overlay yang
-   sudah terbuka dapat dipakai sambil berpindah panel di app utama.
+   sudah terbuka dapat dipakai sambil berpindah panel di app utama. Setelah
+   pemuatan berhasil, panggung menyimpan folder karakter menurut alamat
+   core di profil lokal. Pet memeriksa pilihan itu terhadap daftar model
+   di disk dan memuat ulang ketika pengguna mengganti karakter.
 
 ## Catatan pengembangan lanjutan
 

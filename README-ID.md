@@ -28,14 +28,15 @@ bisa memulihkan snapshot perubahan dari tool file yang didukung selama
 runtime masih hidup.
 
 **Ngobrol pakai suara.** SuperTonic berjalan lokal setelah modelnya dipasang.
-Mic di Chat bisa memakai pengenalan suara lokal di browser, atau Whisper
-native pada build yang mengaktifkan fiturnya. Provider suara cloud bisa
-dipilih melalui pengaturan. Deteksi mood lewat webcam memproses frame di
-perangkatmu.
+Pilih **Mic** di Chat atau **Bicara** di Pet. **Uji mic** memperlihatkan
+tingkat suara tanpa mengirim rekaman. Chat menaruh hasilnya di kolom pesan
+agar bisa kamu sunting. Pet langsung mengirim teks setelah kamu berhenti
+bicara. Keduanya memakai Whisper lokal secara bawaan. Unduhan pertama
+memerlukan internet. Kamera memproses gambar di perangkatmu.
 
 ## Pilih mode
 
-- **Chat.** Ngobrol lewat teks atau push-to-talk, dengan ekspresi dan gerak di
+- **Chat.** Ngobrol lewat teks atau suara, dengan ekspresi dan gerak di
   panggung Live2D. Isyarat kehadiran dan mood bisa memicu reaksi saat idle.
 - **AI VTuber.** Balas chat Twitch atau YouTube Live sambil berakting. Ada
   overlay OBS dan filter komentar penonton.
@@ -55,12 +56,19 @@ saat aplikasi dibuka kembali. Buka agenda untuk menyunting tanggal,
 mengulang setiap hari kerja, menunda atau menandai selesai. Timer fokus
 menahan sapaan spontan.
 
-Di **Pengaturan → AI → Chat dan Pet**, pilih **Agenda saja** untuk menghentikan
+Di **Pengaturan → Percakapan → Chat dan Pet**, pilih **Agenda saja** untuk menghentikan
 panggilan model bahasa Companion, **AI lokal** untuk satu server
 OpenAI-compatible aktif di komputer ini, atau **Koneksi yang dipilih** untuk
-memakai aturan koneksi biasa. Kamu juga bisa memeriksa, mengoreksi atau
-melupakan memori, mengatur jam tenang dan mengekspor agenda. Pengenalan
+memakai aturan koneksi biasa. Ekspor ada di **Agenda → Data agenda**. Pengenalan
 suara, pembacaan teks, Assistant dan VTuber punya pengaturan masing-masing.
+
+Di Chat, buka **Memori** untuk menambah, mengoreksi atau menghapus ingatan.
+Jeda penyimpanan otomatis jika kamu ingin memilih sendiri apa yang disimpan.
+AI masih bisa memakai memori lama yang relevan. **Salin ke Agenda** membuka
+draf yang bisa kamu sunting sebelum menyimpannya.
+
+Pilih **Sapaan** untuk menjeda sapaan selama satu jam, mematikannya, atau
+menetapkan jam tenang harian. Pengingat tetap muncul selama jeda.
 
 Chat dan Pet berbagi percakapan sampai aplikasi ditutup. Bersihkan Chat
 mereset percakapan itu. Agenda dan memori tersimpan tetap ada.
@@ -83,8 +91,19 @@ menghentikannya.
 
 Aplikasi Windows menggabungkan shell Tauri, frontend Live2D ter-embed, dan
 backend Rust di `Lumimi.exe`. Chat memakai koneksi AI yang kamu konfigurasi.
-Di **Pengaturan → AI**, tetapkan role seperti chat dan Assistant ke setiap
-koneksi, atau kosongkan daftar role untuk menjadikannya kandidat umum.
+Pilih **Hubungkan AI → Tambah API**, isi detail layanan lalu **Simpan** dan
+**Uji koneksi**. Untuk mengubahnya, buka **Pengaturan → Percakapan**.
+Di pengaturan lanjutan koneksi kamu bisa memilih peran seperti Chat dan Asisten
+atau membiarkan daftarnya kosong untuk penggunaan umum.
+
+Di Chat, tekan **Shift + Enter** untuk membuat baris baru atau **Enter**
+untuk mengirim. Pilih **Bacakan teks saya** untuk mendengar tulisanmu
+tanpa meminta balasan AI. Perintah Agenda tetap berfungsi.
+
+Pilih **Karakter** di panggung untuk mengubah nama, kepribadian, atau latar,
+lalu klik **Simpan karakter**. Di **Pengaturan → Suara**, pilih **Coba suara**
+sebelum menyimpan. Semua karakter memakai mesin suara yang sama, tetapi
+masing-masing punya pengaturan nada, kecepatan, dan bahasa sendiri.
 
 ```mermaid
 flowchart LR
@@ -112,6 +131,7 @@ sekali, lalu pakai atau bagikan hasilnya.
 ```bash
 bun install
 bun run setup:core
+bun run setup:ort     # opsional: bawa DLL ONNX Runtime DirectML di folder rilis
 bun run dist
 ```
 
@@ -119,8 +139,10 @@ bun run dist
 `static/`. Jika Inno Setup 6 terpasang, skrip juga menghasilkan installer
 per-user `dist/Lumimi-Setup.exe`. Aplikasi memerlukan WebView2. Taruh folder
 portable di lokasi yang bisa ditulis karena data disimpan di samping
-executable. Build paket menyertakan dukungan SuperTonic. Whisper native
-memerlukan fitur Cargo `engine-stt` dan unduhan model terpisah.
+executable. Build paket menyertakan dukungan SuperTonic: TTS memakai akselerasi
+GPU (DirectML) otomatis di Windows bila GPU mampu dan fallback ke CPU bila
+tidak; runtime GPU diunduh otomatis saat TTS pertama bila tidak dibundel.
+Whisper native memerlukan fitur Cargo `engine-stt` dan unduhan model terpisah.
 
 ## Jalankan dari source
 

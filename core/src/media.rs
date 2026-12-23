@@ -17,8 +17,128 @@ use crate::config;
 use crate::paths::AppPaths;
 
 // Model TTS dimuat sekali (4 ONNX mahal) lalu di-cache. Synth = kerja blocking
-// CPU → dijalankan di spawn_blocking; Mutex menjaga akses serial.
+// (CPU/GPU via ONNX Runtime) → dijalankan di spawn_blocking; Mutex menjaga
+// akses serial.
 static TTS_ENGINE: OnceLock<Mutex<Option<SuperTonic>>> = OnceLock::new();
+
+/// Backend terakhir yang dipilih engine (diisi saat engine TTS siap) — dibaca
+/// status tanpa perlu mengunci TTS_ENGINE yang bisa lama saat sintesis.
+static TTS_BACKEND: OnceLock<Mutex<Option<live2d_engine::tts::BackendInfo>>> = OnceLock::new();
+fn tts_backend_cell() -> &'static Mutex<Option<live2d_engine::tts::BackendInfo>> {
+    TTS_BACKEND.get_or_init(|| Mutex::new(None))
+}
+
+/// Kunci agar unduhan runtime ONNX Runtime (bila belum ada) tidak dobel.
+static ORT_ENSURE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+/// ONNX Runtime DirectML 1.22.0 — API version cocok dengan crate `ort`
+/// 2.0.0-rc.10; DLL diambil dari paket NuGet resmi Microsoft.
+const ORT_DML_VERSION: &str = "1.22.0";
+const ORT_DML_URL: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.22.0/microsoft.ml.onnxruntime.directml.1.22.0.nupkg";
+const ORT_RUNTIME_FILES: &[(&str, &str)] = &[
+    ("runtimes/win-x64/native/onnxruntime.dll", "onnxruntime.dll"),
+    (
+        "runtimes/win-x64/native/onnxruntime_providers_shared.dll",
+        "onnxruntime_providers_shared.dll",
+    ),
+];
+
+fn tts_runtime_dir(paths: &AppPaths) -> PathBuf {
+    paths.root.join("engines").join("runtime")
+}
+
+fn runtime_file_ok(path: &Path, min_len: u64) -> bool {
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.len() >= min_len)
+        .unwrap_or(false)
+}
+
+/// Runtime ONNX Runtime (DLL DirectML + providers) sudah ada dan tampak utuh?
+pub fn tts_runtime_available(paths: &AppPaths) -> bool {
+    let dir = tts_runtime_dir(paths);
+    runtime_file_ok(&dir.join("onnxruntime.dll"), 1_000_000)
+        && runtime_file_ok(&dir.join("onnxruntime_providers_shared.dll"), 1_000)
+}
+
+/// Ekstrak dua DLL native dari nupkg DirectML ke folder runtime (atomik per file).
+fn extract_ort_runtime(pkg: &Path, dir: &Path) -> Result<(), String> {
+    let file = std::fs::File::open(pkg).map_err(|e| format!("buka paket runtime: {e}"))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("paket runtime tidak valid: {e}"))?;
+    for (entry, name) in ORT_RUNTIME_FILES {
+        let mut z = archive
+            .by_name(entry)
+            .map_err(|e| format!("entri {entry} tidak ada di paket runtime: {e}"))?;
+        let part = dir.join(format!("{name}.part"));
+        let dest = dir.join(name);
+        let mut out = std::fs::File::create(&part)
+            .map_err(|e| format!("buat {}: {e}", part.display()))?;
+        std::io::copy(&mut z, &mut out).map_err(|e| format!("ekstrak {entry}: {e}"))?;
+        drop(out);
+        std::fs::rename(&part, &dest)
+            .map_err(|e| format!("finalisasi {}: {e}", dest.display()))?;
+    }
+    Ok(())
+}
+
+/// Pastikan DLL ONNX Runtime DirectML tersedia; bila belum, unduh dari NuGet
+/// (sekali) lalu ekstrak. Mengembalikan path `onnxruntime.dll`.
+async fn ensure_ort_runtime(paths: &AppPaths) -> Result<PathBuf, String> {
+    let dir = tts_runtime_dir(paths);
+    let dll = dir.join("onnxruntime.dll");
+    if tts_runtime_available(paths) {
+        return Ok(dll);
+    }
+    let lock = ORT_ENSURE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _guard = lock.lock().await;
+    if tts_runtime_available(paths) {
+        return Ok(dll);
+    }
+    if let Ok(mut g) = downloads_cell().lock() {
+        g.insert(
+            "runtime".into(),
+            DownloadState {
+                status: "running".into(),
+                progress: 0,
+                total: 0,
+                file: "ONNX Runtime DirectML".into(),
+                error: String::new(),
+            },
+        );
+    }
+    let result: Result<PathBuf, String> = async {
+        let client = http_client(600)?;
+        let pkg = dir.join(format!(".ort-directml-{ORT_DML_VERSION}.nupkg"));
+        let _ = tokio::fs::remove_file(&pkg).await;
+        download_one(&client, ORT_DML_URL, &pkg, "runtime", "ONNX Runtime DirectML").await?;
+        let pkg2 = pkg.clone();
+        let dir2 = dir.clone();
+        tokio::task::spawn_blocking(move || extract_ort_runtime(&pkg2, &dir2))
+            .await
+            .map_err(|e| format!("task ekstrak runtime: {e}"))??;
+        let _ = tokio::fs::remove_file(&pkg).await;
+        if !tts_runtime_available(paths) {
+            return Err("runtime ONNX Runtime tidak lengkap setelah ekstrak".into());
+        }
+        Ok(dll.clone())
+    }
+    .await;
+    if let Ok(mut g) = downloads_cell().lock() {
+        if let Some(st) = g.get_mut("runtime") {
+            match &result {
+                Ok(_) => {
+                    st.status = "done".into();
+                    st.progress = st.total.max(1);
+                }
+                Err(e) => {
+                    st.status = "error".into();
+                    st.error = e.clone();
+                }
+            }
+        }
+    }
+    result
+}
 
 /// Kecepatan bicara dasar SuperTonic (sedikit lebih cepat dari netral) —
 /// dikali `rate` dari config sebelum dikompensasi pitch.
@@ -66,6 +186,7 @@ pub async fn synth_tts(paths: &AppPaths, text: &str, voice: &str, lang: &str, pi
             SUPERTONIC_FILES.len()
         ));
     }
+    let runtime_dll = ensure_ort_runtime(paths).await?;
     let text = text.to_string();
     let voice = voice.to_string();
     let lang = lang.to_string();
@@ -73,7 +194,17 @@ pub async fn synth_tts(paths: &AppPaths, text: &str, voice: &str, lang: &str, pi
         let cell = TTS_ENGINE.get_or_init(|| Mutex::new(None));
         let mut guard = cell.lock().map_err(|_| "lock TTS")?;
         if guard.is_none() {
-            *guard = Some(SuperTonic::load(&model_dir)?);
+            live2d_engine::tts::init_runtime(&runtime_dll)?;
+            let eng = SuperTonic::load(&model_dir)?;
+            let b = eng.backend().clone();
+            eprintln!(
+                "[tts] engine siap: backend={} device={:?} adapter={:?} fallback={:?}",
+                b.backend, b.device_id, b.adapter_name, b.fallback_error
+            );
+            if let Ok(mut g) = tts_backend_cell().lock() {
+                *g = Some(b);
+            }
+            *guard = Some(eng);
         }
         let eng = guard.as_mut().unwrap();
         let style = SuperTonic::load_style(&model_dir, &voice)?;
@@ -123,6 +254,29 @@ fn stt_lookup(paths: &AppPaths, name: &str) -> Option<PathBuf> {
 pub fn media_status(paths: &AppPaths, config_path: &Path) -> serde_json::Value {
     let tts_dir = tts_model_dir(paths);
     let tts_ready = supertonic_dir_usable(&tts_dir);
+    let runtime_available = tts_runtime_available(paths);
+    let runtime_path = tts_runtime_dir(paths).join("onnxruntime.dll");
+    let runtime_json = serde_json::json!({
+        "available": runtime_available,
+        "path": runtime_path.to_string_lossy(),
+    });
+    let accel_json = match tts_backend_cell().lock().ok().and_then(|g| g.clone()) {
+        Some(b) => serde_json::json!({
+            "active": b.backend,
+            "device_id": b.device_id,
+            "adapter": b.adapter_name,
+            "fallback_error": b.fallback_error,
+        }),
+        None => serde_json::json!({ "active": null }),
+    };
+    let gpu_json = match live2d_engine::tts::preferred_adapter() {
+        Some(a) => serde_json::json!({
+            "name": a.name,
+            "device_id": a.index,
+            "vram_mb": a.dedicated_vram_mb,
+        }),
+        None => serde_json::Value::Null,
+    };
     let (_, stt_model, _) = stt_provider_model(config_path);
     let stt_compiled = cfg!(feature = "engine-stt");
     let (stt_found, stt_path) = match stt_lookup(paths, &stt_model) {
@@ -158,6 +312,9 @@ pub fn media_status(paths: &AppPaths, config_path: &Path) -> serde_json::Value {
             "files_ok": supertonic_files_ok(&tts_dir),
             "files_total": SUPERTONIC_FILES.len(),
             "other_paths": other_paths,
+            "runtime": runtime_json,
+            "accel": accel_json,
+            "gpu": gpu_json,
         } },
         "stt": {
             "compiled": stt_compiled,
@@ -591,13 +748,17 @@ pub async fn transcribe_stt(paths: &AppPaths, audio_wav: Vec<u8>, lang: String, 
 /// STT provider + model dari config.stt (fallback auto / base).
 pub fn stt_provider_model(config_path: &Path) -> (String, String, String) {
     let stt = stt_section(config_path);
+    stt_route(&stt)
+}
+
+pub fn stt_route(stt: &serde_json::Value) -> (String, String, String) {
     let provider = stt.get("provider").and_then(|v| v.as_str()).unwrap_or("auto").to_string();
     let model = stt.get("engineModel").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("base").to_string();
-    (provider, model, stt_lang_of(&stt))
+    (provider, model, stt_lang_of(stt))
 }
 
 /// Section stt dari config (config::load sudah backfill default per key).
-fn stt_section(config_path: &Path) -> serde_json::Value {
+pub fn stt_section(config_path: &Path) -> serde_json::Value {
     config::load(config_path).get("stt").cloned().unwrap_or_default()
 }
 
@@ -611,12 +772,11 @@ fn stt_lang_of(stt: &serde_json::Value) -> String {
 /// Konfigurasi provider "openai" dari config.stt: (endpoint, api_key, model, lang).
 /// endpoint kosong → resmi OpenAI (lihat `transcription_url`); model dari
 /// `stt.apiModel` (fallback "whisper-1") — field `model` milik provider browser.
-pub fn stt_openai_config(config_path: &Path) -> (String, String, String, String) {
-    let stt = stt_section(config_path);
+pub fn stt_openai_config(stt: &serde_json::Value) -> (String, String, String, String) {
     let endpoint = stt.get("endpoint").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let api_key = stt.get("apiKey").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let model = stt.get("apiModel").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("whisper-1").to_string();
-    (endpoint, api_key, model, stt_lang_of(&stt))
+    (endpoint, api_key, model, stt_lang_of(stt))
 }
 
 /// URL endpoint transkripsi dari base URL `stt.endpoint`. Kosong → resmi OpenAI.
@@ -779,22 +939,35 @@ pub fn tts_config(config_path: &Path) -> TtsConfig {
     tts_config_from_value(&tts, &serde_json::Value::Null)
 }
 
-/// Gabung config tersimpan + draft form (tombol Tes / body `tts`).
-/// `apiKey` kosong atau termask (`•`) = pertahankan yang tersimpan —
-/// pola yang sama dengan koneksi LLM, kunci plaintext tak pernah lewat UI.
+pub(crate) fn same_tts_target(stored: &serde_json::Value, provider: &str, endpoint: &str) -> bool {
+    vs(stored, "provider").eq_ignore_ascii_case(provider.trim())
+        && vs(stored, "endpoint").trim_end_matches('/') == endpoint.trim().trim_end_matches('/')
+}
+
+/// Draf tanpa kunci asli hanya boleh memakai kunci yang tersimpan untuk tujuan yang sama.
 pub fn tts_config_from_value(stored_tts: &serde_json::Value, draft: &serde_json::Value) -> TtsConfig {
     let d = if draft.is_object() { draft } else { &serde_json::Value::Null };
+    let provider = if vs(d, "provider").is_empty() { vs(stored_tts, "provider") } else { vs(d, "provider") };
+    let endpoint = if d.get("endpoint").is_none() && vs(stored_tts, "provider").eq_ignore_ascii_case(&provider) {
+        vs(stored_tts, "endpoint")
+    } else {
+        vs(d, "endpoint")
+    };
+    let same_target = same_tts_target(stored_tts, &provider, &endpoint);
     let pick = |k: &str| {
-        let v = vs(d, k);
-        if v.is_empty() { vs(stored_tts, k) } else { v }
+        if same_target && d.get(k).is_none() { vs(stored_tts, k) } else { vs(d, k) }
     };
     let mut key = vs(d, "apiKey");
     if key.is_empty() || key.contains('•') {
-        key = vs(stored_tts, "apiKey");
+        key = if same_target {
+            vs(stored_tts, "apiKey")
+        } else {
+            String::new()
+        };
     }
     TtsConfig {
-        provider: pick("provider"),
-        endpoint: pick("endpoint"),
+        provider,
+        endpoint,
         api_key: key,
         voice: pick("voice"),
         model: pick("model"),
@@ -1869,20 +2042,20 @@ mod tests {
             r#"{"stt":{"provider":"openai","endpoint":"https://api.groq.com/openai/v1","apiKey":" sk-test123 ","apiModel":"whisper-large-v3-turbo"}}"#,
         )
         .unwrap();
-        let (endpoint, key, model, _lang) = stt_openai_config(&f);
+        let (endpoint, key, model, _lang) = stt_openai_config(&stt_section(&f));
         assert_eq!(endpoint, "https://api.groq.com/openai/v1");
         assert_eq!(key, "sk-test123"); // trim
         assert_eq!(model, "whisper-large-v3-turbo");
         // file tanpa apiModel → fallback whisper-1; language hilang → auto
         std::fs::write(&f, r#"{"stt":{"provider":"openai","apiKey":"sk-x"}}"#).unwrap();
-        let (endpoint, key, model, lang) = stt_openai_config(&f);
+        let (endpoint, key, model, lang) = stt_openai_config(&stt_section(&f));
         assert_eq!(endpoint, "");
         assert_eq!(key, "sk-x");
         assert_eq!(model, "whisper-1");
         assert_eq!(lang, "auto");
         // file hilang sama sekali → default utuh (default_config: language
         // "indonesian" → "id")
-        let (_e, key, model, lang) = stt_openai_config(&dir.join("tak-ada.json"));
+        let (_e, key, model, lang) = stt_openai_config(&stt_section(&dir.join("tak-ada.json")));
         assert_eq!(key, "");
         assert_eq!(model, "whisper-1");
         assert_eq!(lang, "id");
@@ -1969,6 +2142,27 @@ mod tests {
         let draft: serde_json::Value = serde_json::from_str(r#"{"apiKey":"sk-baru"}"#).unwrap();
         let c = tts_config_from_value(&stored, &draft);
         assert_eq!(c.api_key, "sk-baru");
+    }
+
+    #[test]
+    fn kunci_tts_tidak_ikut_berpindah_layanan() {
+        use serde_json::json;
+        let stored = json!({"provider":"openai","endpoint":"https://a.invalid/v1","apiKey":"contoh","voice":"A"});
+        for draft in [
+            json!({"provider":"gemini"}),
+            json!({"endpoint":""}),
+            json!({"endpoint":"https://b.invalid/v1","apiKey":"con•••oh"}),
+            json!({"endpoint":"https://a.invalid/lain"}),
+        ] {
+            assert!(tts_config_from_value(&stored, &draft).api_key.is_empty());
+        }
+        let draft = json!({"endpoint":"https://a.invalid/v1/","rate":1.2});
+        assert_eq!(tts_config_from_value(&stored, &draft).api_key, "contoh");
+        let draft = json!({"provider":"elevenlabs","apiKey":"baru"});
+        let cfg = tts_config_from_value(&stored, &draft);
+        assert!(cfg.endpoint.is_empty() && cfg.voice.is_empty());
+        assert_eq!(cfg.api_key, "baru");
+        assert!(tts_config_from_value(&stored, &json!({"voice":""})).voice.is_empty());
     }
 
     #[test]

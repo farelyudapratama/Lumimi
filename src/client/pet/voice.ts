@@ -1,20 +1,13 @@
-/**
- * pet/voice — perekam press-to-talk (getUserMedia → AudioWorklet → Float32).
- *
- * TIDAK mengirim audio ke mana pun di sini: hasilnya Uint8Array WAV yang
- * dikirim pemanggil ke /api/stt (whisper in-process loopback 127.0.0.1 —
- * proses lokal, bukan jaringan; provider cloud HANYA bila user memilihnya
- * sadar, aturan repo). AudioWorklet dimuat dari Blob URL agar halaman pet
- * tetap satu file logika tanpa aset tambahan.
- */
-
 import { concatFloat32, encodeWav } from "./wav";
+
+export type Recording = { wav: Uint8Array; samples: Float32Array; sampleRate: number };
 
 export interface Recorder {
   /** Mulai rekam (mic nyala). Gagal → melempar (pemanggil menampilkan i18n). */
   start(): Promise<void>;
   /** Berhenti + kembalikan WAV PCM16 mono (null bila tak pernah start). */
-  stop(): Promise<{ wav: Uint8Array; sampleRate: number } | null>;
+  stop(): Promise<Recording | null>;
+  cancel(): void;
   /** Mic sedang nyala? */
   isOn(): boolean;
 }
@@ -31,7 +24,13 @@ class PetCollector extends AudioWorkletProcessor {
 registerProcessor("pet-collector", PetCollector);
 `;
 
-export function createRecorder(opts: { sampleRate?: number } = {}): Recorder {
+export function createRecorder(opts: {
+  sampleRate?: number;
+  deviceId?: string;
+  onSamples?: (data: Float32Array) => void;
+  onDisconnect?: () => void;
+  testOnly?: boolean;
+} = {}): Recorder {
   const targetRate = opts.sampleRate ?? 16000;
   let ctx: AudioContext | null = null;
   let stream: MediaStream | null = null;
@@ -41,6 +40,8 @@ export function createRecorder(opts: { sampleRate?: number } = {}): Recorder {
   let opening = false;
 
   function release() {
+    generation++;
+    opening = on = false;
     stream?.getTracks().forEach((track) => track.stop());
     stream = null;
     const previous = ctx;
@@ -50,6 +51,7 @@ export function createRecorder(opts: { sampleRate?: number } = {}): Recorder {
   }
 
   return {
+    cancel: release,
     isOn() {
       return on;
     },
@@ -60,7 +62,10 @@ export function createRecorder(opts: { sampleRate?: number } = {}): Recorder {
       let url = "";
       try {
         const input = await navigator.mediaDevices.getUserMedia({
-          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+          audio: {
+            channelCount: 1, echoCancellation: true, noiseSuppression: true,
+            deviceId: opts.deviceId ? { exact: opts.deviceId } : undefined,
+          },
         });
         // Pengguna bisa melepas tombol saat izin OS masih terbuka.
         if (own !== generation) {
@@ -68,13 +73,20 @@ export function createRecorder(opts: { sampleRate?: number } = {}): Recorder {
           return;
         }
         stream = input;
+        for (const track of input.getTracks()) {
+          track.onended = () => { if (own === generation) opts.onDisconnect?.(); };
+        }
         ctx = new AudioContext({ sampleRate: targetRate });
+        if (ctx.state === "suspended") await ctx.resume();
+        if (own !== generation) return;
         url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "application/javascript" }));
         await ctx.audioWorklet.addModule(url);
         if (own !== generation) return;
         const node = new AudioWorkletNode(ctx, "pet-collector");
         node.port.onmessage = (e: MessageEvent) => {
-          if (on && own === generation && e.data instanceof Float32Array) chunks.push(e.data);
+          if (!on || own !== generation || !(e.data instanceof Float32Array)) return;
+          if (!opts.testOnly) chunks.push(e.data);
+          opts.onSamples?.(e.data);
         };
         ctx.createMediaStreamSource(stream).connect(node);
         // Worklet tidak ke destination (mic tidak di-echo ke speaker).
@@ -88,15 +100,14 @@ export function createRecorder(opts: { sampleRate?: number } = {}): Recorder {
         if (own === generation) opening = false;
       }
     },
-    async stop(): Promise<{ wav: Uint8Array; sampleRate: number } | null> {
-      generation++;
-      opening = false;
+    async stop(): Promise<Recording | null> {
       const rate = ctx?.sampleRate;
       const data = on ? chunks : [];
       on = false;
       release();
       if (!rate || !data.length) return null;
-      return { wav: encodeWav(concatFloat32(data), rate), sampleRate: rate };
+      const samples = concatFloat32(data);
+      return { wav: encodeWav(samples, rate), samples, sampleRate: rate };
     },
   };
 }

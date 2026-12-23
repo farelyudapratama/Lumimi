@@ -5,6 +5,7 @@ import {
   applyBrowser,
   asEntry,
   complete,
+  commitmentDraft,
   validateEntry,
   type Entry,
   type Journal,
@@ -20,6 +21,12 @@ const entry: Entry = {
 const empty = (): Journal => ({ items: [], events: [] });
 
 describe("Agenda harian", () => {
+  test("komitmen hanya menawarkan draf, tanpa menafsirkan waktu atau pertanyaan", () => {
+    expect(commitmentDraft("Aku harus kirim laporan jam 9.")).toBe("kirim laporan jam 9");
+    expect(commitmentDraft("I need to call Ana tomorrow")).toBe("call Ana tomorrow");
+    for (const text of ["Aku harus apa?", "I must not change this", "Catat beli teh", "Dia harus pulang", "Aku perlu tidur"])
+      expect(commitmentDraft(text)).toBeNull();
+  });
   test("tunda Jumat tidak menggeser Senin atau menggandakan kejadian terlewat", () => {
     const snoozed = { ...entry, due: friday + 600000 };
     const monday = new Date(2026, 11, 28, 8, 30).getTime();

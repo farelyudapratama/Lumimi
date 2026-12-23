@@ -33,6 +33,7 @@ function ensureFramework() {
 }
 
 export class Live2DRenderer {
+  mocSha256 = "";
   private canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext | WebGLRenderingContext;
   private userModel: Live2DUserModel | null = null;
@@ -124,6 +125,13 @@ export class Live2DRenderer {
     // moc
     const mocFile = this.setting.getModelFileName();
     const mocBuf = await (await fetch(this.baseDir + mocFile)).arrayBuffer();
+    // Identitas paket gerak tetap sama saat folder diganti nama. WebCrypto
+    // bisa tidak tersedia di konteks HTTP eksternal; model tetap bisa dimuat.
+    this.mocSha256 = "";
+    if (globalThis.crypto?.subtle) {
+      const digest = await crypto.subtle.digest("SHA-256", mocBuf).catch(() => null);
+      if (digest) this.mocSha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    }
     const core = (globalThis as any).Live2DCubismCore;
     const mocVersion = core
       ? core.Version.csmGetMocVersion(mocBuf, mocBuf.byteLength)

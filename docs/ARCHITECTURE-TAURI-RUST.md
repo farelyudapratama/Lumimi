@@ -100,6 +100,15 @@ penyelesaian dan ID impor. Penjadwal core aktif selama aplikasi hidup.
 `companion`, mengelola memori, dan memeriksa kategori proses terdepan
 di Windows bila diizinkan. Aktivitas tidak ditulis ke disk atau ke prompt.
 
+Operasi `memory` meneruskan `request.op` (`list`, `add`, `edit`, `forget`)
+ke `companion_memory::manage`. Browser dev memakai `GET /api/companion/memory?review=1`
+atau `POST /api/companion/memory`. Editor mengirim `previous` untuk menolak
+perubahan atas teks yang sudah diganti. `source: user` melindungi tulisan
+pengguna dari ekstraksi otomatis, `origin` menandai tulisan manual atau
+koreksi atas hasil percakapan. Perubahan memori memberi tahu jendela lain
+melalui penanda revisi tanpa isi memori. Pembacaan untuk peninjauan
+tidak menambah skor akses.
+
 ### Integrasi desktop
 
 Di Windows, `agent-shell/src/desktop.rs` memasang handler pesan pada HWND
@@ -134,13 +143,13 @@ Streaming tidak berpindah koneksi sesudah delta pertama.
 [`core/src/llm.rs`](../core/src/llm.rs) menentukan urutan kandidat per role.
 `order_for_role` mengambil koneksi `enabled: true` dengan role eksplisit
 lebih dahulu, lalu koneksi enabled dengan daftar role kosong (wildcard).
-Konfigurasi lama tanpa field `enabled` dimigrasikan saat dibaca. Tab **AI**
+Konfigurasi lama tanpa field `enabled` dimigrasikan saat dibaca. Tab **Percakapan**
 menampilkan kandidat dan cooldown dari `GET /api/llm/routing`, dan
 menyimpan perubahan lewat `POST /api/config`.
 
 Jika daftar kandidat role kosong, `llm::request_order` memakai koneksi
 enabled dan mendahulukan `activeId` bila masih aktif. Ini berlaku pada
-routing biasa. Untuk Chat, tab AI menyertakan fallback dan pembatasan
+routing biasa. Untuk Chat, tab Percakapan menyertakan fallback dan pembatasan
 `companion.ai`. Role lain menampilkan kandidat role sebelum fallback.
 Jalur biasa dan streaming melewati koneksi dalam masa cooldown.
 Chat dengan beberapa kandidat mengistirahatkan koneksi 30 detik sesudah
@@ -168,6 +177,13 @@ remote. SystemOne yang cocok didahulukan dalam mode koneksi biasa. Lihat
   `data/assistant-sessions.json` (maksimal 20 sesi, 60 pesan per sesi),
   `.agent-memory/memory.json`, serta cache `data/sheets/` dengan stamp
   scanner. `GET /api/config` menyajikan proyeksi dengan API key tersamar.
+- Mesin TTS bersifat global. Nada, kecepatan dan bahasa tersimpan di sheet
+  karakter. Katalog, uji suara dan penyimpanan hanya memakai ulang kunci
+  untuk pasangan penyedia dan alamat yang sama. UI mengirim kunci draf
+  katalog di header `X-TTS-API-Key`. `POST /api/tts/test` menerima `sample`
+  hingga 240 byte dan memakai kalimat bawaan jika kosong atau terlalu panjang.
+- Batas `POST /api/sheet` sebesar 6 MiB menampung gambar latar hingga 3 MiB
+  (4 MiB dalam base64) beserta parameter, catatan, dan preset.
 - Jaga kursor replay Assistant dan VTuber. Assistant memakai bus berurutan
   dengan ring buffer 120 event, di samping SSE untuk hasil ask dan approve.
   Rincian alur panel ada di [MODES.md](MODES.md#panel-assistant).
@@ -183,6 +199,12 @@ remote. SystemOne yang cocok didahulukan dalam mode koneksi biasa. Lihat
   core lokal atau oleh STT di browser. Pengiriman audio ke provider cloud
   hanya berjalan bila user memilih provider tersebut. Detail per permukaan
   ada di [MODES.md](MODES.md) dan [Troubleshooting](TROUBLESHOOTING.md).
+- Chat dan Pet memberi `POST /api/stt` header `X-STT-Route`: `local` atau
+  `openai:` diikuti alamat konfigurasi dalam bentuk `encodeURIComponent`.
+  Sebelum meneruskan WAV ke penyedia, core memeriksa kecocokan tujuan dan
+  mengambil kunci dari pembacaan konfigurasi yang sama. Perubahan dari
+  lokal ke cloud atau antaralamat menghasilkan HTTP 409. Klien eksternal
+  lama tanpa header masih mengikuti konfigurasi server.
 
 ## Riwayat migrasi
 

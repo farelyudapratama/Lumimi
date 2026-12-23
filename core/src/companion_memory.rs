@@ -32,22 +32,50 @@ pub fn invalidate() { *guard() += 1; }
 /// Editor menampilkan semua entri tanpa menambah hit atau mengubah urutan.
 pub fn manage(dir:&Path, cmd:&Value) -> Result<Value,String> {
     let mut generation=guard();
-    let mut store=load(dir);
+    let mut store=read_store(dir).map_err(|e| e.to_string())?;
     let entries=store["entries"].as_array_mut().unwrap();
     match cmd["op"].as_str().unwrap_or("") {
         "list"=>return Ok(store),
-        "edit"=>{
-            let id=cmd["id"].as_str().filter(|id|!id.is_empty()).ok_or("ID kosong")?;
-            let entry=entries.iter_mut().find(|e|e["id"]==id).ok_or("Memori tidak ditemukan")?;
-            if cmd.get("previous").is_some() && cmd["previous"]!=entry["text"] {return Err("conflict".into());}
-            let (text,_)=sanitize_entry(cmd).ok_or("Teks kosong")?;
-            entry["text"]=json!(text);
-            entry["source"]=json!("user");
-            entry["updatedAt"]=json!(now_ms());
+        "add" | "edit" => {
+            let text = cmd["text"].as_str().unwrap_or("").trim();
+            if !(3..=MAX_TEXT_CHARS).contains(&text.chars().count()) {
+                return Err("Panjang memori harus 3 sampai 400 karakter".into());
+            }
+            let now = now_ms();
+            if cmd["op"] == "add" {
+                if entries.iter().any(|e| e["text"] == text) {
+                    return Err("duplicate".into());
+                }
+                if entries.len() >= MAX_ENTRIES {
+                    return Err("full".into());
+                }
+                entries.push(json!({
+                    "id": entry_id(), "text": text, "tags": [], "source": "user",
+                    "origin": "manual", "ts": now, "updatedAt": now, "hits": 0, "lastHit": 0
+                }));
+            } else {
+                let id = cmd["id"].as_str().filter(|id| !id.is_empty()).ok_or("ID kosong")?;
+                let entry = entries.iter_mut().find(|e| e["id"] == id).ok_or("Memori tidak ditemukan")?;
+                if cmd.get("previous").is_some() && cmd["previous"] != entry["text"] {
+                    return Err("conflict".into());
+                }
+                if entry["source"] == "ai" {
+                    entry["origin"] = json!("conversation");
+                }
+                entry["text"] = json!(text);
+                entry["tags"] = json!([]);
+                entry["source"] = json!("user");
+                entry["updatedAt"] = json!(now);
+            }
         }
         "forget"=>{
             if cmd["all"]==true {entries.clear();}
-            else if let Some(id)=cmd["id"].as_str().filter(|i|!i.is_empty()) { entries.retain(|e|e["id"]!=id); }
+            else if let Some(id)=cmd["id"].as_str().filter(|i|!i.is_empty()) {
+                if cmd.get("previous").is_some() && !entries.iter().any(|e| e["id"] == id && e["text"] == cmd["previous"]) {
+                    return Err("conflict".into());
+                }
+                entries.retain(|e|e["id"]!=id);
+            }
             else {return Err("ID kosong".into());}
         }
         _=>return Err("Operasi tidak dikenal".into())
@@ -133,13 +161,22 @@ fn normalize(f: &Value) -> Value {
     json!({ "entries": entries })
 }
 
-fn load(data_dir: &Path) -> Value {
-    if let Ok(raw) = std::fs::read_to_string(store_path(data_dir)) {
-        if let Ok(j) = serde_json::from_str::<Value>(&raw) {
-            return normalize(&j);
+fn read_store(data_dir: &Path) -> std::io::Result<Value> {
+    match std::fs::read_to_string(store_path(data_dir)) {
+        Ok(raw) => {
+            let data: Value = serde_json::from_str(&raw)?;
+            if !data["entries"].is_array() {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            Ok(normalize(&data))
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({"entries": []})),
+        Err(e) => Err(e),
     }
-    json!({ "entries": [] })
+}
+
+fn load(data_dir: &Path) -> Value {
+    read_store(data_dir).unwrap_or_else(|_| json!({"entries": []}))
 }
 
 fn save(data_dir: &Path, store: &Value) -> std::io::Result<()> {
@@ -312,8 +349,18 @@ fn add_checked(data_dir:&Path, items:&[Value], expected:Option<u64>)->Value {
         return json!({"added":0,"updated":0,"stale":true});
     }
     *generation+=1;
-    let source=if expected.is_some() {"ai"} else {"user"};
-    let mut f = load(data_dir);
+    let Ok(mut f) = read_store(data_dir) else {
+        return json!({"added":0,"updated":0,"error":"read"});
+    };
+    let result = merge_entries(&mut f, items, expected.is_some());
+    if save(data_dir, &f).is_err() {
+        return json!({"added":0,"updated":0,"error":"save"});
+    }
+    result
+}
+
+fn merge_entries(f: &mut Value, items: &[Value], automatic: bool) -> Value {
+    let source = if automatic { "ai" } else { "user" };
     let mut added = 0usize;
     let mut updated = 0usize;
     let now = now_ms();
@@ -331,6 +378,9 @@ fn add_checked(data_dir:&Path, items:&[Value], expected:Option<u64>)->Value {
                 if let Some(old) = entries.iter_mut().find(|e| {
                     e.get("id").and_then(|i| i.as_str()) == Some(replaces.as_str())
                 }) {
+                    if automatic && old["source"] == "user" {
+                        continue;
+                    }
                     old["text"] = json!(text);
                     old["source"]=json!(source);
                     old["updatedAt"]=json!(now);
@@ -356,9 +406,12 @@ fn add_checked(data_dir:&Path, items:&[Value], expected:Option<u64>)->Value {
             });
             match dup {
                 Some(old) => {
+                    if automatic && old["source"] == "user" {
+                        continue;
+                    }
                     // Teks yang lebih panjang biasanya lebih informatif.
                     let old_len = old.get("text").and_then(|t| t.as_str()).map(|t| t.chars().count()).unwrap_or(0);
-                    if text.chars().count() > old_len && !(source=="ai" && old["source"]=="user") {
+                    if text.chars().count() > old_len {
                         old["text"] = json!(text);
                         old["source"]=json!(source);
                         old["updatedAt"]=json!(now);
@@ -384,7 +437,9 @@ fn add_checked(data_dir:&Path, items:&[Value], expected:Option<u64>)->Value {
         // Cap: buang terlemah sampai muat. Kekuatan = (hits, lastHit) — entri
         // yang jarang dipakai dan lama tak disentuh dikorbankan lebih dulu.
         while entries.len() > MAX_ENTRIES {
-            let weakest = entries.iter().enumerate().min_by_key(|(_, e)| {
+            let weakest = entries.iter().enumerate()
+                .filter(|(_, e)| !automatic || e["source"] != "user")
+                .min_by_key(|(_, e)| {
                 let hits = e.get("hits").and_then(|h| h.as_i64()).unwrap_or(0);
                 let last = e
                     .get("lastHit")
@@ -398,7 +453,6 @@ fn add_checked(data_dir:&Path, items:&[Value], expected:Option<u64>)->Value {
         }
     }
     let total = f["entries"].as_array().map(|a| a.len()).unwrap_or(0);
-    let _ = save(data_dir, &f);
     json!({ "added": added, "updated": updated, "total": total })
 }
 
@@ -682,6 +736,29 @@ mod tests {
         ));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn pilihan_pengguna_tahan_penggantian_dan_eviksi_otomatis() {
+        let dir = tmpdir("manual");
+        let cmd = json!({"op":"add", "text":"Saya suka teh tanpa gula"});
+        let mut store = manage(&dir, &cmd).unwrap();
+        assert!(manage(&dir, &cmd).is_err());
+        let id = store["entries"][0]["id"].clone();
+        merge_entries(&mut store, &[
+            json!({"text":"Saya suka kopi", "replacesId":id}),
+            json!({"text":"Saya suka teh tanpa gula setiap"}),
+        ], true);
+        assert_eq!(store["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(store["entries"][0]["text"], cmd["text"]);
+        assert!(manage(&dir, &json!({"op":"forget","id":id,"previous":"lama"})).is_err());
+        store["entries"] = json!(vec![store["entries"][0].clone(); MAX_ENTRIES]);
+        merge_entries(&mut store, &[json!({"text":"Kursus piano"})], true);
+        assert!(store["entries"].as_array().unwrap().iter().all(|e| e["source"] == "user"));
+        std::fs::write(store_path(&dir), "{").unwrap();
+        assert!(manage(&dir, &cmd).is_err());
+        assert_eq!(std::fs::read_to_string(store_path(&dir)).unwrap(), "{");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

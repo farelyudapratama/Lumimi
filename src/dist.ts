@@ -77,6 +77,20 @@ cpSync(join(REPO, "static"), join(OUT, "static"), { recursive: true });
   const mb = (statSync(dst).size / 1024 / 1024).toFixed(1);
   console.log(`        [OK] Lumimi.exe (${mb} MB) — shell + server satu proses`);
 }
+{
+  // Runtime ONNX Runtime DirectML (TTS GPU + fallback CPU). Bila sudah ada di
+  // repo (setup:ort atau unduhan otomatis core), ikutkan ke rilis supaya mesin
+  // user tak perlu mengunduh ulang. Tanpa ini core mengunduhnya saat TTS pertama.
+  const RT = ["onnxruntime.dll", "onnxruntime_providers_shared.dll"];
+  const src = join(REPO, "engines", "runtime");
+  if (RT.every((f) => existsSync(join(src, f)))) {
+    mkdirSync(join(OUT, "engines", "runtime"), { recursive: true });
+    for (const f of RT) cpSync(join(src, f), join(OUT, "engines", "runtime", f));
+    console.log("        [OK] engines/runtime/ (ONNX Runtime DirectML) ikut disalin");
+  } else {
+    console.log("        [i] engines/runtime/ belum ada — jalankan `bun run setup:ort` untuk membundel runtime GPU (tanpa itu diunduh otomatis saat TTS pertama)");
+  }
+}
 
 // Mesin inferensi native (TTS SuperTonic + STT Whisper) adalah LIB yang
 // di-link in-process — tidak ada exe sidecar. Model TIDAK dibundel dan TIDAK
@@ -92,8 +106,9 @@ writeFileSync(
     "",
     "Cara pakai:",
     "  1. Dobel-klik Lumimi.exe — server + jendela app nyala dalam satu proses.",
-    "  2. Impor model Live2D (folder .model3.json atau .zip) lewat tombol impor di app.",
-    "  3. Isi API key LLM (pengaturan koneksi) & TTS lewat UI — tersimpan di data/config.json.",
+    "  2. Coba ketik Catat beli kopi di Chat untuk memakai Agenda tanpa AI.",
+    "  3. Untuk mengobrol, pilih Hubungkan AI lalu Tambah API atau AI lokal.",
+    "  4. Jika punya karakter Live2D, impor folder berisi .model3.json atau ZIP.",
     "",
     "Catatan:",
     "  - Taruh folder ini di lokasi yang boleh ditulis (mis. Desktop/D:/),",

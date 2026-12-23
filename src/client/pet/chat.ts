@@ -30,21 +30,16 @@ export interface Segment {
 
 // ── STT ──────────────────────────────────────────────────────────────────
 
-/** POST /api/stt (audio/wav) → teks. Gagal → null (fail-soft). */
-export async function sttText(apiFetch: ApiFetch, wav: Uint8Array): Promise<string | null> {
-  try {
-    const r = await apiFetch("/api/stt", {
-      method: "POST",
-      headers: { "Content-Type": "audio/wav" },
-      body: wav as unknown as BodyInit,
-    });
-    if (!r.ok) return null;
-    const d = (await r.json()) as { text?: string };
-    const t = String(d.text ?? "").trim();
-    return t || null;
-  } catch {
-    return null;
-  }
+export async function sttText(apiFetch: ApiFetch, wav: Uint8Array, route = "local", signal?: AbortSignal) {
+  const r = await apiFetch("/api/stt", {
+    method: "POST",
+    headers: { "Content-Type": "audio/wav", "X-STT-Route": route },
+    body: wav as unknown as BodyInit,
+    signal,
+  });
+  if (!r.ok) throw new Error(`STT ${r.status}`);
+  const d = (await r.json()) as { text?: string };
+  return String(d.text ?? "").trim() || null;
 }
 
 // ── Chat (SSE) ───────────────────────────────────────────────────────────

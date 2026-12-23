@@ -7,14 +7,25 @@ import type { StoredTurn } from "./companion-memory";
 export type Source = "chat" | "pet";
 type Snapshot = { epoch: number; generation: number; turns: StoredTurn[]; summary: string };
 type Message = {
-  type: "pick" | "error" | "ping" | "input" | "reply" | "cancel" | "interrupt" | "ack" | "petSpeaking";
+  type: "pick" | "error" | "ping" | "input" | "reply" | "cancel" | "interrupt" | "ack" | "petSpeaking" | "mic" | "resetVoice";
   id: string;
   text?: string;
 };
 type Peer = (message: Message) => void;
 let peer: BroadcastChannel | null = null;
 let petSpeaking = false;
+let localMic = false;
+let peerMicUntil = 0;
 let latest = "";
+
+export function micActive() {
+  return localMic || peerMicUntil > Date.now();
+}
+
+export function setMicActive(active: boolean) {
+  localMic = active;
+  postPeer("mic", "", active ? "on" : "off");
+}
 
 export async function connectPeer(receive: Peer) {
   if (typeof BroadcastChannel === "undefined") return;
@@ -26,6 +37,11 @@ export async function connectPeer(receive: Peer) {
     const msg = event.data as Message;
     if (!msg || typeof msg.id !== "string") return;
     if (msg.type === "petSpeaking") petSpeaking = msg.text === "on";
+    if (msg.type === "mic") {
+      const previous = peerMicUntil;
+      peerMicUntil = msg.text === "on" ? Date.now() + 5000 : 0;
+      if (previous > Date.now() || !peerMicUntil) return;
+    }
     receive(msg);
   };
 }
@@ -98,16 +114,22 @@ export function ambientStyle(hour: number, variation: number) {
   );
 }
 
+export function greetingBlock(now = new Date()) {
+  if (!options.suggestions) return "off";
+  if (now.getTime() < options.silentUntil) return "paused";
+  if (isFocusing()) return "focus";
+  if (inQuietHours(now, options.quietStart, options.quietEnd)) return "quiet";
+  if (options.ai === "agenda") return "agenda";
+  return null;
+}
+
 function blocked(source: Source, mode: string, speaking: boolean) {
   return (
     mode !== (source === "pet" ? "pet" : "stage") ||
     speaking ||
+    micActive() ||
     petSpeaking ||
-    !options.suggestions ||
-    options.ai === "agenda" ||
-    Date.now() < options.silentUntil ||
-    inQuietHours(new Date(), options.quietStart, options.quietEnd) ||
-    isFocusing()
+    greetingBlock() !== null
   );
 }
 

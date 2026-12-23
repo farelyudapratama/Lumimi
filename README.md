@@ -29,14 +29,16 @@ in a workspace. The panel asks for approval before mutating tools run unless
 you have already allowed the action for the session. Review can restore
 snapshots from supported file tools during that runtime.
 
-**Talk by voice.** SuperTonic runs locally once its model is installed. In
-Chat, microphone input can use local browser recognition, or native Whisper
-in a build compiled with that feature. You can also configure cloud speech
-providers. Webcam mood detection processes frames on your device.
+**Talk by voice.** SuperTonic runs locally once its model is installed.
+Choose **Mic** in Chat or **Talk** in Pet. **Test mic** shows the input
+level without sending audio. Chat lets you edit the transcript before
+sending. Pet sends the text when you stop speaking. Both use Whisper on
+your device by default. The first download requires internet access.
+Webcam mood detection processes frames on your device.
 
 ## Choose a mode
 
-- **Chat.** Talk by text or push-to-talk, with expressions and motion in the
+- **Chat.** Talk by text or voice, with expressions and motion in the
   Live2D stage. Optional presence and mood cues can prompt idle reactions.
 - **AI VTuber.** Respond to Twitch or YouTube Live chat while acting, with an
   OBS overlay and audience chat filtering.
@@ -55,12 +57,19 @@ appear while Lumimi is open. Overdue items return at the next launch.
 Open the agenda to edit dates, repeat on weekdays, snooze, or mark an
 item done. The focus timer pauses spontaneous greetings.
 
-**Settings → AI → Chat and Pet** lets you choose **Agenda only** to stop
+**Settings → Conversation → Chat and Pet** lets you choose **Agenda only** to stop
 Companion language model calls, **Local AI** for one enabled OpenAI-compatible
 server on this computer, or **Selected connections** for normal routing.
-You can also review, edit or forget memories, set quiet hours and export
-your agenda. Speech recognition, speech synthesis, Assistant and VTuber
+Export your agenda from **Agenda → Agenda data**. Speech recognition, speech synthesis, Assistant and VTuber
 have separate settings.
+
+Open **Memory** in Chat to add, correct or delete a memory. Pause automatic
+saving to choose what gets stored yourself. Your AI provider can still use
+relevant memories you saved earlier. **Copy to Agenda** opens a draft you
+can edit before saving.
+
+Choose **Greetings** to pause greetings for an hour, turn them off, or set
+daily quiet hours. Reminders still appear during a pause.
 
 Chat and Pet share a conversation until you exit the desktop app. Clearing
 Chat resets that conversation and leaves your agenda and saved memories intact.
@@ -81,8 +90,19 @@ icon and choose **Quit Lumimi** to stop it.
 
 The Windows app combines a Tauri shell, an embedded Live2D frontend, and a
 Rust backend in `Lumimi.exe`. Chat uses your configured AI connections.
-In **Settings → AI**, assign connections to roles such as chat and Assistant,
-or leave their role list empty to make them eligible for general routing.
+Choose **Connect AI → Add API**, enter your provider details, then select
+**Save** and **Test connection**. To edit a connection, open **Settings → Conversation**.
+In advanced settings, assign roles such as Chat and Assistant or leave
+the role list empty for general routing.
+
+In Chat, press **Shift + Enter** for a new line or **Enter** to send.
+Choose **Read my text aloud** to hear what you type without asking the AI
+for a reply. Agenda commands still work.
+
+Choose **Character** on the stage to edit the name, personality or background,
+then select **Save character**. In **Settings → Voice**, use **Test voice**
+before saving. All characters share one voice engine, and each character
+has its own pitch, speed and language settings.
 
 ```mermaid
 flowchart LR
@@ -110,6 +130,7 @@ portable folder yourself once, then use or share the result.
 ```bash
 bun install
 bun run setup:core
+bun run setup:ort     # optional: prebundle the DirectML ONNX Runtime DLLs
 bun run dist
 ```
 
@@ -117,8 +138,11 @@ bun run dist
 assets. If Inno Setup 6 is installed, it also builds `dist/Lumimi-Setup.exe`,
 a per-user installer. The app needs WebView2. Keep the portable folder
 somewhere your account can write to, since Lumimi stores data beside the
-executable. The packaging build includes SuperTonic support. Native Whisper
-requires the `engine-stt` Cargo feature and a separate model download.
+executable. The packaging build includes SuperTonic support: TTS uses GPU
+acceleration (DirectML) automatically on Windows when a capable GPU is present
+and falls back to CPU otherwise; the GPU runtime is downloaded automatically on
+first TTS use if it is not bundled. Native Whisper requires the `engine-stt`
+Cargo feature and a separate model download.
 
 ## Run from source
 

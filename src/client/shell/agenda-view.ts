@@ -1,6 +1,7 @@
 import { t, getLang } from "../i18n";
 import { transport } from "../transport";
 import { options, desktopAction } from "../transport/daily";
+import { maySuggest } from "../agent/daily-session";
 import { newRoutine, weeklyStats, newDeadlines } from "./routines";
 import {
   agendaTime,
@@ -8,6 +9,7 @@ import {
   changeAgenda,
   clearLegacy,
   complete,
+  commitmentDraft,
   currentAgenda,
   openItems,
   readLegacy,
@@ -43,7 +45,7 @@ export function mountAgenda() {
   const summary = panel.querySelector("summary")!;
   const focusLine = element("div", "", "agenda-row");
   focusLine.hidden = true;
-  panel.before(focusLine);
+  (panel.closest("#chat-tools") ?? panel).before(focusLine);
   const visibility = () => {
     try {
       localStorage.setItem("lumimi.main.visible", String(!document.hidden));
@@ -126,7 +128,7 @@ export function mountAgenda() {
     );
   };
 
-  function edit(item: Entry) {
+  function edit(item: Entry, onSaved?: (title: string) => void) {
     const dialog = element("dialog", "", "daily-editor");
     const form = element("form");
     const title = element("input");
@@ -171,11 +173,12 @@ export function mountAgenda() {
         return;
       }
       submit.disabled = true;
+      const savedTitle = title.value.trim();
       const result = await apply({
         op: "save",
         item: {
           ...item,
-          title: title.value.trim(),
+          title: savedTitle,
           due,
           scheduled: due,
           kind: due === null ? "note" : item.kind === "note" ? "reminder" : item.kind,
@@ -183,8 +186,10 @@ export function mountAgenda() {
           localTime: date.value.slice(11, 16) || null,
         },
       });
-      if (result) dialog.close();
-      else preview.textContent = t("daily.conflict");
+      if (result) {
+        dialog.close();
+        onSaved?.(savedTitle);
+      } else preview.textContent = t("daily.conflict");
       submit.disabled = false;
     };
     dialog.append(form);
@@ -276,7 +281,9 @@ export function mountAgenda() {
     panel.classList.remove("hidden");
     const focus = todo.find((i) => i.kind === "focus" && i.due! > now);
     const parts: HTMLElement[] = [];
+    const focusChanged = !focusLine.hidden !== Boolean(focus);
     focusLine.hidden = !focus;
+    if (focusChanged) window.dispatchEvent(new Event("daily:focus"));
     focusLine.replaceChildren();
     if (focus) {
       const line = focusLine;
@@ -336,6 +343,24 @@ export function mountAgenda() {
   }
   window.addEventListener("daily:pick", (e) => {
     edit(asEntry({ id: crypto.randomUUID(), ...(e as CustomEvent).detail }));
+  });
+  window.addEventListener("daily:message", async event => {
+    const { text, row } = (event as CustomEvent<{ text: string; row: HTMLElement }>).detail;
+    const title = commitmentDraft(text);
+    if (!title || !document.body.classList.contains("mode-chat") ||
+        openItems(currentAgenda().items).some(entry => entry.title.toLowerCase() === title.toLowerCase())) return;
+    const mode = await transport.modeGet().catch(() => null);
+    if (!mode || !await maySuggest("chat", mode.active) || !row.isConnected ||
+        !document.body.classList.contains("mode-chat")) return;
+    const offer = button(t("agenda.draft"), () => {
+      edit(asEntry({ id: crypto.randomUUID(), title, due: null }), savedTitle => {
+        offer.remove();
+        show(t("agenda.saved", { title: savedTitle }));
+        document.getElementById("bubble-input")?.focus();
+      });
+    });
+    offer.className = "agenda-offer";
+    row.after(offer);
   });
   window.addEventListener("daily:migrated", (e) => show(t("daily.migrated", (e as CustomEvent).detail)));
   let verified = false;

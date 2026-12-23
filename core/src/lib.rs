@@ -89,8 +89,9 @@ pub fn core_ready() -> bool {
 /// model ber-tekstur 4K berukuran puluhan-ratusan MB — JSON base64-nya
 /// melampaui batas default axum (2 MB) sehingga server memutus koneksi di
 /// tengah upload dan WebView2 melaporkan "Failed to fetch" (bukan 413 bersih).
-/// Rute lain tetap memakai batas default.
 const MODEL_UPLOAD_BODY_CAP: usize = 512 * 1024 * 1024;
+/// Gambar latar 3 MiB menjadi 4 MiB base64, di luar parameter dan preset karakter.
+const SHEET_BODY_CAP: usize = 6 * 1024 * 1024;
 
 /// Bangun router HTTP core. `/health` + `/api/version` + penyajian statis
 /// (fallback) dari `static/` & `data/` sesuai AppPaths.
@@ -176,7 +177,11 @@ pub fn router(paths: AppPaths) -> Router {
         .route("/api/model/motion-taxonomy", get(get_motion_taxonomy).post(post_motion_taxonomy))
         .route("/api/models", get(get_models))
         .route("/api/model/path", get(get_model_path))
-        .route("/api/sheet", get(get_sheet_h).post(post_sheet_h))
+        .route(
+            "/api/sheet",
+            get(get_sheet_h).post(post_sheet_h)
+                .layer(axum::extract::DefaultBodyLimit::max(SHEET_BODY_CAP)),
+        )
         .route("/api/model/expressions", get(get_expressions))
         .route("/api/model/motions", get(get_motions))
         .route("/api/model/motion-analysis", get(get_motion_analysis))
@@ -387,26 +392,25 @@ async fn post_tts(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Res
     }
 }
 
-/// GET /api/tts/options?provider=…[&apiKey=…][&endpoint=…] — katalog
-/// voice/model untuk dropdown UI. `apiKey` kosong/termask → pakai tersimpan.
+/// Klien lama mengirim apiKey di query. UI memakai header agar kunci tidak masuk URL.
 async fn get_tts_options(
     State(paths): State<AppPaths>,
+    headers: axum::http::HeaderMap,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let provider = q.get("provider").cloned().unwrap_or_default().to_lowercase();
-    let api_key_q = q.get("apiKey").cloned().unwrap_or_default();
+    let key = headers.get("x-tts-api-key").and_then(|v| v.to_str().ok())
+        .or_else(|| q.get("apiKey").map(String::as_str)).unwrap_or("");
     let endpoint = q.get("endpoint").cloned().unwrap_or_default();
-    // Kunci mask dari UI ("abcd••••wxyz") → pakai yang tersimpan.
-    let mut real_key = api_key_q.trim().to_string();
+    let mut real_key = key.trim().to_string();
     if real_key.is_empty() || real_key.contains('•') {
         let stored = config::load(&paths.data_dir.join("config.json"));
-        real_key = stored
-            .get("tts")
-            .and_then(|t| t.get("apiKey"))
-            .and_then(|k| k.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        let tts = &stored["tts"];
+        real_key = if media::same_tts_target(tts, &provider, &endpoint) {
+            tts["apiKey"].as_str().unwrap_or("").trim().to_string()
+        } else {
+            String::new()
+        };
     }
     if provider == "auto" || provider == "supertonic" || provider == "native" || provider.is_empty() {
         let mut voices = media::tts_voices(&paths);
@@ -424,7 +428,7 @@ async fn get_tts_options(
     json_status(StatusCode::OK, cat)
 }
 
-/// POST /api/tts/test {tts?} — sintesis kalimat uji provider AKTIF.
+/// POST /api/tts/test {tts?, sample?} memakai draf tanpa menyimpannya.
 /// Sukses → audio uji biner (mime mengikuti provider) supaya tombol test
 /// benar-benar TERDENGAR, bukan cuma label "OK"; gagal → JSON {ok:false,error}.
 async fn post_tts_test(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Response {
@@ -433,7 +437,9 @@ async fn post_tts_test(State(paths): State<AppPaths>, body: axum::body::Bytes) -
     let stored_tts = stored.get("tts").cloned().unwrap_or_default();
     let draft = v.get("tts").cloned().unwrap_or_default();
     let cfg = media::tts_config_from_value(&stored_tts, &draft);
-    match media::tts_audio_cached(&paths, &cfg, "Tes suara. Halo!").await {
+    let sample = v["sample"].as_str().map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 240).unwrap_or("Tes suara. Halo!");
+    match media::tts_audio_cached(&paths, &cfg, sample).await {
         Ok((buf, mime)) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, mime)
@@ -739,7 +745,7 @@ async fn get_companion_memory(
 /// store). Entry hasil ekstraksi LLM dari client, atau tulisan manual.
 async fn post_companion_memory(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Response {
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or(json!({}));
-    if matches!(v["op"].as_str(),Some("edit"|"forget")){
+    if matches!(v["op"].as_str(),Some("add"|"edit"|"forget")){
         return match companion_memory::manage(&paths.data_dir,&v){
             Ok(data)=>json_status(StatusCode::OK,data),
             Err(e)=>json_status(StatusCode::BAD_REQUEST,json!({"error":e})),
@@ -1163,12 +1169,21 @@ async fn post_media_delete(State(paths): State<AppPaths>, body: axum::body::Byte
     }
 }
 
+fn matches_stt_destination(headers: &axum::http::HeaderMap, endpoint: &str) -> bool {
+    // Klien lama memakai tujuan dari konfigurasi tanpa mengirim header.
+    let Some(route) = headers.get("x-stt-route") else { return true };
+    let expected = route.to_str().ok().and_then(|s| s.strip_prefix("openai:"))
+        .map(static_serve::percent_decode_pub);
+    expected.as_deref() == Some(endpoint)
+}
+
 /// POST /api/stt — transkripsi audio WAV. Provider "local" = whisper in-process
 /// (butuh build feature engine-stt); tanpa feature → 503. Provider "openai" =
 /// cloud OpenAI-compatible, HANYA bila user eksplisit menyetelnya di config.
-async fn post_stt(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Response {
+async fn post_stt(State(paths): State<AppPaths>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
     let cfg_path = paths.data_dir.join("config.json");
-    let (provider, model, lang) = media::stt_provider_model(&cfg_path);
+    let stt = media::stt_section(&cfg_path);
+    let (provider, model, lang) = media::stt_route(&stt);
     // "auto" = resolusi di klien (native bila tersedia, else browser); di
     // server diperlakukan sama dengan "local" supaya pemanggil lama tetap jalan.
     let provider = if provider == "auto" || provider.is_empty() { "local".to_string() } else { provider };
@@ -1176,7 +1191,11 @@ async fn post_stt(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Res
         return json_status(StatusCode::BAD_REQUEST, json!({ "error": "audio kosong" }));
     }
     if provider == "openai" {
-        let (endpoint, api_key, oai_model, oai_lang) = media::stt_openai_config(&cfg_path);
+        let (endpoint, api_key, oai_model, oai_lang) = media::stt_openai_config(&stt);
+        // Konfigurasi bisa berubah setelah pengguna melihat tujuan rekaman.
+        if !matches_stt_destination(&headers, &endpoint) {
+            return json_status(StatusCode::CONFLICT, json!({ "error": "Tujuan rekaman berubah" }));
+        }
         if api_key.is_empty() {
             return json_status(StatusCode::BAD_REQUEST, json!({ "error": "stt.apiKey belum diisi di config.json (provider openai)" }));
         }
@@ -1835,6 +1854,17 @@ mod tests {
     }
 
     #[test]
+    fn tujuan_stt_tidak_boleh_beralih_ke_cloud_lain_saat_merekam() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-stt-route", "local".parse().unwrap());
+        assert!(!matches_stt_destination(&headers, ""));
+        headers.insert("x-stt-route", "openai:https%3A%2F%2Fcontoh.test%2Fv1".parse().unwrap());
+        assert!(matches_stt_destination(&headers, "https://contoh.test/v1"));
+        assert!(!matches_stt_destination(&headers, "https://lain.test/v1"));
+        assert!(!matches_stt_destination(&headers, ""));
+    }
+
+    #[test]
     fn skeleton_siap() {
         assert!(core_ready());
         assert!(!VERSION.is_empty());
@@ -1972,6 +2002,22 @@ mod tests {
         )
         .unwrap();
         dir
+    }
+
+    #[tokio::test]
+    async fn sheet_menerima_latar_3_mib_dan_membatasi_body() {
+        let root = tmp_root("sheet-bg");
+        let app = router(AppPaths::from_root(&root));
+        let image = format!("data:image/png;base64,{}", "A".repeat(4 * 1024 * 1024));
+        let payload = json!({"modelName":"m1","sheet":{"config":{"bgImage":image}}});
+        let post = |body: String| {
+            Request::post("/api/sheet").body(Body::from(body)).unwrap()
+        };
+        let res = app.clone().oneshot(post(payload.to_string())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = app.oneshot(post(" ".repeat(SHEET_BODY_CAP + 1))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[tokio::test]

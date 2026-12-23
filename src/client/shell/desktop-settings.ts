@@ -9,7 +9,7 @@ import {
   type DesktopInfo,
   getDailyConfig,
   options,
-  saveOptions,
+  updateOptions,
 } from "../transport/daily";
 import { element, button } from "./agenda-view";
 import { workerStatus, workerState } from "../agent/worker-status";
@@ -102,9 +102,8 @@ export function localWizard(onSaved: (config: any, id: string) => void) {
       const result = await testLocal(base.value, model.value);
       added = true;
       const cfg = await getDailyConfig();
-      await saveOptions({ ...options, ai: "local", localId: result.id });
+      await updateOptions({ ai: "local", localId: result.id });
       onSaved(cfg, result.id);
-      window.dispatchEvent(new Event("daily:routes"));
       status.textContent = t("desk.probe", {
         ms: result.ms,
         stream: t(result.streaming ? "desk.yes" : "desk.no"),

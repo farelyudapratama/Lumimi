@@ -157,13 +157,13 @@ expression file(s) for <model>`.
 
 - **Kamera opt-in, default mati.** Inferensi berjalan lokal di browser
   melalui transformers.js. Frame webcam tetap di perangkat.
-- **STT push-to-talk.** Panggung memakai `static/js/voice-input.js` dan tombol
-  `#btn-mic`. Pilihan `auto` atau `local` memakai Whisper melalui loopback
+- **Masukan suara.** Panggung dan Pet memakai `src/client/speech/microphone.ts`.
+  Pilihan `auto` atau `local` memakai Whisper melalui loopback
   jika build dan model native tersedia, lalu jatuh ke Whisper dalam browser
   jika belum siap. Mode `browser` selalu memakai inferensi dalam tab.
-  Provider cloud memerlukan pilihan eksplisit. Rekaman ditolak saat TTS
-  sedang bermain. Transkrip mengisi composer atau langsung dikirim jika
-  auto-send aktif. Jalur Pet dijelaskan di [MODES.md](MODES.md#desktop-pet).
+  Provider cloud memerlukan pilihan eksplisit. Saat rekaman dimulai,
+  pemutaran TTS berhenti. [Aturan pengiriman dan pembatalan](MODES.md#mikrofon-di-chat-dan-pet)
+  berlaku terpisah dari pengaturan karakter.
 
 - **Ekspresi wajah user = INPUT mood**, bukan untuk dicermin balik tiap frame.
   Mood adalah gabungan kamera + teks ketikan.
