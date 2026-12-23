@@ -5,6 +5,7 @@
 <title>Lumimi Desktop Pet</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="favicon.ico" sizes="any" />
+<link rel="stylesheet" href="css/microphone.css" />
 <style>
   /* Overlay desktop di jendela Chrome --app: body transparan, semua kontrol
      mengambang. Palet & anggaran render sama dengan app utama (static/css/app.css):
@@ -14,43 +15,51 @@
   #live2d-canvas { position: absolute; top: 0; left: 0; }
   #pet-ui {
     position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%);
-    display: flex; gap: 4px; padding: 3px;
-    border-radius: 6px; background: #12151C; border: 1px solid #232936;
+    display: flex; gap: 4px; padding: 4px; flex-wrap: wrap; justify-content: center;
+    width: max-content; max-width: calc(100% - 22px);
+    border-radius: 12px; background: #241C18; border: 1px solid #574841;
     box-shadow: 0 3px 8px rgba(0, 0, 0, 0.42);
-    opacity: 0.28; transition: opacity 0.18s ease;
   }
-  #pet-ui:hover { opacity: 1; }
+  #mic-panel {
+    position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%);
+    width: min(350px, calc(100% - 16px)); max-height: calc(100% - 74px);
+  }
+  body:has(#mic-panel:not([hidden])) #bubble { visibility: hidden; }
   .btn {
-    border: 1px solid transparent; background: none; color: #9BA5B4;
-    border-radius: 4px; padding: 5px 11px; cursor: pointer;
+    border: 1px solid transparent; background: none; color: #F7F0E8;
+    border-radius: 8px; padding: 7px 10px; min-height: 36px; cursor: pointer;
     font: 12px "Segoe UI", -apple-system, system-ui, sans-serif;
     transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
   }
-  .btn:hover { background: #212734; border-color: #333B4B; color: #EDF0F4; }
-  /* Tutup = merah hanya saat disentuh, supaya tidak menarik perhatian terus. */
-  #b-close:hover { background: #2A1618; border-color: #5C2A2A; color: #DE4A45; }
-  /* Klik-tembus aktif: hijau mint, penanda bahwa klik menembus desktop. */
-  #b-through.active { background: #12231A; border-color: #235437; color: #21A557; }
+  .btn:hover { background: #3D322B; }
+  .btn:focus-visible { outline: 2px solid #FFB366; }
+  #b-talk, #b-through.active { color: #FFC078; background: #3A2A18; }
+  #b-talk.recording { color: #241C18; background: #F6A5A0; }
+  #b-close:hover { color: #FBC4C0; background: #3A211F; }
+  #bubble-reason:not(:empty) { display: block; font-size: 12px; margin-bottom: 4px; }
   #bubble {
-    position: fixed; bottom: 50px; left: 50%; transform: translateX(-50%);
-    max-width: 320px; background: #12151C; color: #EDF0F4;
-    border: 1px solid #333B4B; border-radius: 8px;
+    position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%);
+    width: max-content; max-width: min(320px, 84%); background: #241C18; color: #F7F0E8;
+    max-height: 45%; overflow: auto; overflow-wrap: anywhere;
+    border: 1px solid #574841; border-radius: 12px;
     box-shadow: 0 4px 10px rgba(0, 0, 0, 0.48);
     padding: 9px 14px; display: none;
     font: 13px/1.55 "Segoe UI", -apple-system, system-ui, sans-serif;
   }
   #status {
     position: fixed; top: 6px; left: 8px;
-    font: 10px ui-monospace, Consolas, monospace; color: #66707F;
+    font: 13px system-ui; color: #F7F0E8; background: #241C18; padding: 6px 10px; border-radius: 8px;
   }
 </style>
 </head>
 <body>
 <div id="stage"><canvas id="live2d-canvas"></canvas></div>
 <div id="status">pet</div>
-<div id="bubble"><span id="bubble-text"></span></div>
+<div id="bubble" role="status"><small id="bubble-reason"></small><span id="bubble-text"></span></div>
+<section id="mic-panel" hidden data-i18n-aria="mic.source"></section>
 <div id="pet-ui" data-tauri-drag-region>
   <button class="btn" id="b-wave" data-i18n="petWindow.greet">Sapa</button>
+  <button class="btn" id="b-stop" data-i18n="chat.stop" hidden>Stop</button>
   <button class="btn" id="b-talk" data-i18n="petWindow.talk">Bicara</button>
   <button class="btn" id="b-through" hidden data-i18n="petWindow.ctOff">Klik tembus</button>
   <button class="btn" id="b-close" data-i18n="petWindow.close">Tutup</button>

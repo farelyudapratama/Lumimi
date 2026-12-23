@@ -398,9 +398,6 @@
   // di ukuran lama dan model terpotong tepi stage.
   function applyStageLayout() {
     fitCanvas();
-    try {
-      fitStageBgImage(state.modelConfig && state.modelConfig.bgDim);
-    } catch (e) {}
     if (state.model) {
       // Panel kontrol kini drawer kanan — panggung tidak pernah dipotong,
       // framing selalu pakai lebar penuh stage.
@@ -625,19 +622,21 @@
     }
   }
 
-  async function loadModel(modelPath) {
+  // Renderer tunggal tidak boleh menerima dua pemuatan yang tumpang tindih.
+  let modelQueue = Promise.resolve();
+  function loadModel(modelPath) {
+    modelQueue = modelQueue.then(() => switchModel(modelPath));
+    return modelQueue;
+  }
+
+  async function switchModel(modelPath) {
+    window.voiceInput?.reset();
+    const panels = $$('.tab-pane:is([data-pane="karakter"], [data-pane="suara"])');
+    panels.forEach(panel => panel.inert = true);
     try {
       if (typeof modelPath !== "string" || !modelPath) {
         modelPath = await resolveAnyModelPath();
-        if (!modelPath) {
-          const noModelErr = new Error(__t("sys.noModelInstalled"));
-          noModelErr.code = "no-model";
-          throw noModelErr;
-        }
       }
-      state.modelPath = modelPath;
-      hideNoModelState();
-
       state.motionTaxonomy = null;
       // Manifest + klip native model lama basi — buildModelSettings mengisi
       // ulang untuk model baru (in-memory, tak pernah ke disk).
@@ -653,11 +652,25 @@
 
       state._zoomTarget = null;
       state._zoomCursor = null;
+      state.fullBody = false;
+      state.preFull = null;
+      const fullButton = $("#btn-fullbody");
+      fullButton.classList.add("hidden");
+      fullButton.classList.remove("active");
+      fullButton.textContent = __t("live.fullBodyBtn");
+      if (state.idleRAF) cancelAnimationFrame(state.idleRAF);
+      state.idleRAF = null;
 
       if (state.model) {
         // Speech aktif milik model lama — mati bersama modelnya (checklist
         // transisi §36: speech aktif dihentikan saat konteks berganti).
         stopSpeaking();
+        if (haveMotionSystem) {
+          motionRuntime.stopAll();
+          motionRegistry.clearModelMotions();
+          presetMotionCache.clear();
+          window.dispatchEvent(new Event("motion:registry"));
+        }
         try {
           app.stage.removeChild(state.model);
           // Destroy penuh: tanpa opsi, Container.destroy PIXI tidak
@@ -705,6 +718,13 @@
           window.__agent.invalidateCapabilityProfile &&
           window.__agent.invalidateCapabilityProfile();
       } catch (e) {}
+
+      if (!modelPath) {
+        showNoModelState();
+        return;
+      }
+      state.modelPath = modelPath;
+      hideNoModelState();
 
       // Alias klip native dimuat SEBELUM manifest dibangun supaya id/nama
       // registry langsung memakai rename; gagal = map kosong (garnish).
@@ -768,10 +788,10 @@
 
       state.stageArea = { width: app.screen.width };
 
+      // Pulihkan profil baru dari disk sebelum pengguna dapat mengedit formulir.
+      const diskSheet = await fetchSheetFile();
+      state.lastSheet = loadCharacterSheet() || diskSheet;
       applyModelConfig(loadModelConfigLocal());
-      // Panel terbuka saat model selesai dimuat → framing lama memakai
-      // stageArea sempit. Hitung ulang dengan lebar penuh.
-      applyCharacterIdentity();
       // Daftar model di drawer menandai model aktif — gambar ulang setelah
       // state.modelPath berubah (hook dipasang wireUI; jalur auto-load boot
       // tidak lewat loadUserModel yang sudah memanggil refreshModels sendiri).
@@ -779,9 +799,9 @@
 
       console.log("[Live2D] Model loaded:", state.model);
       rememberModel(modelPath);
+      window.dispatchEvent(new Event("character:ready"));
 
-      fetchSheetFile().catch(() => {});
-
+      const loaded = state.model;
       startIdle();
       wireInteractions();
       detectModelCapabilities();
@@ -789,13 +809,14 @@
       startIdleMotion();
 
       loadMotionTaxonomy()
-        .then(() => initMotionRegistry())
+        .then(() => { if (state.model === loaded) initMotionRegistry(); })
         // Klip emosi terukur baru tersedia setelah taxonomy dari server —
         // vocabulary supportedEmotions dihitung ulang di sini (detectModel
         // Capabilities berjalan SEBELUM taxonomy datang, jadi daftar klipnya
         // masih kosong di sana).
-        .then(() => refreshRoleEmotions())
+        .then(() => { if (state.model === loaded) refreshRoleEmotions(); })
         .catch((e) => {
+          if (state.model !== loaded) return;
           console.warn("[taxonomy] load error", e);
           initMotionRegistry();
           refreshRoleEmotions();
@@ -818,26 +839,30 @@
       }
     } catch (err) {
       console.error("[Live2D] Failed to load model:", err);
-      const p = $("#loader p");
-      if (p) p.textContent = __t("sys.errLoadModel", { msg: err.message });
-
-      // code "no-model" = lemparan di atas; pencarian teks disimpan untuk
-      // sumber error lama yang pesannya masih literal.
-      if (
-        (err && err.code === "no-model") ||
-        String((err && err.message) || "").includes("Belum ada model")
-      )
-        showNoModelState();
+      if (!state.model) showNoModelState();
+      window.showToast?.(__t("sys.errLoadModel", { msg: err.message }), "error");
+      window.__refreshModels?.();
+    } finally {
+      panels.forEach(panel => panel.inert = false);
     }
   }
 
   function showNoModelState() {
+    state.modelPath = "";
+    try {
+      localStorage.removeItem("live2d_last_model");
+      localStorage.removeItem("lumimi.pet.model." + window.__transport.httpBase());
+    } catch {}
+    window.dispatchEvent(new Event("character:ready"));
+    state.lastSheet = state.lastFileSheet = null;
+    state.modelConfig = normalizeModelConfig();
+    applyStageBackground(state.modelConfig);
+    applyCharacterIdentity();
+    refreshConfigForm?.();
     const loader = $("#loader");
     if (loader) loader.classList.add("done", "fade-out", "hidden");
     const empty = $("#stage-empty");
     if (empty) empty.classList.remove("hidden");
-    const st = $("#sb-state");
-    if (st) st.textContent = __t("live.noModel");
     console.warn("[model] belum ada model terpasang — empty state ditampilkan");
   }
   function hideNoModelState() {
@@ -848,8 +873,10 @@
   function rememberModel(modelPath) {
     try {
       const seg = String(modelPath).split("/");
-      if (seg[0] === "model" && seg[1])
-        localStorage.setItem("live2d_last_model", seg[1]);
+      if (seg[0] === "model" && seg[1]) {
+        localStorage.setItem("live2d_last_model", characterFolderName());
+        localStorage.setItem("lumimi.pet.model." + window.__transport.httpBase(), characterFolderName());
+      }
     } catch (e) {
       /* abaikan */
     }
@@ -1102,7 +1129,6 @@
       // hasBreath/frozen/motion-layer lewat setBreathGate).
 
       if (state.emoCur) {
-        const e = 0.12;
         const eyeLO = roleId("eyeLOpen"),
           eyeRO = roleId("eyeROpen");
         // Selama bicara, sumbu BUKA mulut milik lipsync (framework menulis
@@ -1117,16 +1143,7 @@
           (!!state.ttsAudio &&
             !state.ttsAudio.paused &&
             !state.ttsAudio.ended);
-        for (const id in state.emoTarget) {
-          if (id === eyeLO || id === eyeRO) continue;
-          if (lipsyncOwned && (id === mOpenY || id === mOpenX)) continue;
-          const tgt = state.emoTarget[id];
-          const cur =
-            state.emoCur[id] === undefined ? readParam(id) : state.emoCur[id];
-          const nv = cur + (tgt - cur) * e;
-          state.emoCur[id] = nv;
-          if (owned(id)) pokeParam(id, nv, 1);
-        }
+        updateEmotionTargets(owned, eyeLO, eyeRO, lipsyncOwned, mOpenY, mOpenX);
       }
 
       // Lipsync: framework menulis mulut dari provider (setLipsyncProvider);
@@ -1492,27 +1509,38 @@
 
   function startIdleMotion() {
     if (state.idleMotionTimer) clearTimeout(state.idleMotionTimer);
+    const model = state.model;
+    let idleTicks = 0;
     if (!state.idleBootAt) state.idleBootAt = Date.now();
     const tick = async () => {
       state.idleMotionTimer = null;
       let holdMs = 2500;
-      if (
-        state.model &&
-        state.idleEnabled &&
-        !state.aiLock &&
-        !clipIsPlaying()
-      ) {
+      if (state.model !== model) return;
+      const free = () => state.model === model && state.idleEnabled &&
+        !state.aiLock && !state.frozen && !state.talking && !clipIsPlaying() &&
+        !motionRuntime?.isPlaying() && !window.voiceInput?.isBusy?.();
+      let played = 0;
+      if (free() && ++idleTicks % 3 === 0 && window.__modeRuntime?.active === "chat" &&
+          motionRegistry?.list().some(a => a.fromPack && a.reaction === "idle")) {
+        try {
+          if (await window.__agent?.allowIdleReaction?.() && free())
+            played = playPackReaction("idle");
+        } catch (e) { console.warn("[motion] idle", e); }
+      }
+      if (played) {
+        holdMs = played;
+      } else if (free()) {
         const res = await decideBehavior();
-        if (res.engine && res.decision) {
+        if (free() && res.engine && res.decision) {
           applyBehaviorDecision(res.decision);
           if (Number.isFinite(res.decision.holdMs))
             holdMs = clamp(res.decision.holdMs, 800, 8000);
-        } else {
+        } else if (free()) {
           // Tanpa mesin keputusan → siklus motion deterministik.
           holdMs = cycleIdleFallback();
         }
       }
-      if (!state.model) return; // model dilepas selama await → hentikan loop
+      if (state.model !== model) return; // model diganti selama await
       const rest = 6000 + Math.random() * 7000; // jeda antar-keputusan (jitter)
       state.idleMotionTimer = setTimeout(tick, holdMs + rest);
     };
@@ -2150,12 +2178,36 @@
 
     for (const id in state.emoTarget) {
       if (next[id] !== undefined) continue;
-      next[id] = defOf(id);
+      // null = pulang lalu lepas. Angka default eksplisit tetap sah sebagai
+      // target preset aktif, jadi jangan menebak pelepasan dari nilainya.
+      next[id] = null;
     }
     for (const id in next) {
       if (state.emoCur[id] === undefined) state.emoCur[id] = readParam(id);
     }
     state.emoTarget = next;
+  }
+
+  function updateEmotionTargets(owned, eyeLO, eyeRO, lipsyncOwned, mOpenY, mOpenX) {
+    for (const id in state.emoTarget) {
+      const release = state.emoTarget[id] === null;
+      const range = state.paramRange?.[id];
+      const target = release ? (range?.def ?? 0) : state.emoTarget[id];
+      const current = state.emoCur[id] ?? readParam(id);
+      const value = current + (target - current) * 0.12;
+      const span = range ? range.max - range.min : 1;
+      if (release && Math.abs(value - target) <= (span || 1) * 0.001) {
+        delete state.emoTarget[id];
+        delete state.emoCur[id];
+        continue;
+      }
+      state.emoCur[id] = value;
+      // Lanjutkan transisi di latar tanpa menimpa kedip, lipsync, atau
+      // keyframe gerak (termasuk saat lintasannya melewati nol).
+      if (id === eyeLO || id === eyeRO || motionRoleIds.has(id)) continue;
+      if (lipsyncOwned && (id === mOpenY || id === mOpenX)) continue;
+      if (owned(id)) pokeParam(id, value, 1);
+    }
   }
 
   function resetEmotion() {
@@ -2393,6 +2445,7 @@
         );
       })
       .then((cdi) => {
+        if (modelPath !== state.modelPath) return;
         if (!cdi || !Array.isArray(cdi.Parameters)) return;
         const byId = new Map();
         const groups = new Map();
@@ -2540,6 +2593,7 @@
       // nilai null) — mainkan klip emote modelnya, bukan param sintetis.
       state.activeEmotion = name;
       state.activeProperty = "default";
+      setEmotionTargets({});
       playEmotionClip(name);
       $$(".expr-btn").forEach((b) =>
         b.classList.toggle("active", b.dataset.expr === name),
@@ -2744,6 +2798,22 @@
     applyFallbackPresence(!document.hidden);
   }
 
+  function browserUtterance(text, cfg) {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = ttsLangForText(text, cfg.ttsLang);
+    u.rate = cfg.ttsRate;
+    u.pitch = cfg.ttsPitch;
+    const voices = speechSynthesis.getVoices();
+    const lang = u.lang.toLowerCase();
+    const base = lang.split("-")[0];
+    const voice = voices.find(v => v.name === cfg.ttsVoiceName) ||
+      voices.find(v => v.lang.toLowerCase() === lang) ||
+      voices.find(v => v.lang.toLowerCase().split("-")[0] === base) ||
+      (base === "id" && voices.find(v => /indonesia/i.test(v.name)));
+    if (voice) u.voice = voice;
+    return u;
+  }
+
   function browserTTS(text, markDone, fallbackTimer, onAudioStart) {
     if (fallbackTimer) clearTimeout(fallbackTimer);
     try {
@@ -2755,15 +2825,7 @@
         return;
       }
       speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-
-      const vcfg = currentModelConfig();
-      // ttsLang "auto" = ikuti bahasa TEKS (heuristic script ringan; murah
-      // dan tanpa jaringan). Bahasa tetap (id-ID/ja-JP/...) dipakai apa adanya.
-      u.lang = ttsLangForText(text, vcfg.ttsLang);
-      u.rate = vcfg.ttsRate;
-      u.pitch = vcfg.ttsPitch;
-      u.volume = 1;
+      const u = browserUtterance(text, currentModelConfig());
       u.onend = markDone;
       u.onerror = markDone;
       // SpeechSynthesis tidak bisa dianalisis Web Audio → satu-satunya sumber
@@ -2786,34 +2848,7 @@
         if (state.extendMouth)
           state.extendMouth(Math.max(1400, text.length * 75) + 2500);
       };
-      const pickVoice = () => {
-        const vs = speechSynthesis.getVoices() || [];
-
-        const wantLang = ttsLangForText(text, vcfg.ttsLang);
-        const base = String(wantLang || "")
-          .split("-")[0]
-          .toLowerCase();
-        const langRe = new RegExp("^" + base, "i");
-        const v =
-          // Suara pilihan user (dropdown Suara Sistem) selalu menang —
-          // kosong/voice sudah tidak ada → jatuh ke auto berbasis bahasa.
-          (vcfg.ttsVoiceName
-            ? vs.find((x) => x.name === vcfg.ttsVoiceName)
-            : null) ||
-          vs.find(
-            (x) =>
-              String(x.lang).toLowerCase() === String(wantLang).toLowerCase(),
-          ) ||
-          vs.find((x) => langRe.test(x.lang)) ||
-          (base === "id" ? vs.find((x) => /indonesia/i.test(x.name)) : null);
-        if (v) u.voice = v;
-        speechSynthesis.speak(u);
-      };
-      if (speechSynthesis.getVoices().length) pickVoice();
-      else
-        speechSynthesis.addEventListener("voiceschanged", pickVoice, {
-          once: true,
-        });
+      speechSynthesis.speak(u);
     } catch (e) {
       markDone();
     }
@@ -2886,7 +2921,7 @@
         // via speechSynthesis, SuperTonic native memakainya via DSP server.
         const vc = currentModelConfig() || {};
         const ttsOverride = {
-          pitch: Number(vc.ttsPitch) || 1,
+          pitch: vc.ttsPitch ?? 1,
           rate: Number(vc.ttsRate) || 1,
           nasal: Number(vc.ttsNasal) || 0,
         };
@@ -3191,6 +3226,7 @@
   // unlockAI brain). Tanpa bundle (belum `bun run build`) perilaku legacy
   // persis seperti sebelum policy ada: semua request dijalankan.
   function speak(text, onDone, opts) {
+    if (window.voiceInput?.isBusy()) return "SUPPRESS";
     const job = {
       text: String(text || ""),
       cls: (opts && opts.cls) || "direct",
@@ -3262,7 +3298,7 @@
       }
     };
 
-    if (!state.model) {
+    if (!state.model && job.cls !== "direct") {
       fireAudioStart();
       setTimeout(() => {
         const alive = isActive();
@@ -3282,6 +3318,7 @@
     // dan cleanup preempt — mulut/bubble/talking kembali netral.
     const settleVisuals = () => {
       state.talking = false;
+      if (!state.model) return;
       if (state.activeLip) state.activeLip.reset();
       const mId = roleId("mouthOpenY");
       if (mId) {
@@ -3314,6 +3351,7 @@
     // di tengah suara (laporan user: "harusnya masih berbicara").
     const closeMouth = () => {
       state.talking = false;
+      if (!state.model) return;
       const mId = roleId("mouthOpenY");
       if (mId) {
         delete state.overrides[mId];
@@ -3491,10 +3529,62 @@
   let editorFreezeApi = null;
 
   function wireUI() {
-    const setControlsOpen = (open) => {
-      $("#controls-panel").classList.toggle("hidden", !open);
+    const drawer = $("#controls-panel");
+    const shade = $("#settings-shade");
+    const isOpen = () => !drawer.classList.contains("hidden");
+    const narrowSettingsMq = window.matchMedia("(max-width: 960px)");
+    // Desktop: panggung (#stage) tetap interaktif (drag/zoom/reset) saat
+    // Pengaturan terbuka karena panel berupa side drawer non-modal. Pada layar
+    // sempit (<= 960px) kembali menjadi modal penuh dengan backdrop gelap.
+    const syncControlsInert = (open) => {
+      const modal = narrowSettingsMq.matches;
+      drawer.setAttribute("aria-modal", String(open && modal));
+      for (const sibling of drawer.parentElement.children) {
+        if (sibling === drawer || sibling === shade) continue;
+        sibling.inert = open && (sibling.id !== "stage" || modal);
+      }
     };
-    const isOpen = () => !$("#controls-panel").classList.contains("hidden");
+    const onNarrowChange = () => {
+      if (isOpen()) syncControlsInert(true);
+    };
+    if (narrowSettingsMq.addEventListener) {
+      narrowSettingsMq.addEventListener("change", onNarrowChange);
+    }
+    let voiceTest;
+    let opener;
+    const setControlsOpen = (open, pane) => {
+      if (open) window.voiceInput?.cancel();
+      if (open && !isOpen()) opener = document.activeElement;
+      drawer.classList.toggle("hidden", !open);
+      shade.classList.toggle("hidden", !open);
+      syncControlsInert(open);
+      if (open) {
+        $("#toast-container")?.replaceChildren();
+        if (pane) $(`.tab[data-tab="${pane}"]`).click();
+        if (pane === "ai") $("#api-connections-tab")?.click();
+        drawer.querySelector(".tab.active").focus();
+        if (!pane && $(".tab.active")?.dataset.tab === "privasi") window.dispatchEvent(new Event("daily:review"));
+      } else {
+        voiceTest?.abort();
+        (opener?.getClientRects().length ? opener : $("#btn-toggle-controls")).focus();
+      }
+    };
+    shade.addEventListener("click", () => setControlsOpen(false));
+    $$("[data-settings]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        if (btn.id === "se-connect" && document.body.dataset.chatAi === "success") {
+          $("#bubble-input").focus();
+          return;
+        }
+        setControlsOpen(true, btn.dataset.settings);
+        if (btn.id === "chat-greetings") {
+          window.dispatchEvent(new Event("daily:greetings"));
+          const section = $("#greeting-panel");
+          section?.focus({ preventScroll: true });
+          section?.scrollIntoView({ block: "start" });
+        }
+      });
+    });
     $("#btn-toggle-controls").addEventListener("click", () =>
       setControlsOpen(!isOpen()),
     );
@@ -3517,7 +3607,7 @@
     );
     $("#vt-config-close").addEventListener("click", () => setVtCfgOpen(false));
     document.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented || $("dialog[open], .pn-popup:not(.hidden)")) return;
       // Popup pengaturan VTuber ditutup duluan bila terbuka (di atas
       // controls-panel dalam z-order runtime).
       const vtCfg = $("#vt-config");
@@ -3525,29 +3615,28 @@
         vtCfg.classList.add("hidden");
         return;
       }
-      const panel = $("#controls-panel");
-      if (!panel || panel.classList.contains("hidden")) return;
-
-      const ms = document.getElementById("motion-studio-popup");
-      if (ms && !ms.classList.contains("hidden")) return;
-      if (
-        e.target &&
-        ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)
-      )
-        return;
-      panel.classList.add("hidden");
+      if (isOpen()) setControlsOpen(false);
+      else if (document.body.classList.contains("mode-chat") && $("#agenda").open) {
+        $("#agenda").open = false;
+        $("#bubble-input").focus();
+      }
     });
 
     $$(".tab").forEach((tab) => {
       tab.addEventListener("click", () => {
-        $$(".tab").forEach((t) => t.classList.remove("active"));
+        $$(".tab").forEach((t) => {
+          t.classList.toggle("active", t === tab);
+          t.setAttribute("aria-pressed", String(t === tab));
+        });
         $$(".tab-pane").forEach((p) => p.classList.remove("active"));
-        tab.classList.add("active");
         const pane = tab.dataset.tab;
+        if (pane !== "suara") voiceTest?.abort();
         const el = document.querySelector(
           '.tab-pane[data-pane="' + pane + '"]',
         );
         if (el) el.classList.add("active");
+        drawer.querySelector(".tab-body").scrollTop = 0;
+        if (pane === "privasi") window.dispatchEvent(new Event("daily:review"));
       });
     });
 
@@ -3595,6 +3684,7 @@
         container = document.createElement("div");
         container.id = "toast-container";
         container.className = "toast-container";
+        container.setAttribute("role", "status");
         document.body.appendChild(container);
       }
       const toast = document.createElement("div");
@@ -3609,49 +3699,120 @@
       }, 2800);
     };
 
-    function addChat(role, text) {
+    const latest = $("#chat-latest");
+    const chatLog = $("#chat-log");
+    const nearBottom = () => chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 32;
+    const syncLatest = () => latest.classList.toggle("hidden", nearBottom());
+    chatLog.addEventListener("scroll", syncLatest, { passive: true });
+    latest.addEventListener("click", () => {
+      chatLog.scrollTop = chatLog.scrollHeight;
+      $("#bubble-input").focus();
+    });
+    function enableCopy(msg, bubble) {
+      const copy = document.createElement("button");
+      copy.className = "chat-copy";
+      copy.textContent = __t("chat.copy");
+      copy.title = __t("chat.copyTip");
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(bubble.textContent);
+          window.showToast?.(__t("chat.copiedToast"), "info");
+        } catch {
+          window.showToast?.(__t("chat.copyFailed"), "error");
+        }
+      };
+      msg.append(copy);
+    }
+    function appendMessage(role) {
       const log = $("#chat-log");
       if (!log) return;
       const msg = document.createElement("div");
       msg.className = "msg " + role;
       const av = document.createElement("div");
       av.className = "msg-avatar";
-      av.textContent = role === "user" ? "U" : characterInitial();
-      if (role === "agent") paintAvatarEl(av, characterInitial());
+      if (role === "agent") {
+        paintAvatarEl(av, characterInitial());
+        msg.appendChild(av);
+      }
       const bb = document.createElement("div");
       bb.className = "msg-bubble";
-      bb.textContent = text;
-      bb.title = __t("chat.copyTip");
-      bb.style.cursor = "pointer";
-      bb.addEventListener("click", () => {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(() => {
-            window.showToast?.(__t("chat.copiedToast"), "info");
-          }).catch(() => {});
-        }
-      });
-      msg.appendChild(av);
       msg.appendChild(bb);
       log.appendChild(msg);
       // Cap DOM: chat-log dulu tumbuh tanpa batas — app ini dirancang jalan
       // berhari-hari, tiap pesan (dengan avatar ber-<img>) yang tak pernah
       // dibuang menumpuk memori pelan-pelan. 200 pesan terakhir saja.
       while (log.children.length > 200) log.removeChild(log.firstChild);
-      log.scrollTop = log.scrollHeight;
+      return { msg, bb };
+    }
+    function addChat(role, text, reason) {
+      const follow = role === "user" || nearBottom();
+      const { msg, bb } = appendMessage(role);
+      bb.textContent = text;
+      if (reason) {
+        const why = document.createElement("button");
+        why.className = "greeting-reason";
+        why.textContent = __t(reason === "user_left" ? "greet.left" :
+          reason === "user_returned" ? "greet.return" : reason.startsWith("mood:") ? "greet.mood" : "greet.idle");
+        why.title = __t("greet.heading");
+        why.onclick = () => $("#chat-greetings").click();
+        msg.before(why);
+      }
+      enableCopy(msg, bb);
+      if (follow) chatLog.scrollTop = chatLog.scrollHeight;
+      syncLatest();
+      return msg;
     }
 
+    const recovery = $("#chat-recovery");
+    const retryBtn = $("#chat-retry");
+    function updateChatAvailability() {
+      const status = document.body.dataset.chatAi || "loading";
+      const ready = status === "success";
+      const agenda = status === "agenda";
+      const missing = status === "missing";
+      const brain = $("#toggle-brain").checked;
+      $(".brain-toggle label:first-child span").textContent = __t(agenda ? "daily.agenda"
+        : missing ? "start.chatAgenda" : "chat.brainToggle");
+      const greet = $("#greeting-bubble");
+      const label = __t("start." + status);
+      if ($("#sb-state").textContent !== label) $("#sb-state").textContent = label;
+      $("#se-intro").textContent = __t(agenda ? "daily.aiOff" : missing || status === "loading"
+        ? "stage.empty.hint" : ready ? "start.chatHint" : "start.checkHint");
+      $("#se-connect").textContent = __t(ready ? "start.chat" : missing || status === "loading"
+        ? "start.connect" : "chat.settings");
+      $(".phrase-btn[data-phrase]").classList.toggle("hidden", !ready || !brain);
+      $("#bubble-input").placeholder = __t(!brain ? "start.read" : missing || agenda ? "start.example" : "chat.inputPh");
+      if (greet) {
+        const greeting = !brain ? __t("start.readHint") : missing || agenda ? __t("start.localHint")
+          : ready ? __t("chat.greetName", { name: characterName() }) : __t("start.checkHint");
+        if (greet.textContent !== greeting) greet.textContent = greeting;
+      }
+    }
+    window.addEventListener("chat:availability", updateChatAvailability);
+    $(".brain-toggle").addEventListener("change", updateChatAvailability);
+    updateChatAvailability();
+    $("#se-note").addEventListener("click", () => {
+      const input = $("#bubble-input");
+      input.focus();
+      if (input.value.trim()) return;
+      input.value = __t("start.example");
+      input.setSelectionRange(__t("agenda.note").length + 1, input.value.length);
+    });
     const clearChatBtn = $("#btn-clear-chat");
     if (clearChatBtn) {
       clearChatBtn.addEventListener("click", () => {
+        window.voiceInput?.reset();
         const log = $("#chat-log");
         if (!log) return;
-        const name = characterName();
         log.innerHTML = `
           <div class="msg agent">
-            <div class="msg-avatar">${characterInitial()}</div>
-            <div class="msg-bubble" id="greeting-bubble">${__t("chat.greetName", { name })}</div>
+            <div class="msg-avatar"></div>
+            <div class="msg-bubble" id="greeting-bubble"></div>
           </div>
         `;
+        $("#mode-chat").append(recovery);
+        latest.classList.add("hidden");
+        updateChatAvailability();
         const av = log.querySelector(".msg-avatar");
         if (av) paintAvatarEl(av, characterInitial());
         if (window.__agent) {
@@ -3659,7 +3820,6 @@
           // sini TIDAK mengosongkan array internal brain). Ringkasan sesi
           // ikut dibuang; long-term memory tetap ada.
           window.__agent.clearSession?.();
-          window.__agent.history = [];
         }
         window.showToast?.(__t("chat.clearedToast"), "info");
       });
@@ -3669,28 +3829,19 @@
     // Bubble streaming: dibuka sekali di delta pertama, teksnya diganti per
     // delta. finish() menutupnya (selesai, error, atau di-Stop).
     window.__openStreamChat = function openStreamChat(role) {
-      const log = $("#chat-log");
-      if (!log) return null;
-      const msg = document.createElement("div");
-      msg.className = "msg " + role;
-      const av = document.createElement("div");
-      av.className = "msg-avatar";
-      av.textContent = characterInitial();
-      paintAvatarEl(av, characterInitial());
-      const bb = document.createElement("div");
-      bb.className = "msg-bubble";
-      msg.appendChild(av);
-      msg.appendChild(bb);
-      log.appendChild(msg);
-      log.scrollTop = log.scrollHeight;
+      const { msg, bb } = appendMessage(role);
+      function update(text) {
+        const follow = nearBottom();
+        bb.textContent = text;
+        if (follow) chatLog.scrollTop = chatLog.scrollHeight;
+        syncLatest();
+      }
       return {
-        update(text) {
-          bb.textContent = text;
-          log.scrollTop = log.scrollHeight;
-        },
+        update,
         finish(text) {
-          if (text) bb.textContent = text;
-          else msg.remove();
+          if (!text) { msg.remove(); syncLatest(); return; }
+          enableCopy(msg, bb);
+          update(text);
         },
       };
     };
@@ -3711,9 +3862,34 @@
     // Jalur kirim bersama: input manual & quick phrase menempuh alur yang
     // sama (entri chat + bubble + mood + Mode Otak) supaya dua pintu "bicara
     // ke karakter" tidak berperilaku berbeda.
-    function submitUtterance(text) {
-      addChat("user", text);
+    window.__offerAssistant = function (text) {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "mini-btn";
+      action.textContent = __t("daily.assistant");
+      action.onclick = async () => {
+        await window.__modeRuntime?.switchMode("assistant");
+        const composer = $(".wb-composer textarea");
+        if (!composer || composer.value.trim()) {
+          window.__restoreTaskDraft?.(text);
+          window.showToast?.(__t("daily.draft"), "info");
+          return;
+        }
+        composer.value = text;
+        composer.dispatchEvent(new Event("input", { bubbles:true }));
+        composer.focus();
+        action.remove();
+      };
+      $("#chat-log")?.append(action);
+    };
+    async function submitUtterance(text) {
+      const row = addChat("user", text);
       resetAgentIdle();
+      const local = await window.__handleAgenda?.(text);
+      if (local) {
+        addChat("agent", local);
+        return;
+      }
       const brainOn = $("#toggle-brain") && $("#toggle-brain").checked;
 
       const g =
@@ -3733,6 +3909,7 @@
 
       if (window.__agent) window.__agent.setUserMood(m, "text");
       if (brainOn && window.__agent) {
+        window.dispatchEvent(new CustomEvent("daily:message", { detail: { row, text } }));
         window.__agent.think(text);
       } else {
         speak(text);
@@ -3743,12 +3920,19 @@
       const input = $("#bubble-input");
       const text = input.value.trim();
       if (!text) return;
+      window.voiceInput?.cancel();
+      if ($("#toggle-brain").checked && document.body.dataset.chatAi === "missing" && !window.__isAgenda?.(text)) {
+        input.focus();
+        setControlsOpen(true, "ai");
+        return;
+      }
       input.value = "";
+      input.focus();
       submitUtterance(text);
     }
     $("#btn-bubble").addEventListener("click", sendBubble);
     $("#bubble-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") sendBubble();
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendBubble(); }
     });
     // Tombol Stop: hanya tampil selama brain sibuk; Esc juga menghentikan.
     const stopBtn = $("#btn-chat-stop");
@@ -3763,8 +3947,59 @@
       sendBtn.classList.toggle("hidden", on);
     };
 
+    window.__restoreTaskDraft = (text) => {
+      const input = $("#bubble-input");
+      if (!input.value) {
+        input.value = text;
+        return;
+      }
+      // Pengguna mungkin sudah mengetik pesan berikutnya selama klasifikasi.
+      // Pertahankan draf baru dan izinkan penyuntingan dari pesan asal.
+      const row = Array.from($$("#chat-log .msg.user .msg-bubble")).reverse()
+        .find(el => el.textContent === text)?.parentElement;
+      if (!row || row.querySelector(".task-edit")) return;
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "mini-btn task-edit";
+      edit.textContent = __t("worker.edit");
+      edit.onclick = () => {
+        // Sisipkan tanpa menghapus pilihan atau draf yang sudah ditulis.
+        const pos = input.selectionEnd ?? input.value.length;
+        input.setRangeText(text, pos, pos, "end");
+        input.focus();
+      };
+      row.appendChild(edit);
+    };
+    window.__chatRecovery = (message, retry, original) => {
+      recovery.classList.toggle("hidden", !message);
+      recovery.querySelector("span").textContent = message || "";
+      retryBtn.onclick = retry || null;
+      if (!message) return;
+      const log = $("#chat-log");
+      const source = Array.from(log.querySelectorAll(".msg.user .msg-bubble")).reverse()
+        .find(bubble => bubble.textContent === original);
+      if (source) source.parentElement.after(recovery);
+      else log.append(recovery);
+      recovery.scrollIntoView({ block: "nearest" });
+      window.dispatchEvent(new Event("chat:failed"));
+    };
+
     $$(".phrase-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (btn.dataset.agenda) {
+          const input = $("#bubble-input");
+          const remind = btn.dataset.agenda === "remind";
+          const draft = input.value.trim();
+          const title = draft || (remind ? __t("agenda.placeholder") : "");
+          const [prefix, suffix] = remind
+            ? __t("agenda.template").split("{title}")
+            : [__t("agenda.note") + " ", ""];
+          input.value = prefix + title + suffix;
+          input.focus();
+          const end = prefix.length + title.length;
+          input.setSelectionRange(draft ? end : prefix.length, end);
+          return;
+        }
         const p = btn.textContent.trim() || btn.dataset.phrase;
         if (!p) return;
         submitUtterance(p);
@@ -3779,8 +4014,22 @@
       langSel.value = window.__i18n ? window.__i18n.getLang() : "id";
       langSel.addEventListener("change", () => {
         const v = langSel.value === "en" ? "en" : "id";
-        if (window.__i18n) window.__i18n.setLang(v);
-        location.reload();
+        let reloaded = false;
+        const reload = () => {
+          if (reloaded) return;
+          reloaded = true;
+          location.reload();
+        };
+        if (window.__i18n && typeof window.__i18n.setLang === "function") {
+          langSel.disabled = true;
+          const pending = window.__i18n.setLang(v);
+          if (pending && typeof pending.finally === "function") {
+            pending.finally(reload);
+            setTimeout(reload, 1000);
+            return;
+          }
+        }
+        reload();
       });
     }
 
@@ -3833,10 +4082,13 @@
     const nameInput = $("#input-model-name");
     const modelList = $("#model-list");
 
+    let modelListRevision = 0;
     async function refreshModels() {
+      const revision = ++modelListRevision;
       try {
         const r = await fetch(API + "/api/models");
         const d = await r.json();
+        if (revision !== modelListRevision) return;
         modelList.innerHTML = "";
         const models = d.models || [];
         if (!models.length) {
@@ -3848,9 +4100,7 @@
           item.className = "model-item";
           // Tandai model yang sedang dimuat — user dengan banyak model tidak
           // perlu menebak mana yang live.
-          const isActive = state.modelPath
-            ? decodeURIComponent(state.modelPath.split("/")[1] || "") === name
-            : document.title.startsWith(name + " —");
+          const isActive = !!state.model && characterFolderName() === name;
           if (isActive) item.classList.add("active");
           item.innerHTML = `<span class="m-name">${esc(name)}${isActive ? ` <span class="m-active">${__t("model.activeMark")}</span>` : ""}</span>
             <span class="m-actions">
@@ -3862,33 +4112,27 @@
             .addEventListener("click", () => loadUserModel(name));
           item.querySelector(".del").addEventListener("click", async () => {
             if (!confirm(__t("cfg.delModelConfirm", { name }))) return;
-            await fetch(API + "/api/model/" + encodeURIComponent(name), {
-              method: "DELETE",
-            });
-            deleteCharacterSheet(name);
-            refreshModels();
-
-            const curName = state.modelPath
-              ? String(state.modelPath).split("/")[1]
-              : null;
-            if (curName === name) {
-              const auto = await resolveAnyModelPath();
-              if (auto) await loadModel(auto);
-              else {
-                try {
-                  app.stage.removeChild(state.model);
-                  // Destroy penuh — alasan sama dengan loadModel().
-                  state.model.destroy({ children: true, texture: true, baseTexture: true });
-                } catch (e) {}
-                state.model = null;
-                showNoModelState();
-              }
+            try {
+              const response = await fetch(API + "/api/model/" + encodeURIComponent(name), {
+                method: "DELETE",
+              });
+              if (!response.ok) throw new Error("HTTP " + response.status);
+            } catch (e) {
+              window.showToast?.(__t("sys.errGeneric", { msg: e.message }), "error");
+              return;
             }
+            deleteCharacterSheet(name);
+            if (characterFolderName() === name) {
+              await loadModel();
+            }
+            await refreshModels();
           });
           modelList.appendChild(item);
         }
       } catch (e) {
+        if (revision !== modelListRevision) return;
         console.error("[model] list", e);
+        modelList.textContent = __t("sys.errGeneric", { msg: e.message });
       }
     }
 
@@ -3910,8 +4154,10 @@
       return true;
     }
 
+    let modelChoice = 0;
     async function loadUserModel(name) {
-      showLoader("Memuat model: " + name + "...");
+      const choice = ++modelChoice;
+      showLoader(__t("cfg.loadingCharacter", { name }));
       try {
         const path = await resolveModel3(name);
         if (!path) throw new Error("tidak ada *.model3.json");
@@ -3919,13 +4165,14 @@
           hideLoader();
           return;
         }
+        if (choice !== modelChoice) return;
         await loadModel(path);
-        refreshModels();
+        if (state.model) nameInput.value = "";
       } catch (e) {
         console.error("[model] load", e);
         alert(__t("sys.errLoadModel", { msg: e.message }));
       } finally {
-        hideLoader();
+        if (choice === modelChoice) hideLoader();
       }
     }
 
@@ -3951,8 +4198,11 @@
     }
 
     async function uploadFolder(files, name) {
-      if (!name) name = prompt(__t("cfg.modelNamePrompt"), "MyModel") || "MyModel";
-      name = name.trim().replace(/[^\w\-]+/g, "_");
+      const manifest = Array.from(files).find(f => /\.model3\.json$/i.test(f.name));
+      if (!manifest) throw new Error(__t("cfg.missingManifest"));
+      const folder = (manifest.webkitRelativePath || manifest.relativePath || "").split("/")[0];
+      name = (name.trim() || folder || manifest.name.replace(/\.model3\.json$/i, ""))
+        .replace(/[^\p{L}\p{N}_-]+/gu, "_");
       const payload = { name, files: [] };
       for (const f of files) {
         const rel = f.webkitRelativePath || f.relativePath || f.name;
@@ -3999,7 +4249,7 @@
       if (!r) return false;
       if (r.cancelled) return true;
       if (r.ok && r.name) {
-        showLoader("Model " + r.name + " diimpor...");
+        showLoader(__t("cfg.loadingCharacter", { name: r.name }));
         await refreshModels();
         loadUserModel(r.name);
         return true;
@@ -4040,6 +4290,8 @@
         } catch (e) {
           alert(__t("sys.errUpload", { msg: e.message }));
           hideLoader();
+        } finally {
+          folderInput.value = "";
         }
       });
 
@@ -4052,10 +4304,10 @@
         const f = zipInput.files && zipInput.files[0];
         if (!f) return;
         try {
-          const nameFromZip = f.name.replace(/\.zip$/i, "") || "MyModel";
+          const nameFromZip = nameInput.value.trim() || f.name.replace(/\.zip$/i, "");
           const buf = await f.arrayBuffer();
           const b64 = abToBase64(buf);
-          showLoader("Mengekstrak " + f.name + "...");
+          showLoader(__t("cfg.loadingCharacter", { name: nameFromZip }));
           const r = await fetch(API + "/api/model/import-zip", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -4069,6 +4321,7 @@
             return;
           }
           await loadModel(d.path);
+          if (state.model) nameInput.value = "";
         } catch (e) {
           alert(__t("cfg.errZip", { msg: e.message }));
         } finally {
@@ -4157,10 +4410,7 @@
           const sheet = inspectModel();
           hideLoader();
           if (sheet) {
-            refreshUserNoteUI();
-            try {
-              refreshConfigForm();
-            } catch (e) {}
+            paintModelStatus();
             try {
               refreshSheetUI();
             } catch (e) {}
@@ -4180,51 +4430,19 @@
       });
 
     const noteBox = $("#input-user-note");
-    const noteBtn = $("#btn-save-note");
     const noteStatus = $("#note-status");
-    function setNoteStatus(msg, kind) {
-      if (!noteStatus) return;
-      noteStatus.textContent = msg;
-      noteStatus.className = "note-status" + (kind ? " " + kind : "");
-      if (kind === "ok") window.showToast?.(__t("cfg.noteSavedToast"), "success");
-      else if (kind === "err") window.showToast?.(msg, "error");
-    }
-    if (noteBtn && noteBox) {
-      noteBtn.addEventListener("click", async () => {
-        noteBtn.disabled = true;
-        setNoteStatus(__t("sys.saving"));
-        try {
-          const saved = await saveUserNote(noteBox.value);
-
-          if (saved !== noteBox.value) noteBox.value = saved;
-          setNoteStatus(
-            saved.length
-              ? `tersimpan (${saved.length}/${MAX_USER_NOTE})`
-              : "catatan dikosongkan",
-            "ok",
-          );
-        } catch (e) {
-          setNoteStatus(__t("sys.errGeneric", { msg: e.message }), "err");
-        } finally {
-          noteBtn.disabled = false;
-        }
-      });
-
+    if (noteBox) {
       noteBox.addEventListener("keydown", (ev) => {
         if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
           ev.preventDefault();
-          noteBtn.click();
+          cfgEls.btn.click();
         }
       });
 
       noteBox.addEventListener("input", () => {
         const n = noteBox.value.length;
-        if (n > MAX_USER_NOTE * 0.8)
-          setNoteStatus(
-            n + "/" + MAX_USER_NOTE,
-            n >= MAX_USER_NOTE ? "err" : "",
-          );
-        else if (noteStatus && noteStatus.textContent) setNoteStatus("");
+        noteBox.dataset.edited = "true";
+        noteStatus.textContent = n > MAX_USER_NOTE * 0.8 ? n + "/" + MAX_USER_NOTE : "";
       });
     }
 
@@ -4275,17 +4493,22 @@
     };
 
     let bgImageDraft;
-    function setCfgStatus(msg, kind) {
-      // Dua tab punya tombol simpan → status ditulis ke keduanya; toast
-      // tetap global supaya hasil terlihat dari tab mana pun.
-      for (const el of [cfgEls.status, cfgEls.statusVoice]) {
-        if (!el) continue;
-        el.textContent = msg;
-        el.className = "note-status" + (kind ? " " + kind : "");
-      }
-      if (kind === "ok") window.showToast?.(__t("cfg.settingsSavedToast"), "success");
-      else if (kind === "err") window.showToast?.(msg, "error");
+    let bgRequest = 0;
+    function setCfgStatus(msg, kind, el = cfgEls.status) {
+      el.textContent = msg;
+      el.className = "note-status" + (kind ? " " + kind : "");
     }
+    const voiceStatus = (msg, kind) => setCfgStatus(msg, kind, cfgEls.statusVoice);
+    let characterRevision = 0, voiceRevision = 0;
+    $("#character-settings").addEventListener("input", () => {
+      characterRevision++;
+      setCfgStatus(__t("cfg.notSaved"));
+    });
+    $('[data-pane="suara"]').addEventListener("input", () => {
+      voiceRevision++;
+      voiceTest?.abort();
+      voiceStatus(__t("cfg.notSaved"));
+    });
 
     /** Status strip "Model Aktif": identitas + keberadaan sheet, digambar
      * dari state yang sudah ada di memori — buka panel = langsung benar,
@@ -4294,9 +4517,11 @@
       const el = cfgEls.modelStatus;
       if (!el) return;
       el.textContent = "";
-      const modelName = state.modelPath
-        ? decodeURIComponent(state.modelPath.split("/")[1] || "")
-        : "";
+      const modelName = characterFolderName();
+      $("#character-settings").hidden = $("#voice-style").hidden = !state.model;
+      $("#stage-settings").classList.toggle("hidden", !state.model);
+      $("#voice-scope").textContent = __t(state.model ? "cfg.voiceSaveHint" : "cfg.voiceWithoutCharacter");
+      $("#voice-style-title").textContent = __t("cfg.voiceStyleTitle", { name: characterName() });
       const name = document.createElement("strong");
       name.textContent = modelName || __t("cfg.statusNoModel");
       el.appendChild(name);
@@ -4317,10 +4542,7 @@
       if (cfgEls.displayName) {
         cfgEls.displayName.value = c.displayName;
 
-        try {
-          cfgEls.displayName.placeholder =
-            "(otomatis: " + characterName() + ")";
-        } catch (e) {}
+        cfgEls.displayName.placeholder = characterFolderName() || __t("cfg.displayNamePh");
       }
       if (cfgEls.blink) cfgEls.blink.checked = c.blink;
       if (cfgEls.idle) cfgEls.idle.checked = c.idle;
@@ -4355,107 +4577,100 @@
       }
       if (cfgEls.sysVoice) cfgEls.sysVoice.value = c.ttsVoiceName || "";
 
+      bgRequest++;
       bgImageDraft = undefined;
       if (cfgEls.bgColor) cfgEls.bgColor.value = c.bgColor || "#16120c";
       if (cfgEls.bgDim) cfgEls.bgDim.value = String(c.bgDim);
       if (cfgEls.bgDimOut) cfgEls.bgDimOut.textContent = c.bgDim.toFixed(2);
       paintModelStatus();
     }
-    refreshConfigForm = () => paintConfigForm(loadModelConfigLocal());
+    refreshConfigForm = () => {
+      voiceTest?.abort();
+      $("#import-character").open = !state.model;
+      setCfgStatus("");
+      voiceStatus("");
+      paintConfigForm(currentModelConfig());
+    };
 
-  function readConfigForm() {
-    return {
-      displayName: cfgEls.displayName ? cfgEls.displayName.value : undefined,
-      blink: cfgEls.blink ? !!cfgEls.blink.checked : undefined,
-      idle: cfgEls.idle ? !!cfgEls.idle.checked : undefined,
-      framing: cfgEls.framing ? cfgEls.framing.value : undefined,
-      gazeHead: cfgEls.gazeHead ? Number(cfgEls.gazeHead.value) : undefined,
-      gazeEyes: cfgEls.gazeEyes ? Number(cfgEls.gazeEyes.value) : undefined,
-      gazeBody: cfgEls.gazeBody ? Number(cfgEls.gazeBody.value) : undefined,
-      ttsPitch: cfgEls.pitch ? Number(cfgEls.pitch.value) : undefined,
-        ttsRate: cfgEls.rate ? Number(cfgEls.rate.value) : undefined,
-        ttsNasal: cfgEls.nasal ? Number(cfgEls.nasal.value) : undefined,
-        ttsLang: cfgEls.lang ? cfgEls.lang.value : undefined,
-        ttsVoiceName: cfgEls.sysVoice ? cfgEls.sysVoice.value : undefined,
-        bgColor: cfgEls.bgColor ? cfgEls.bgColor.value : undefined,
-        bgDim: cfgEls.bgDim ? Number(cfgEls.bgDim.value) : undefined,
-
-        bgImage: bgImageDraft !== undefined ? bgImageDraft : undefined,
+    function readConfigForm() {
+      return {
+        displayName: cfgEls.displayName.value,
+        blink: cfgEls.blink.checked,
+        idle: cfgEls.idle.checked,
+        framing: cfgEls.framing.value,
+        gazeHead: Number(cfgEls.gazeHead.value),
+        gazeEyes: Number(cfgEls.gazeEyes.value),
+        gazeBody: Number(cfgEls.gazeBody.value),
+        bgColor: cfgEls.bgColor.value,
+        bgDim: Number(cfgEls.bgDim.value),
+        ...(bgImageDraft !== undefined && { bgImage: bgImageDraft }),
+      };
+    }
+    function readVoiceStyle() {
+      return {
+        ttsPitch: Number(cfgEls.pitch.value),
+        ttsRate: Number(cfgEls.rate.value),
+        ttsNasal: Number(cfgEls.nasal.value),
+        ttsLang: cfgEls.lang.value,
+        ...(cfgEls.sysVoice.selectedIndex >= 0 && { ttsVoiceName: cfgEls.sysVoice.value }),
       };
     }
 
-    if (cfgEls.bgColor) {
-      cfgEls.bgColor.addEventListener("input", () => {
-        applyStageBackground(
-          Object.assign({}, state.modelConfig, {
-            bgColor: cfgEls.bgColor.value,
-            bgImage:
-              bgImageDraft === "CLEAR"
-                ? ""
-                : bgImageDraft !== undefined
-                  ? bgImageDraft
-                  : (state.modelConfig || {}).bgImage || "",
-          }),
-        );
-        setCfgStatus(__t("cfg.notSaved"), "");
-      });
+    function previewBackground() {
+      const draft = readConfigForm();
+      cfgEls.bgDimOut.textContent = draft.bgDim.toFixed(2);
+      applyStageBackground({ ...currentModelConfig(), ...draft });
     }
-    if (cfgEls.bgDim) {
-      cfgEls.bgDim.addEventListener("input", () => {
-        if (cfgEls.bgDimOut)
-          cfgEls.bgDimOut.textContent = Number(cfgEls.bgDim.value).toFixed(2);
-        applyStageBackground(
-          Object.assign({}, state.modelConfig, {
-            bgDim: Number(cfgEls.bgDim.value),
-            bgImage:
-              bgImageDraft === "CLEAR"
-                ? ""
-                : bgImageDraft !== undefined
-                  ? bgImageDraft
-                  : (state.modelConfig || {}).bgImage || "",
-          }),
-        );
-        setCfgStatus(__t("cfg.notSaved"), "");
-      });
-    }
+    cfgEls.bgColor.addEventListener("input", previewBackground);
+    cfgEls.bgDim.addEventListener("input", previewBackground);
     if (cfgEls.bgPick && cfgEls.bgFile) {
       cfgEls.bgPick.addEventListener("click", () => cfgEls.bgFile.click());
       cfgEls.bgFile.addEventListener("change", () => {
         const file = cfgEls.bgFile.files && cfgEls.bgFile.files[0];
         if (!file) return;
+        cfgEls.bgFile.value = "";
+        const request = ++bgRequest;
         if (file.size > 3 * 1024 * 1024) {
           setCfgStatus(__t("cfg.imgTooBig"), "err");
           return;
         }
         const reader = new FileReader();
-        reader.onload = () => {
-          bgImageDraft = String(reader.result || "");
-          applyStageBackground(
-            Object.assign({}, state.modelConfig, { bgImage: bgImageDraft }),
-          );
+        const fail = () => {
+          if (request === bgRequest) setCfgStatus(__t("cfg.imgReadFail"), "err");
+        };
+        reader.onload = async () => {
+          const image = new Image();
+          const src = normalizeModelConfig({ bgImage: reader.result }).bgImage;
+          if (!src) return fail();
+          image.src = src;
+          try { await image.decode(); } catch { return fail(); }
+          if (request !== bgRequest) return;
+          characterRevision++;
+          bgImageDraft = src;
+          previewBackground();
           setCfgStatus(__t("cfg.imgLoaded"), "");
         };
-        reader.onerror = () => setCfgStatus(__t("cfg.imgReadFail"), "err");
+        reader.onerror = fail;
         reader.readAsDataURL(file);
-        cfgEls.bgFile.value = "";
       });
     }
     if (cfgEls.bgClear) {
       cfgEls.bgClear.addEventListener("click", () => {
-        bgImageDraft = "CLEAR";
-        applyStageBackground(
-          Object.assign({}, state.modelConfig, { bgImage: "" }),
-        );
+        bgRequest++;
+        characterRevision++;
+        bgImageDraft = "";
+        previewBackground();
         setCfgStatus(__t("cfg.imgRemoved"), "");
       });
     }
     if (cfgEls.bgReset) {
       cfgEls.bgReset.addEventListener("click", () => {
-        bgImageDraft = "CLEAR";
-        if (cfgEls.bgColor) cfgEls.bgColor.value = "#16120c";
-        applyStageBackground(
-          Object.assign({}, state.modelConfig, { bgColor: "", bgImage: "" }),
-        );
+        bgRequest++;
+        characterRevision++;
+        bgImageDraft = "";
+        cfgEls.bgColor.value = "#16120c";
+        cfgEls.bgDim.value = String(MODEL_CONFIG_DEFAULTS.bgDim);
+        previewBackground();
         setCfgStatus(__t("cfg.bgReset"), "");
       });
     }
@@ -4507,6 +4722,7 @@
     if (cfgEls.idle)
       cfgEls.idle.addEventListener("change", () => {
         state.idleEnabled = !!cfgEls.idle.checked;
+        if (!state.idleEnabled) stopPackReaction();
         setCfgStatus(__t("cfg.notSaved"), "");
       });
     if (cfgEls.framing)
@@ -4519,111 +4735,127 @@
         setCfgStatus(__t("cfg.notSaved"), "");
       });
 
-    // Satu alur simpan untuk dua tab (Karakter & Suara): sheet.config
-    // (per-model) + TTS global bila bagian remote disentuh. Form dibaca
-    // lintas tab — semua elemen tetap satu DOM.
-    async function saveSettingsFlow() {
-      cfgEls.btn && (cfgEls.btn.disabled = true);
-      cfgEls.btnVoice && (cfgEls.btnVoice.disabled = true);
-      setCfgStatus(__t("sys.saving"));
-      try {
-        const saved = await saveModelConfig(readConfigForm());
+    function hasSavedVoiceKey() {
+      const address = value => (value || "").trim().replace(/\/+$/, "");
+      return TTS_CFG.apiKey && TTS_CFG.provider === cfgEls.ttsProvider.value &&
+        address(TTS_CFG.endpoint) === address(cfgEls.ttsEndpoint.value);
+    }
 
-        // TTS global (config.json) ikut disimpan — apiKey kosong berarti
-        // tetap pakai yang tersimpan; hanya dikirim saat bagian TTS diisi.
-        if (cfgEls.ttsProvider) {
-          const draft = readTTSForm();
-          const remoteTouched =
-            draft.endpoint ||
-            draft.apiKey ||
-            draft.voice ||
-            draft.model ||
-            draft.style ||
-            draft.hematRequest !== !!TTS_CFG.hematRequest ||
-            draft.provider !== (TTS_CFG.provider || "browser");
-          if (remoteTouched) {
-            if (!draft.apiKey) delete draft.apiKey;
-            const r = await fetch(API + "/api/config", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "saveTTS", tts: draft }),
-            });
-            const d = await r.json();
-            if (!r.ok || d.error)
-              throw new Error("TTS: " + (d.error || r.status));
-            TTS_CFG = Object.assign(
-              {
-                provider: "browser",
-                endpoint: "",
-                apiKey: "",
-                voice: "",
-                model: "",
-                hematRequest: false,
-              },
-              d.tts || {},
-            );
-            if (!d.tts?.provider && TTS_CFG.endpoint)
-              TTS_CFG.provider = "gradio";
-            window.__ttsCfg = TTS_CFG;
-            paintTTSForm(TTS_CFG);
-          }
+    function validateVoice() {
+      const p = cfgEls.ttsProvider.value;
+      if (TTS_NEEDS_ENDPOINT[p]) {
+        const endpoint = cfgEls.ttsEndpoint.value.trim();
+        try {
+          if (!/^https?:$/.test(new URL(endpoint).protocol)) throw new Error();
+        } catch {
+          cfgEls.ttsEndpoint.focus();
+          voiceStatus(__t(endpoint ? "cfg.invalidEndpoint" : "cfg.needEndpoint"), "err");
+          return false;
         }
+      }
+      if (TTS_NEEDS_KEY[p] && !cfgEls.ttsKey.value.trim() && !hasSavedVoiceKey()) {
+        cfgEls.ttsKey.focus();
+        voiceStatus(__t("cfg.needKey"), "err");
+        return false;
+      }
+      return true;
+    }
 
-        paintConfigForm(saved);
-        setCfgStatus(__t("sys.saved"), "ok");
+    async function saveSettingsFlow(event) {
+      const voice = event.currentTarget === cfgEls.btnVoice;
+      if (voice && !validateVoice()) return;
+      const model = state.model;
+      const status = voice ? voiceStatus : setCfgStatus;
+      const edited = voice ? voiceRevision : characterRevision;
+      cfgEls.btn.disabled = cfgEls.btnVoice.disabled = true;
+      if (voice) voiceTest?.abort();
+      status(__t("sys.saving"));
+      try {
+        if (voice) {
+          const draft = readTTSForm();
+          const style = readVoiceStyle();
+          if (!draft.apiKey) delete draft.apiKey;
+          const r = await fetch(API + "/api/config", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "saveTTS", tts: draft }),
+          });
+          const d = await r.json();
+          if (!r.ok || !d.tts) throw new Error(d.error || "HTTP " + r.status);
+          window.__ttsCfg = TTS_CFG = d.tts;
+          if (voiceRevision === edited) paintTTSForm(TTS_CFG);
+          if (model && model === state.model) {
+            await saveModelConfig(style, { voiceOnly: true });
+          }
+        } else {
+          const note = noteBox.dataset.edited ? noteBox.value : undefined;
+          const saved = await saveModelConfig(readConfigForm(), { note });
+          if (state.model !== model || characterRevision !== edited) return;
+          if (note === noteBox.value) delete noteBox.dataset.edited;
+          cfgEls.displayName.value = saved.displayName;
+          bgImageDraft = undefined;
+        }
+        if (model !== state.model || (voice ? voiceRevision : characterRevision) !== edited) return;
+        paintModelStatus();
+        status(__t("sys.saved"), "ok");
       } catch (e) {
-        setCfgStatus(__t("sys.errGeneric", { msg: e.message }), "err");
+        if (model === state.model) status(__t("sys.errGeneric", { msg: e.message }), "err");
       } finally {
-        cfgEls.btn && (cfgEls.btn.disabled = false);
-        cfgEls.btnVoice && (cfgEls.btnVoice.disabled = false);
+        cfgEls.btn.disabled = cfgEls.btnVoice.disabled = false;
       }
     }
     if (cfgEls.btn) cfgEls.btn.addEventListener("click", saveSettingsFlow);
     if (cfgEls.btnVoice)
       cfgEls.btnVoice.addEventListener("click", saveSettingsFlow);
 
-    if (cfgEls.test) {
-      cfgEls.test.addEventListener("click", () => {
-        const prev = state.modelConfig;
-
-        state.modelConfig = normalizeModelConfig(
-          Object.assign({}, prev, readConfigForm()),
-        );
-        // Engine efektif yang diuji: provider remote/supertonic/auto+tersedia
-        // → lewat server dengan nilai form yang belum disimpan (audio ujinya
-        // diputar); provider browser (atau auto saat fallback) → tes
-        // speechSynthesis seperti dulu — itulah engine yang benar-benar bunyi.
+    cfgEls.test.addEventListener("click", async () => {
+      if (voiceTest) { voiceTest.abort(); return; }
+      if (!validateVoice()) return;
+      const policy = window.__speech;
+      if (policy?.current() || state.talking || window.voiceInput?.isBusy()) {
+        voiceStatus(__t("cfg.voiceBusy"));
+        return;
+      }
+      const text = __t("cfg.voiceSample");
+      const claim = policy?.request({ cls: "direct", text }).claim;
+      const test = voiceTest = new AbortController();
+      const { signal } = test;
+      claim?.onPreempted(() => test.abort());
+      const timer = setTimeout(() => test.abort("timeout"), 45000);
+      cfgEls.test.textContent = __t("cfg.stopTest");
+      voiceStatus(__t("cfg.testingVoice"));
+      try {
+        const style = readVoiceStyle();
         if (ttsFormRemoteActive()) {
-          setCfgStatus(__t("cfg.testingVoice"));
-          // Slider gaya suara (per-model) ikut diuji — paritas dengan jalur
-          // browser yang membaca state.modelConfig hasil merge form di atas.
-          // Server menangangkan draft di atas stored, dan cache TTS
-          // mengunci pitch/rate/nasal: nilai baru = sintesis baru, bukan
-          // audio cache lama.
-          const draft = readTTSForm();
-          const mc = state.modelConfig || {};
-          draft.pitch = Number(mc.ttsPitch) || 1;
-          draft.rate = Number(mc.ttsRate) || 1;
-          draft.nasal = Number(mc.ttsNasal) || 0;
-          ttsTestRemote(draft)
-            .then(() => setCfgStatus(__t("cfg.voiceOk"), "ok"))
-            .catch((e) => setCfgStatus(__t("cfg.voiceFail", { msg: e.message }), "err"));
-          return;
+          await ttsTestRemote({
+            ...readTTSForm(), pitch: style.ttsPitch, rate: style.ttsRate, nasal: style.ttsNasal,
+            lang: detectTextLang(text).split("-")[0],
+          }, text, signal);
+        } else {
+          await new Promise((resolve, reject) => {
+            if (!window.speechSynthesis) throw new Error(__t("cfg.noSystemVoice"));
+            const u = browserUtterance(text, style);
+            u.onend = resolve;
+            u.onerror = () => reject(new Error(__t("cfg.noSystemVoice")));
+            signal.addEventListener("abort", () => {
+              speechSynthesis.cancel();
+              reject(signal.reason);
+            }, { once: true });
+            speechSynthesis.speak(u);
+          });
         }
-        try {
-          browserTTS(
-            "Halo, ini suara aku sekarang.",
-            () => {
-              state.modelConfig = prev;
-            },
-            null,
-          );
-        } catch (e) {
-          state.modelConfig = prev;
-          setCfgStatus(__t("cfg.voiceFail", { msg: e.message }), "err");
-        }
-      });
-    }
+        if (!signal.aborted) voiceStatus(__t("cfg.voiceOk"), "ok");
+      } catch (e) {
+        if (!signal.aborted) voiceStatus(__t("cfg.voiceFail", { msg: e.message }), "err");
+      } finally {
+        clearTimeout(timer);
+        if (claim?.isActive()) policy.release(claim.id);
+        if (signal.reason === "timeout") voiceStatus(__t("cfg.voiceTimeout"), "err");
+        else if (signal.aborted && cfgEls.statusVoice.textContent === __t("cfg.testingVoice")) voiceStatus("");
+        cfgEls.test.textContent = __t("cfg.testVoice");
+        voiceTest = null;
+      }
+    });
 
     // ── Mesin Suara (TTS) — global, disimpan di config.json ──────
     const TTS_PROVIDERS = [
@@ -4641,7 +4873,7 @@
     // openai: key OPSIONAL (resmi OpenAI / server auth → Bearer; lokal → kosong).
     const TTS_NEEDS_ENDPOINT = { gradio: 1, openai: 1, custom: 1 };
     const TTS_NEEDS_KEY = { elevenlabs: 1, gemini: 1 };
-    const TTS_OPT_KEY = { openai: 1 };
+    const TTS_OPT_KEY = { openai: 1, custom: 1 };
     // Provider yang benar-benar remote (butuh endpoint/key) — "auto" dan
     // "supertonic" lokal, jadi kolom remote tidak pernah relevan untuk mereka.
     const TTS_REMOTE_PROVIDERS = {
@@ -4653,14 +4885,15 @@
     };
 
     function readTTSForm() {
+      const provider = cfgEls.ttsProvider.value;
       return {
-        provider: cfgEls.ttsProvider ? cfgEls.ttsProvider.value : "browser",
-        endpoint: cfgEls.ttsEndpoint ? cfgEls.ttsEndpoint.value.trim() : "",
-        apiKey: cfgEls.ttsKey ? cfgEls.ttsKey.value : "",
-        voice: ttsVoiceValue(),
-        model: ttsModelValue(),
-        style: cfgEls.ttsStyle ? cfgEls.ttsStyle.value.trim() : "",
-        hematRequest: cfgEls.ttsHemat ? !!cfgEls.ttsHemat.checked : false,
+        provider,
+        endpoint: TTS_NEEDS_ENDPOINT[provider] ? cfgEls.ttsEndpoint.value.trim() : "",
+        apiKey: TTS_NEEDS_KEY[provider] || TTS_OPT_KEY[provider] ? cfgEls.ttsKey.value.trim() : "",
+        voice: provider === "browser" ? "" : ttsVoiceValue(),
+        model: TTS_REMOTE_PROVIDERS[provider] ? ttsModelValue() : "",
+        style: provider === "gemini" || provider === "openai" ? cfgEls.ttsStyle.value.trim() : "",
+        hematRequest: !!TTS_REMOTE_PROVIDERS[provider] && cfgEls.ttsHemat.checked,
       };
     }
 
@@ -4686,8 +4919,7 @@
     function ttsFormRemoteActive() {
       const p = cfgEls.ttsProvider ? cfgEls.ttsProvider.value : "browser";
       if (!p || p === "browser") return false;
-      if (TTS_NEEDS_ENDPOINT[p]) return !!cfgEls.ttsEndpoint?.value.trim();
-      if (TTS_NEEDS_KEY[p]) return !!cfgEls.ttsKey?.value.trim() || !!(TTS_CFG && TTS_CFG.apiKey);
+      if (TTS_REMOTE_PROVIDERS[p]) return true;
       // supertonic/native: tes lewat server (tanpa prasyarat) — bukan browser.
       if (p === "supertonic" || p === "native") return true;
       // auto mengikuti ENGINE EFEKTIF: SuperTonic tersedia → tes lewat server;
@@ -4707,19 +4939,16 @@
     async function refreshTTSOptions() {
       const p = cfgEls.ttsProvider ? cfgEls.ttsProvider.value : "browser";
       const seq = ++ttsOptionsSeq;
-      const remote = p !== "browser" && p !== "gradio" && p !== "custom";
-      const needKey = !!TTS_NEEDS_KEY[p];
-      // key yang dimask dipertahankan: kirim tanda supaya server pakai
-      // yang tersimpan. openai: key opsional ikut dikirim bila diketik
-      // (server auth / resmi OpenAI).
-      const keyDraft = cfgEls.ttsKey ? cfgEls.ttsKey.value.trim() : "";
+      const keyDraft = readTTSForm().apiKey;
       const q = new URLSearchParams({ provider: p });
-      if ((needKey || p === "openai") && keyDraft) q.set("apiKey", keyDraft);
       if (p === "openai" && cfgEls.ttsEndpoint)
         q.set("endpoint", cfgEls.ttsEndpoint.value.trim());
       let d = { voices: [], models: [], styles: [] };
       try {
-        const r = await fetch(API + "/api/tts/options?" + q.toString());
+        const r = await fetch(API + "/api/tts/options?" + q.toString(), {
+          headers: keyDraft ? { "X-TTS-API-Key": keyDraft } : {},
+          cache: "no-store",
+        });
         if (r.ok) d = await r.json();
       } catch (e) {}
       if (seq !== ttsOptionsSeq) return; // provider ganti lagi — buang hasil lama
@@ -4728,15 +4957,15 @@
         cfgEls.ttsVoice,
         cfgEls.ttsVoiceFree,
         d.voices || [],
-        (TTS_CFG && TTS_CFG.voice) || "",
-        "voice bawaan provider",
+        ttsVoiceValue(),
+        __t("cfg.defaultVoice"),
       );
       fillTTSSelect(
         cfgEls.ttsModel,
         cfgEls.ttsModelFree,
         d.models || [],
-        (TTS_CFG && TTS_CFG.model) || "",
-        "model bawaan provider",
+        ttsModelValue(),
+        __t("cfg.defaultModel"),
       );
       fillTTSStyleSelect(d.styles || []);
     }
@@ -4774,7 +5003,7 @@
         sel.value = "__free__";
         if (freeInput) {
           freeInput.hidden = false;
-          if (savedVal) freeInput.value = savedVal;
+          freeInput.value = savedVal || "";
         }
       }
     }
@@ -4823,16 +5052,20 @@
       if (!cfgEls.ttsProvider) return;
       const p = TTS_PROVIDERS.indexOf(cfg.provider) >= 0 ? cfg.provider : "browser";
       cfgEls.ttsProvider.value = p;
-      if (cfgEls.ttsEndpoint) cfgEls.ttsEndpoint.value = cfg.endpoint || "";
+      cfgEls.ttsEndpoint.value = TTS_NEEDS_ENDPOINT[p] ? cfg.endpoint || "" : "";
       if (cfgEls.ttsKey) {
         // apiKey dari server sudah dimask; placeholder menandakan "tersimpan, tidak berubah"
         cfgEls.ttsKey.value = "";
-        cfgEls.ttsKey.placeholder = cfg.apiKey
-          ? "tersimpan (" + cfg.apiKey + ") — kosongkan bila tetap"
-          : "kosongkan bila tidak perlu";
+        cfgEls.ttsKey.placeholder = hasSavedVoiceKey()
+          ? __t("cfg.keySaved")
+          : __t("cfg.apiKeyPh");
       }
       if (cfgEls.ttsStyle) cfgEls.ttsStyle.value = cfg.style || "";
       if (cfgEls.ttsHemat) cfgEls.ttsHemat.checked = !!cfg.hematRequest;
+      // Jangan pakai pilihan layanan sebelumnya selama katalog baru masih dimuat.
+      fillTTSSelect(cfgEls.ttsVoice, cfgEls.ttsVoiceFree, [], cfg.voice);
+      fillTTSSelect(cfgEls.ttsModel, cfgEls.ttsModelFree, [], cfg.model);
+      fillTTSStyleSelect([]);
       paintTTSVisibility();
       refreshTTSOptions();
     }
@@ -4879,18 +5112,15 @@
         el.classList.toggle("hidden", p !== "gemini" && p !== "openai"),
       );
       // Cempreng (nasal) = fitur SuperTonic native — percuma untuk engine lain.
-      $$(".tts-native-row").forEach((el) =>
-        el.classList.toggle("hidden", !native),
-      );
+      $(".tts-native-row").classList.toggle("hidden", !native || !showVoice);
+      $(".tts-system-row").classList.toggle("hidden", p !== "browser" && (p !== "auto" || supAvail));
       if (cfgEls.ttsEndpoint) {
         cfgEls.ttsEndpoint.placeholder =
           p === "gradio"
-            ? "mis. http://127.0.0.1:7860 (Gradio Space)"
+            ? "http://127.0.0.1:7860"
             : p === "openai"
-              ? "mis. http://127.0.0.1:8880 (base endpoint, tanpa /v1)"
-              : p === "custom"
-                ? "URL lengkap POST {text} → audio"
-                : "opsional (default bawaan provider)";
+              ? __t("cfg.baseEndpoint")
+              : __t("cfg.endpointPh");
       }
       paintTTSActiveLine();
     }
@@ -4912,11 +5142,11 @@
             : __t("cfg.activeBrowserFallback");
         }
       } else if (p === "supertonic" || p === "native") {
-        text = __t("cfg.activeSupertonicSel");
+        text = __t(media && !media.tts?.supertonic?.available ? "cfg.superMissing" : "cfg.activeSupertonicSel");
       } else if (p === "browser") {
         text = __t("cfg.activeBrowser");
       } else {
-        text = __t("cfg.activeRemote", { provider: p });
+        text = __t("cfg.activeRemote", { provider: cfgEls.ttsProvider.selectedOptions[0].textContent });
       }
       el.hidden = !text;
       el.textContent = text;
@@ -4973,6 +5203,13 @@
         let text = sup.available ? __t("media.filesOk", info) : __t("media.missing", info);
         const others = (sup.other_paths || []).join(" · ");
         if (others) text += " · " + __t("media.alsoAt", { path: others });
+        if (sup.available) {
+          const rt = sup.runtime || {};
+          if (!rt.available) text += __t("media.runtimeMissing");
+          const acc = sup.accel || {};
+          if (acc.active === "directml") text += __t("media.accelGpu", { adapter: acc.adapter || "DirectML" });
+          else if (acc.active === "cpu") text += __t(acc.fallback_error ? "media.accelCpuFallback" : "media.accelCpu");
+        }
         ttsStatus.textContent = text;
         setMediaBtn(ttsBtn, !sup.available);
         setMediaBtn(ttsDel, (sup.files_ok || 0) > 0 || (sup.other_paths || []).length > 0);
@@ -5055,62 +5292,60 @@
     // supaya buka-pertama tidak pernah menampilkan tombol tanpa penjelasan.
     updateTTSNativeStatus();
 
-    // Elemen audio khusus test — TERPISAH dari state.ttsAudio (pipa speech
-    // chat) supaya tombol test tidak pernah menghijack sesi pemutaran atau
-    // klaim lipsync yang sedang jalan.
-    let testAudioEl = null;
-    function playTestTtsBlob(blob) {
+    async function playTestTtsBlob(blob, signal) {
+      signal.throwIfAborted();
+      const url = URL.createObjectURL(blob);
       try {
-        if (testAudioEl) {
-          testAudioEl.pause();
-          testAudioEl.src = "";
-        }
-        const url = URL.createObjectURL(blob);
-        const audio = (testAudioEl = new Audio(url));
-        audio.onended = audio.onerror = () => URL.revokeObjectURL(url);
-        audio.play().catch(() => {
-          // Pemutar menolak (autoplay policy) — status "ok" sunyi menipu;
-          // laporkan eksplisit supaya user tahu sintesisnya sendiri berhasil.
-          URL.revokeObjectURL(url);
-          setCfgStatus(__t("cfg.playBlocked"), "err");
+        const audio = new Audio(url);
+        await new Promise((resolve, reject) => {
+          audio.onended = resolve;
+          audio.onerror = () => reject(new Error(__t("cfg.playBlocked")));
+          signal.addEventListener("abort", () => {
+            audio.pause();
+            reject(signal.reason);
+          }, { once: true });
+          audio.play().catch(audio.onerror);
         });
-      } catch (e) {
-        /* pemutar tak tersedia — status sintesis tetap ditampilkan */
+      } finally {
+        URL.revokeObjectURL(url);
       }
     }
 
-    function ttsTestRemote(ttsDraft) {
-      // apiKey kosong di form = tetap pakai yang tersimpan (sama seperti
-      // pola connection update).
-      const saved = TTS_CFG || {};
-      const payload = Object.assign({}, ttsDraft);
-      if (!payload.apiKey && saved.apiKey) payload.apiKey = saved.apiKey;
+    function ttsTestRemote(ttsDraft, sample, signal) {
+      if (!ttsDraft.apiKey) delete ttsDraft.apiKey;
       return fetch(API + "/api/tts/test", {
+        signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tts: payload }),
+        body: JSON.stringify({ tts: ttsDraft, sample }),
       }).then(async (r) => {
         const ctype = (r.headers.get("content-type") || "").toLowerCase();
         // Server sukses = audio uji biner — mainkan supaya voice yang
         // dipilih benar-benar terdengar. Gagal = JSON {ok:false,error}.
         if (r.ok && ctype.startsWith("audio/")) {
-          playTestTtsBlob(await r.blob());
-          return;
+          return playTestTtsBlob(await r.blob(), signal);
         }
         const d = await r.json().catch(() => ({}));
-        if (!r.ok || !d.ok) throw new Error(d.error || "HTTP " + r.status);
+        throw new Error(d.error || "HTTP " + r.status);
       });
     }
 
     if (cfgEls.ttsProvider) {
       cfgEls.ttsProvider.addEventListener("change", () => {
-        paintTTSVisibility();
-        refreshTTSOptions();
+        const provider = cfgEls.ttsProvider.value;
+        paintTTSForm(provider === TTS_CFG.provider ? TTS_CFG : { provider });
       });
-      if (cfgEls.ttsHemat)
-        cfgEls.ttsHemat.addEventListener("change", () =>
-          setCfgStatus(__t("cfg.notSaved"), ""),
-        );
+      cfgEls.ttsEndpoint.addEventListener("input", () => {
+        ++ttsOptionsSeq;
+        cfgEls.ttsKey.value = "";
+        cfgEls.ttsKey.placeholder = __t(hasSavedVoiceKey() ? "cfg.keySaved" : "cfg.apiKeyPh");
+      });
+      cfgEls.ttsEndpoint.addEventListener("change", () => {
+        if (cfgEls.ttsProvider.value === "openai") refreshTTSOptions();
+      });
+      cfgEls.ttsKey.addEventListener("change", () => {
+        if (cfgEls.ttsProvider.value !== "custom") refreshTTSOptions();
+      });
 
       // ── Suara Sistem (Web Speech): dropdown semua voice ter-install ──
       // Daftar voice datang ASINKRON (Chrome mengisinya belakangan), jadi
@@ -5125,6 +5360,7 @@
               String(a.lang).localeCompare(String(b.lang)) ||
               String(a.name).localeCompare(String(b.name)),
           );
+        const want = sel.value || currentModelConfig().ttsVoiceName;
         sel.innerHTML = "";
         const auto = document.createElement("option");
         auto.value = "";
@@ -5136,10 +5372,7 @@
           o.textContent = v.name + " — " + v.lang;
           sel.appendChild(o);
         }
-        const want =
-          (state.modelConfig && state.modelConfig.ttsVoiceName) || "";
         sel.value = want;
-        if (sel.value !== want) sel.value = ""; // voice hilang dari sistem
       }
       if (cfgEls.sysVoice && typeof speechSynthesis !== "undefined") {
         refreshSystemVoices();
@@ -5148,9 +5381,6 @@
             "voiceschanged",
             refreshSystemVoices,
           );
-        cfgEls.sysVoice.addEventListener("change", () =>
-          setCfgStatus(__t("cfg.notSaved"), ""),
-        );
       }
       if (cfgEls.ttsVoice)
         cfgEls.ttsVoice.addEventListener("change", () => {
@@ -5173,13 +5403,13 @@
           updateStyleFreeVisibility();
           const v = cfgEls.ttsStylePick.value;
           // pilih preset → isi langsung ke input gaya; "__free__" biarkan user mengetik
-          if (v && v !== "__free__" && cfgEls.ttsStyle)
+          if (v !== "__free__" && cfgEls.ttsStyle)
             cfgEls.ttsStyle.value = v;
         });
       // Paint awal; loadAppConfig memanggil ulang lewat __paintTTSForm
       // begitu config dari server tiba.
       paintTTSForm(TTS_CFG);
-      window.__paintTTSForm = paintTTSForm;
+      window.__paintTTSForm = cfg => { if (!voiceRevision) paintTTSForm(cfg); };
     }
 
     refreshConfigForm();
@@ -6877,6 +7107,7 @@
     let _freezeTimer = null;
 
     function freezeModelForEdit(statusEl, persistent) {
+      stopPackReaction();
       state.frozen = true;
       const snap = (id) =>
         state.caps.params && state.caps.params.has(id) ? readParam(id) : 0;
@@ -8046,6 +8277,7 @@
     : null;
 
   let motionApplied = {};
+  const motionRoleIds = new Set();
   const POSE_FIELDS = {
     ax: 1,
     ay: 1,
@@ -8065,6 +8297,7 @@
     mouthOpen: 1,
   };
   function unwindMotionDelta() {
+    motionRoleIds.clear();
     const P = state.aiPose;
     for (const k in motionApplied) {
       if (motionApplied[k]) P[k] = (P[k] || 0) - motionApplied[k];
@@ -8120,14 +8353,23 @@
         releaseParamDrive: (ids) => {
           if (!ids || !ids.length) return;
           const patch = {};
-          for (const id of ids) patch[id] = null;
+          for (const id of ids) {
+            // Kedip framework kembali mengendalikan kelopak pada frame
+            // berikutnya. Jangan pulihkan sampel lama dari tengah kedip.
+            if (state.rawDrivePrev && (id === roleId("eyeLOpen") || id === roleId("eyeROpen")))
+              delete state.rawDrivePrev[id];
+            patch[id] = null;
+          }
           setRawDrive(patch);
         },
         applyPoseDelta: (d) => {
           unwindMotionDelta();
           const P = state.aiPose;
           for (const k in d) {
-            if (!POSE_FIELDS[k] || !d[k]) continue;
+            if (!POSE_FIELDS[k]) continue;
+            const id = roleId(MotionDSL.ROLE_FOR_FIELD[k]);
+            if (id) motionRoleIds.add(id);
+            if (!d[k]) continue;
             P[k] = (P[k] || 0) + d[k];
             motionApplied[k] = d[k];
           }
@@ -8167,6 +8409,35 @@
   const motionRuntime = haveMotionSystem
     ? MotionRuntime.createRuntime(motionRegistry, motionBridge)
     : null;
+
+  // Reaksi otomatis hanya memakai klip paket model aktif. Jangan menghentikan
+  // preview manual yang kebetulan memainkan ID yang sama.
+  let packReaction = null;
+  function stopPackReaction(trigger) {
+    if (packReaction && (!trigger || packReaction.trigger === trigger))
+      motionRuntime.stop(packReaction.id);
+  }
+  function playPackReaction(trigger) {
+    if (!motionRuntime || !state.model || !state.idleEnabled || state.frozen ||
+        state.isDragging || state.talking || state.aiLock || clipIsPlaying() ||
+        document.hidden || window.__modeRuntime?.active !== "chat" ||
+        $("#toggle-brain")?.checked === false) return 0;
+    if (trigger !== "listen" && window.voiceInput?.isBusy?.()) return 0;
+    if (trigger !== "return" && window.__agent?.isBusy?.()) return 0;
+    if (motionRuntime.isPlaying() && !packReaction) return 0;
+    const asset = motionRegistry.nextReaction(trigger);
+    if (!asset) return 0;
+    if (trigger === "listen" || trigger === "return") stopPackReaction();
+    if (motionRuntime.isPlaying()) return 0;
+    const intensity = (trigger === "idle" ? 0.58 : 0.75) + Math.random() * 0.2;
+    const ok = motionRuntime.play(asset.id, {
+      priority: 20, intensity,
+      onDone: () => { packReaction = null; },
+    });
+    if (!ok) return 0;
+    packReaction = { id: asset.id, trigger };
+    return asset.duration * 1000;
+  }
 
   /** Kumpulkan klip motion native model aktif. Prioritas: state.nativeClips
    * (dibangun buildModelSettings dari manifest adopsi + peta durasi disk),
@@ -8210,6 +8481,7 @@
 
   async function initMotionRegistry() {
     if (!haveMotionSystem || !state.model) return;
+    const model = state.model;
     // Grup fresh dari manifest (termasuk hasil adopsi) — sheet cache bisa
     // basi karena dibuat saat model belum diadopsi/masih versi lama.
     const manifestGroups =
@@ -8243,9 +8515,11 @@
       );
       if (!r.ok) return;
       const data = await r.json();
+      if (state.model !== model) return;
       const kept = [];
       for (const a of data.motions || []) {
-        if (!motionRegistry.has(a.id)) {
+        const prev = motionRegistry.get(a.id);
+        if (!prev || prev.fromPack || prev.source === "user") {
           kept.push(a);
           continue;
         }
@@ -8256,7 +8530,17 @@
       const n = motionRegistry.replaceUserMotions(kept);
       if (n) console.log("[motion] registry:", n, "user motion(s) dimuat");
     } catch (e) {
-      /* server mati / belum ada folder: registry tetap berisi builtin+native */
+      console.warn("[motion]", e);
+    } finally {
+      if (state.model === model) {
+        const reserved = (state.lastSheet?.presets?.user || [])
+          .filter(p => p.category === "gerak").map(p => p.name);
+        motionRegistry.registerPack(model.mocSha256, __t, reserved, {
+          roles: state.caps.ids || {}, ranges: state.paramRange,
+        });
+        window.__agent?.invalidateCapabilityProfile?.();
+        window.dispatchEvent(new Event("motion:registry"));
+      }
     }
   }
 
@@ -9040,6 +9324,9 @@
   }
 
   window.__live2dAgent = {
+    playPackReaction,
+    stopPackReaction,
+    isSpeaking: () => !!state.talking,
     speak,
     stopSpeaking,
     setExpression: applyExpression,
@@ -9067,6 +9354,7 @@
       } catch (e) {}
     },
     isReady: () => !!state.model,
+    characterFolderName,
     getApertureIds: apertureIds,
     getMouth: () => {
       const mId = roleId("mouthOpenY");
@@ -9204,6 +9492,7 @@
     },
 
     lockAI: () => {
+      stopPackReaction();
       state.aiLock = true;
       state.fidgetT = 0;
       state.fidgetSeed = Math.random() * 1000;
@@ -9507,7 +9796,7 @@
       /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(
         raw.bgImage,
       ) &&
-      raw.bgImage.length <= 4_000_000
+      raw.bgImage.length <= 4 * 1024 * 1024 + 32
     ) {
       c.bgImage = raw.bgImage;
     }
@@ -9850,7 +10139,7 @@
         return m[1];
       }
     }
-    return "Live2D Agent";
+    return "Lumimi";
   }
 
   function characterInitial() {
@@ -9882,15 +10171,7 @@
   function paintAvatarEl(el, initial) {
     if (!el) return;
     const url = characterAvatarURL();
-    if (!url) {
-      const img = el.querySelector("img");
-      if (img) img.remove();
-      el.classList.remove("has-image");
-      el.textContent = initial;
-      return;
-    }
-    const want =
-      url + "&v=" + encodeURIComponent(state.modelPath || "");
+    const want = url ? url + "&v=" + encodeURIComponent(state.modelPath || "") : "apple-touch-icon.png";
     el.textContent = "";
     let img = el.querySelector("img");
     if (!img) {
@@ -9912,7 +10193,7 @@
   function applyCharacterIdentity() {
     const name = characterName();
     const initial = characterInitial();
-    document.title = name + " — Live2D Agent";
+    document.title = name === "Lumimi" ? name : name + " — Lumimi";
     const nameEl = $(".sb-name");
     if (nameEl) nameEl.textContent = name;
 
@@ -9922,9 +10203,7 @@
     for (const el of avatars) {
       if (el) paintAvatarEl(el, initial);
     }
-    const greet = $("#greeting-bubble");
-    if (greet)
-      greet.textContent = __t("chat.greetName", { name });
+    window.dispatchEvent(new Event("chat:availability"));
   }
 
   function currentModelConfig() {
@@ -9936,6 +10215,7 @@
     state.modelConfig = c;
     state.blinkEnabled = c.blink;
     state.idleEnabled = c.idle;
+    if (!state.idleEnabled) stopPackReaction();
     state.gazeGain = { head: c.gazeHead, eyes: c.gazeEyes, body: c.gazeBody };
     window.__live2dView.setGazeGain(state.gazeGain);
 
@@ -9980,7 +10260,7 @@
       removeStageBgImage();
       return;
     }
-    if (state._bgImageKey === want && state._bgImgEl) {
+    if (state._bgImageKey === want) {
       fitStageBgImage(c.bgDim);
       return;
     }
@@ -9989,8 +10269,7 @@
     const img = document.getElementById("stage-bg");
     if (!img) return;
     img.onload = () => {
-      const cur = state.modelConfig || {};
-      if ((cur.bgImage || "") !== want) return;
+      if (img.getAttribute("src") !== want) return;
       img.hidden = false;
       state._bgImageKey = want;
       fitStageBgImage(c.bgDim);
@@ -10059,12 +10338,15 @@
   }
 
   function loadModelConfigLocal() {
-    const sheet = loadCharacterSheet();
+    const sheet = state.lastSheet || loadCharacterSheet();
     return normalizeModelConfig(sheet && sheet.config);
   }
 
-  async function saveModelConfig(patch) {
-    let sheet = loadCharacterSheet();
+  async function saveModelConfig(patch, { note, voiceOnly } = {}) {
+    const model = state.model;
+    let sheet = loadCharacterSheet() || state.lastSheet || state.lastFileSheet;
+    if (!sheet && model) sheet = await fetchSheetFile();
+    if (model !== state.model) throw new Error(__t("cfg.settingsLoadFirst"));
     if (!sheet) {
       if (!state.model)
         throw new Error(__t("cfg.settingsLoadFirst"));
@@ -10078,6 +10360,7 @@
       Object.assign({}, sheet.config, patch || {}),
     );
     sheet.config = merged;
+    if (note !== undefined) sheet.userNote = sanitizeUserNote(note);
     sheet.schemaVersion = SHEET_SCHEMA_VERSION;
 
     try {
@@ -10086,7 +10369,9 @@
       console.warn("[config] localStorage write failed:", e.message);
     }
     state.lastSheet = sheet;
-    applyModelConfig(merged);
+    // Menyimpan suara tidak boleh mereset zoom atau pratinjau latar pengguna.
+    if (voiceOnly) Object.assign(state.modelConfig, patch);
+    else applyModelConfig(merged);
 
     const key = characterSheetKey().replace("live2d_sheet_", "");
     const res = await fetch(API + "/api/sheet", {
@@ -10347,8 +10632,12 @@
   async function refreshUserNoteUI() {
     const box = $("#input-user-note");
     if (!box) return;
+    const model = state.model;
+    delete box.dataset.edited;
+    box.value = "";
     let sheet = state.lastSheet || loadCharacterSheet();
     if (!sheet) sheet = await fetchSheetFile();
+    if (model !== state.model || box.dataset.edited) return;
     box.value =
       sheet && typeof sheet.userNote === "string" ? sheet.userNote : "";
     const status = $("#note-status");
@@ -10961,12 +11250,14 @@
 
   async function fetchSheetFile() {
     try {
+      const model = state.model;
       const key = characterSheetKey().replace("live2d_sheet_", "");
       const res = await fetch(
         API + "/api/sheet?name=" + encodeURIComponent(key),
       );
       if (!res.ok) return null;
       const data = await res.json().catch(() => null);
+      if (model !== state.model) return null;
 
       // Sheet disk = cache scan. Server menandai _stale bila scannerVersion
       // tidak cocok (logika role-mapping berubah) — jangan dipakai diam-diam:
@@ -11036,9 +11327,11 @@
   }
 
   async function getCapabilityProfile() {
-    if (!state.model) return null;
+    const model = state.model;
+    if (!model) return null;
 
     let sheet = await fetchSheetFile();
+    if (model !== state.model) return null;
 
     if (!sheet) sheet = loadCharacterSheet();
 
@@ -11100,7 +11393,7 @@
               .list()
               .filter(
                 (a) =>
-                  (a.source === "native" || a.source === "user") &&
+                  (a.fromPack || a.source === "native" || a.source === "user") &&
                   a.aiEnabled !== false,
               )
               .map((a) => a.id)
@@ -11118,10 +11411,13 @@
             .list()
             .filter(
               (a) =>
-                a.source === "user" &&
+                (a.fromPack || a.source === "user") &&
                 a.aiEnabled !== false &&
                 (a.description || a.tags.length),
             )
+            // Lebih dulu deskripsikan klip percakapan dalam katalog Director.
+            // Klip reaktif juga tetap tersedia lewat daftar ID gesture.
+            .sort((a, b) => Number(!!a.reaction) - Number(!!b.reaction))
             .map((a) => MotionDSL.summaryForLLM(a))
         : [],
       hasHeadControl: sheet.controls.head,
@@ -11134,10 +11430,10 @@
   }
 
   async function loadMotionTaxonomy() {
+    const model = state.model;
     state.motionTaxonomy = null;
 
-    const parts = String(state.modelPath || "").split("/");
-    const folder = parts.length >= 2 ? parts[parts.length - 2] : null;
+    const folder = characterFolderName();
     if (!folder) return null;
     try {
       const r = await fetch(
@@ -11145,6 +11441,7 @@
       );
       if (!r.ok) throw new Error("HTTP " + r.status);
       const data = await r.json();
+      if (model !== state.model) return null;
       if (!data || !data.byVerb) throw new Error("malformed taxonomy");
 
       if (!data.clipCount) {
@@ -11173,6 +11470,7 @@
       );
       return state.motionTaxonomy;
     } catch (e) {
+      if (model !== state.model) return null;
       console.warn(
         "[taxonomy] unavailable, falling back to name-only classification:",
         e.message,
@@ -11548,5 +11846,77 @@
 
     syncButtonVisibility();
     syncStageForTech();
+  })();
+
+  // ── Hemat daya panggung ────────────────────────────────────────────────
+  // Diukur 2026-12-21 (i5-1135G7 + Iris Xe, 1080p): idle = ~1,2 core + 21-27%
+  // GPU @60fps. Minimize TIDAK menghentikan rAF (visibilityState tetap
+  // "visible" di WebView2) → tetap ~1 core di balik taskbar. Kontroler ini:
+  //  - jeda total render saat jendela di-minimize atau halaman tersembunyi
+  //  - aktif: maks 60 fps (hemat di layar >60Hz), idle >30 dtk: 30 fps
+  //  - dipanggil tiap 500ms + visibilitychange/onResized; aman sebelum view
+  //    siap (setPaused/setMaxFps menyimpan keinginan di Live2DView).
+  (function initStagePower() {
+    const ACTIVE_FPS = 60;
+    const IDLE_FPS = 30;
+    const IDLE_AFTER_MS = 30000;
+    let paused = false;
+    let appliedFps = -1;
+    let minimized = false;
+    let probing = false;
+    let lastBusyAt = performance.now();
+    const tauriWin = (() => {
+      try {
+        const t = window.__TAURI__;
+        return t && t.window && typeof t.window.getCurrentWindow === "function"
+          ? t.window.getCurrentWindow()
+          : null;
+      } catch (e) {
+        return null;
+      }
+    })();
+    const view = () => window.__live2dView || null;
+    function isBusy() {
+      if (state.talking || state.aiLock || state.isDragging) return true;
+      if (state.impulse > 0.001 || state.energyBoost > 0.001) return true;
+      if (haveMotionSystem && motionRuntime && motionRuntime.isPlaying()) return true;
+      return false;
+    }
+    function update() {
+      const v = view();
+      if (!v) return;
+      const wantPause = minimized || document.hidden === true;
+      if (wantPause !== paused) {
+        paused = wantPause;
+        try { v.setPaused?.(paused); } catch (e) {}
+      }
+      const now = performance.now();
+      const busy = isBusy();
+      if (busy) lastBusyAt = now;
+      const fps = busy || now - lastBusyAt < IDLE_AFTER_MS ? ACTIVE_FPS : IDLE_FPS;
+      if (fps !== appliedFps) {
+        appliedFps = fps;
+        try { v.setMaxFps?.(fps); } catch (e) {}
+      }
+    }
+    function probeMinimized() {
+      if (!tauriWin || probing || typeof tauriWin.isMinimized !== "function") return;
+      probing = true;
+      try {
+        Promise.resolve(tauriWin.isMinimized())
+          .then((m) => { minimized = !!m; })
+          .catch(() => {})
+          .then(() => { probing = false; update(); });
+      } catch (e) {
+        probing = false;
+      }
+    }
+    document.addEventListener("visibilitychange", update);
+    if (tauriWin && typeof tauriWin.onResized === "function") {
+      try { tauriWin.onResized(() => probeMinimized()); } catch (e) {}
+    }
+    setInterval(() => { probeMinimized(); update(); }, 500);
+    probeMinimized();
+    update();
   })();
 })();

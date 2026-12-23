@@ -5,8 +5,13 @@
 import type { MotionAsset } from "../../shared/types";
 import type { NativeClip } from "../engine/native-clips";
 import { summaryForLLM } from "./motion-dsl";
+import { packMotions, type PackRig } from "../motion-packs";
+import { affinityLevel, currentAffinity } from "../agent/affinity";
 
 export interface RegistryEntry extends MotionAsset {
+  fromPack?: boolean;
+  reaction?: string;
+  heartParam?: string;
   source: "builtin" | "native" | "user";
   /** Data playback klip native — diisi registerNativeClips; runtime
    * meneruskannya ke bridge.playNative (grup + index exact). loop = klip
@@ -20,6 +25,37 @@ export interface RegistryEntry extends MotionAsset {
 export class MotionRegistry {
   private byId = new Map<string, RegistryEntry>();
   private cooldownUntil = new Map<string, number>();
+  private reactionQueues = new Map<string, RegistryEntry[]>();
+  private lastReaction = new Map<string, string>();
+
+  clearModelMotions(): void {
+    this.reactionQueues.clear();
+    this.lastReaction.clear();
+    for (const id of this.byId.keys()) this.remove(id);
+  }
+
+  registerPack(hash: string, t: (key: string) => string, reserved: string[] = [], rig?: PackRig): void {
+    this.reactionQueues.clear();
+    for (const [id, entry] of this.byId) if (entry.fromPack) this.remove(id);
+    for (const asset of packMotions(hash, t, rig)) {
+      if (!this.has(asset.id) && !reserved.includes(asset.id)) {
+        this.register({ ...asset, fromPack: true });
+      }
+    }
+  }
+
+  /** Acak satu putaran penuh tanpa pengulangan di batas dua putaran. */
+  nextReaction(trigger: string): RegistryEntry | undefined {
+    const pool = this.list().filter(a => a.fromPack && a.reaction === trigger);
+    if (pool.length < 2) return pool[0];
+    const pending = this.reactionQueues.get(trigger)?.filter(a => pool.includes(a));
+    const queue = pending?.length ? pending : pool;
+    const choices = queue.filter(a => a.id !== this.lastReaction.get(trigger));
+    const next = choices[Math.floor(Math.random() * choices.length)] ?? queue[0];
+    this.reactionQueues.set(trigger, queue.filter(a => a !== next));
+    this.lastReaction.set(trigger, next.id);
+    return next;
+  }
 
   register(asset: RegistryEntry, opts?: { overwrite?: boolean }): { ok: boolean; error?: string } {
     if (!asset || typeof asset !== "object" || !(asset as any).id) return { ok: false, error: "asset kosong / tanpa id" };
@@ -31,7 +67,19 @@ export class MotionRegistry {
     return { ok: true };
   }
 
-  get(id: string): RegistryEntry | null { const a=this.byId.get(id); return a?{...a}:null; }
+  get(id: string): RegistryEntry | null {
+    const asset = this.byId.get(id);
+    if (!asset) return null;
+    // Baca sekali saat dipilih supaya perubahan afinitas berlaku di klip
+    // berikutnya tanpa memuat ulang model atau membaca storage per frame.
+    if (asset.fromPack && asset.heartParam) {
+      const { value } = currentAffinity();
+      if (!value.enabled || !value.bold || affinityLevel(value.score) !== "close") {
+        return { ...asset, tracks: asset.tracks.filter(tr => tr.param !== asset.heartParam) };
+      }
+    }
+    return { ...asset };
+  }
   has(id: string): boolean { return this.byId.has(id); }
   remove(id: string, source?: string): boolean {
     const a=this.byId.get(id); if(!a) return false; if(source && a.source!==source) return false;

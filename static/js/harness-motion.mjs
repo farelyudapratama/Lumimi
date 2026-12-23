@@ -175,10 +175,10 @@ function fitToCanvas() {
 var drivePatch = {};
 var driveLoopRunning = false;
 var scratch = null;
-function scratchCtx(w2, h) {
+function scratchCtx(w, h) {
   if (!scratch)
     scratch = document.createElement("canvas");
-  scratch.width = w2;
+  scratch.width = w;
   scratch.height = h;
   const ctx = scratch.getContext("2d", { willReadFrequently: true });
   if (!ctx)
@@ -297,19 +297,19 @@ function capture(mode, keepPixels = false) {
   }
 }
 function diffImageData(a, b) {
-  const { width: w2, height: h } = a;
-  const diff = new Uint8ClampedArray(w2 * h * 4);
+  const { width: w, height: h } = a;
+  const diff = new Uint8ClampedArray(w * h * 4);
   let changed = 0;
-  for (let i = 0;i < w2 * h * 4; i += 4) {
+  for (let i = 0;i < w * h * 4; i += 4) {
     const d = Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]);
     if (d > 24) {
       diff[i + 3] = 255;
       changed++;
     }
   }
-  const bbox = bboxFromDiff(diff, w2, h);
-  const centroid = centroidFromDiff(diff, w2, h);
-  return { changedPixels: changed, diffRatio: changed / Math.max(1, w2 * h), bbox, centroid };
+  const bbox = bboxFromDiff(diff, w, h);
+  const centroid = centroidFromDiff(diff, w, h);
+  return { changedPixels: changed, diffRatio: changed / Math.max(1, w * h), bbox, centroid };
 }
 function frameSignature() {
   const canvas = document.querySelector("#live2d-canvas");

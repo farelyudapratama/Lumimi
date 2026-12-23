@@ -1169,6 +1169,7 @@
   }
 
   // ── Daftar gerakan di tab Motion (semua sumber) ──────────────────
+  window.addEventListener('motion:registry', renderRegistryList);
   function renderRegistryList() {
     const host = $('#motion-registry-list');
     if (!host) return;

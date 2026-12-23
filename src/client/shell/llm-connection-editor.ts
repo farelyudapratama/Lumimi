@@ -10,7 +10,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""):
   return node;
 }
 
-export function openConnectionEditor(conn: Connection | null, onSaved: () => void): () => void {
+export function openConnectionEditor(conn: Connection | null, onSaved: () => void, localPreset = false): () => void {
   closeCurrent?.();
   const opener = document.activeElement as HTMLElement | null;
   const dialog = el("dialog", "api-editor");
@@ -39,7 +39,6 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
     return wrapper;
   }
   const name = input("text", conn?.name || "", t("conn.namePh"));
-  name.required = true;
   const provider = el("select");
   for (const [value, key] of [
     ["openai-compatible", "conn.prov.openaiCompat"], ["systemone", "conn.prov.systemone"],
@@ -51,7 +50,7 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
     provider.append(option);
   }
   provider.value = conn?.provider || "openai-compatible";
-  const baseUrl = input("url", conn?.baseUrl || "", "https://api.example.com/v1");
+  const baseUrl = input("url", conn?.baseUrl || (localPreset ? "http://127.0.0.1:11434/v1" : ""), "https://api.example.com/v1");
   const apiKey = input("password", "", t(conn ? "api.keepKey" : "conn.apiKeyPh"));
   apiKey.autocomplete = "new-password";
   const model = input("text", conn?.model || "", t("api.modelPlaceholder"));
@@ -71,9 +70,10 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
   const streamField = el("label", "api-check");
   streamField.append(stream, el("span", "", t("conn.stream")));
 
-  const identity = el("div", "api-field-pair");
-  identity.append(field(t("conn.name"), name), field(t("cfg.provider"), provider));
-  body.append(identity, field(t("conn.baseUrl"), baseUrl), field(t("cfg.apiKey"), apiKey), field(t("cfg.modelLabel"), model));
+  const address = field(t("start.url"), baseUrl, localPreset ? t("start.server") : undefined);
+  const keyField = field(t("cfg.apiKey"), apiKey);
+  const modelField = field(t("start.model"), model);
+  body.append(field(t("cfg.provider"), provider), address, modelField, keyField);
   const roles = el("fieldset", "api-role-fields");
   roles.append(el("legend", "", t("conn.roles")), el("p", "api-help", t("api.rolesHint")));
   const roleGrid = el("div", "api-role-grid");
@@ -87,15 +87,20 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
     roleInputs.set(role, checkbox);
   }
   roles.append(roleGrid);
-  body.append(roles);
   const advanced = el("details", "api-advanced");
   advanced.append(el("summary", "", t("api.advanced")));
   const numbers = el("div", "api-field-pair");
   numbers.append(field(t("api.maxTokens"), maxTokens), field(t("api.temperature"), temperature));
-  advanced.append(field(t("conn.systemPrompt"), system, t("conn.systemHint")), numbers, streamField);
-  body.append(advanced);
+  const generation = el("div");
+  generation.append(field(t("conn.systemPrompt"), system, t("conn.systemHint")), numbers, streamField);
+  advanced.append(field(t("conn.name"), name), roles, generation);
+  body.append(el("p", "api-help", t("start.scope")), advanced);
   function syncProvider() {
-    advanced.hidden = provider.value === "systemone";
+    generation.hidden = provider.value === "systemone";
+    const mock = provider.value === "mock";
+    address.hidden = keyField.hidden = modelField.hidden = mock;
+    baseUrl.disabled = apiKey.disabled = model.disabled = mock;
+    baseUrl.required = model.required = provider.value === "openai-compatible";
     baseUrl.placeholder = provider.value === "systemone" ? "https://api.typesafe.ai" : "https://api.example.com/v1";
   }
   provider.addEventListener("change", syncProvider);
@@ -138,15 +143,16 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (saving) return;
-    name.setCustomValidity(name.value.trim() ? "" : t("api.nameRequired"));
     if (!form.reportValidity()) return;
     saving = true;
     save.disabled = true;
     save.textContent = t("api.saving");
     error.hidden = true;
+    const mock = provider.value === "mock";
     const payload = connectionPayload({
-      name: name.value, provider: provider.value, baseUrl: baseUrl.value, apiKey: apiKey.value,
-      model: model.value, systemPrompt: system.value, maxTokens: maxTokens.value,
+      name: name.value.trim() || (!mock && model.value.trim()) || provider.selectedOptions[0].text,
+      provider: provider.value, baseUrl: mock ? "" : baseUrl.value, apiKey: mock ? "" : apiKey.value,
+      model: mock ? "mock" : model.value, systemPrompt: system.value, maxTokens: maxTokens.value,
       temperature: temperature.value, stream: stream.checked,
       roles: [...roleInputs].filter(([, checkbox]) => checkbox.checked).map(([role]) => role),
     }, conn?.id || null);
@@ -159,13 +165,13 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
       if (closed) return;
       error.textContent = t("api.saveFailed", { error: (e as Error).message });
       error.hidden = false;
+      error.scrollIntoView({ block: "nearest" });
       save.disabled = false;
       save.textContent = t("conn.save");
       saving = false;
     }
   });
-  name.addEventListener("input", () => name.setCustomValidity(""));
   dialog.showModal();
-  name.focus();
+  (localPreset ? model : provider).focus();
   return close;
 }

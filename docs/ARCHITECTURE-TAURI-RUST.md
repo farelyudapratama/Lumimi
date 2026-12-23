@@ -1,304 +1,214 @@
-# ARCHITECTURE — Tauri + Rust Core (selesai, kontrak berlaku)
+# Arsitektur Tauri dan Rust Core
 
-> **Status (2026-09-29): TARGET TEREKSEKUSI PENUH — dokumen ini kini dibaca
-> sebagai kontrak arsitektur yang berlaku, bukan rencana migrasi.** `Lumimi.exe`
-> = satu binary satu proses: Tauri + Rust core (library, in-process) + frontend
-> ter-embed (frontendDist → binary). Transport INTERNAL WebView↔Rust = perintah
-> IPC per-domain, bertahap (single source of truth = fungsi `live2d_core`;
-> handler HTTP memakai fungsi yang sama). HTTP/Axum loopback dipertahankan
-> HANYA sebagai adapter eksternal (CLI, OBS `vtuber.html`, dev browser) +
-> jembatan transisi domain yang belum migrasi (CORS permisif, loopback saja).
-> Render loop Live2D/PixiJS tetap 100% di WebView — tanpa IPC per-frame.
-> Backend penuh di `core/src/` (Rust); Bun = alat build/dev saja.
->
-> Sumber niat: arah "Tauri + Rust Application Core + TypeScript/Live2D Frontend"
-> yang disetujui user. Prinsip inti:
-> **Rust memiliki aplikasi. TypeScript memiliki WebView & rendering. LLM tetap
-> provider eksternal yang bisa diganti.**
+Lumimi dikemas sebagai satu executable aplikasi Windows, `Lumimi.exe`. Shell
+Tauri meng-host backend Rust di proses yang sama dan memuat frontend ter-embed
+di WebView2. Bun menjalankan bundling dan test saat pengembangan. Server
+mandiri `live2d-core` memakai backend yang sama untuk pengembangan di browser.
 
----
+## 1. Tanggung jawab komponen
 
-## 1. Bukan tujuan (Non-Goals)
+| Komponen | Tanggung jawab |
+|---|---|
+| [`agent-shell/`](../agent-shell) | Jendela utama dan Pet, dialog folder native, bootstrap Axum, perintah IPC dan input kursor desktop |
+| [`core/`](../core) | Rute Axum, konfigurasi, routing model AI, Agent, VTuber, persistensi, operasi model, TTS dan STT |
+| [`engine/`](../engine) | Library inferensi SuperTonic dan Whisper yang dipanggil oleh core |
+| [`src/client/`](../src/client) dan [`static/js/`](../static/js) | UI, state interaksi, kebijakan speech, direktif dan playback motion |
+| [`src/live2d/`](../src/live2d) | Pemuatan rig dan render lokal dengan PixiJS 8 dan Cubism Framework 5-r.5 |
 
-Jangan tafsirkan arah ini sebagai "semua harus jadi Rust". Yang **eksplisit
-BUKAN** tujuan:
+## 2. Shell dan server dalam satu executable
 
-1. Menulis ulang renderer Live2D di Rust.
-2. Mengganti / memindahkan PixiJS 8 ke Rust.
-3. Memindahkan render loop Live2D lewat Tauri IPC.
-4. **Menaruh IPC di jalur per-frame** (setParameter 30/60/120 FPS lewat IPC).
-5. Menanam runtime inferensi LLM + model ke dalam exe utama.
-6. Menghapus TypeScript hanya karena Rust masuk.
-7. Rewrite big-bang.
-8. Memakai migrasi Rust sebagai "obat" masalah performa render.
+[`agent-shell/src/main.rs`](../agent-shell/src/main.rs) memanggil
+`ensure_server` untuk menjalankan Axum di thread Tokio ketika perlu membuka
+listener sendiri. [`tauri.conf.json`](../agent-shell/tauri.conf.json) memakai
+`frontendDist: "../static"`. Kedua jendela memuat aset dengan
+`WebviewUrl::App` (`index.html` dan `pet.html`) agar command aplikasi
+tersedia dari origin lokal Tauri.
 
-Performa render diselesaikan di pipeline render (Cubism → adapter → Pixi 8 →
-WebGL → compositing), **bukan** dengan memindah logika backend ke Rust.
+Paket portable menyertakan `static/` di samping executable. Axum memakai
+folder itu untuk klien HTTP seperti browser dev, halaman OBS, dan harness
+motion. [`AppPaths`](../core/src/paths.rs) menentukan root dan lokasi data
+yang dipakai core. Model, sheet, motion, dan konfigurasi berada di
+`data/`. Memori kerja Agent berada di `.agent-memory/` di root aplikasi.
 
----
+WebView2 menyediakan runtime jendela. Fitur browser Assistant dan harness
+visual motion dapat memakai browser Chromium terpisah sesuai kebutuhan.
+Untuk peluncuran Pet dari shell, core memanggil callback yang didaftarkan oleh
+`register_pet_host`. Jalur fallback Pet dari core standalone dijelaskan di
+[MODES.md](MODES.md#desktop-pet).
 
-## 2. Keputusan yang dikunci (user)
+## 3. Transport frontend
 
-> **REVISI 2026-09-22 (setelah temuan §6b + tujuan single-exe user).** Tujuan
-> akhir user yang mengikat: **satu berkas executable** — bukan Bun & Tauri jalan
-> sebagai dua proses terpisah seperti sekarang. Ini menetapkan arah:
+[Transport TypeScript](../src/client/transport/index.ts) memakai IPC untuk
+operasi yang memiliki command shell dan HTTP untuk domain lain, termasuk
+chat, Agent, VTuber, dan media. Dalam browser dev, HTTP memakai
+`location.origin`. CLI dan OBS menggunakan adapter HTTP yang sama.
 
-0. **PRODUK AKHIR = SATU EXE (`Lumimi.exe`).** Tidak ada proses Bun terpisah
-   di produksi. Ini menutup opsi "pertahankan server Bun" — Bun hanya alat dev.
+| Operasi | Command shell | Jalur pemanggil |
+|---|---|---|
+| Versi core | `core_version` | `coreVersion`, fallback `GET /api/version` |
+| Lokasi backend | `server_port`, `server_token` | `initLoopback` dan verifikasi `GET /api/version` |
+| Mode aktif | `get_mode`, `set_mode` | `modeGet` dan `modeSet`, dengan jembatan `GET/POST /api/mode` |
+| Impor folder model | `import_model_dialog` | `modelImportDialog`, dialog native dan salin langsung oleh core. Browser memakai pemilih folder dan upload HTTP |
+| Jendela Pet | `pet_model`, `pet_no_activate` | Bootstrap membaca `pet_model`, yang saat ini kosong di shell. Shell mendaftarkan command pengaturan fokus dan membuka Pet tanpa fokus secara default. Buka/tutup Pet melalui `/api/pet/*` |
 
-1. **PRODUK AKHIR = SATU EXE SATU PROSES (`Lumimi.exe`).** Shell Tauri
-    me-link server Rust dan menjalankannya **in-process**
-    (`agent-shell/src/main.rs::ensure_server` — thread runtime tokio sendiri,
-    root path dari lokasi exe / cwd dev). Frontend **di-embed ke binary**
-    (`frontendDist: ../static`; `WebviewUrl::App` → origin lokal → command
-    aplikasi diizinkan — temuan blokir-origin IPC §6b tak berlaku).
-    Transport internal = **IPC per-domain, bertahap**: command shell selubung
-    tipis atas fungsi `live2d_core` (handler HTTP memakai fungsi yang SAMA —
-    single source of truth). HTTP loopback = adapter EKSTERNAL (CLI, OBS,
-    dev) + jembatan domain-belum-migrasi. **Tak ada exe server kedua, tak ada
-    sidecar.** `window.__TAURI__` untuk IPC + kontrol jendela native
-    (pet overlay) — BUKAN untuk API per-frame (render loop tetap di WebView).
+### Pemilihan port loopback
 
-2. **HTTP loopback = arsitektur inti (bukan sekadar kompat).** Karena server
-   Rust in-process memang berbicara HTTP loopback, klien mandiri (CLI agent,
-   overlay OBS `vtuber.html`, akses HP via `HOST=0.0.0.0`) tetap didukung
-   gratis — mereka konsumen dari server Rust yang sama, di dalam satu exe.
-3. **engine/ diabsorb in-process.** Sidecar Whisper + SuperTonic (crate
-   `engine/`) jadi **library** yang dipanggil langsung dari Rust core. Hilang:
-   port 8330, spawn/health/`ensureSidecarHasStt` restart-dance, satu proses.
-4. **Renderer tetap TypeScript.** `src/live2d/*`, `src/client/*`,
-   `static/js/app.js`, MotionRuntime, ParameterArbiter — tidak pindah.
+- Server standalone membaca `PORT` (default `8310`). Shell memakai port dari
+  argumen URL bila diberikan. Saat dibuka tanpa argumen, shell memeriksa
+  `8310–8399` untuk port kosong atau server dengan token instalasi yang cocok.
+  Jika semua kandidat habis, shell kembali ke `8310`.
+- Token deterministik per root aplikasi. Shell dapat memakai server yang sudah
+  melayani root yang sama. Peluncuran kedua tetap dapat membuat jendela baru.
+  Token ini dipakai untuk identitas instalasi saat discovery.
+- Transport embedded memeriksa `core_version` dan, bila tersedia dari
+  `server_token`, kecocokan field `instance` di `/api/version`. Jika port
+  yang dilaporkan IPC gagal, frontend memeriksa rentang yang sama. Fallback
+  kompatibilitas tanpa token memeriksa bentuk versi saja.
+- Hasil sukses di-cache. Jika `apiFetch` gagal di tingkat koneksi, transport
+  mencoba discovery lagi dan mengulang permintaan sekali bila basis HTTP
+  berubah. Pet memakai modul transport yang sama lewat bundel `pet.js`.
 
----
+### Aturan migrasi IPC per-domain
 
-## 3. Arsitektur target
+1. Pakai fungsi core yang sama untuk adapter HTTP dan command shell. Command
+   menjadi selubung tipis atas logika domain.
+2. Letakkan panggilan IPC domain aplikasi dalam helper bernama di
+   `src/client/transport/`. Alihkan call-site dan sesuaikan guard domainnya.
+3. Cabut jembatan HTTP sementara per domain setelah jalur IPC terverifikasi
+   pada build nyata. Pertahankan adapter eksternal yang didukung.
+4. Jalankan render loop, parameter, blend, dan lip-sync di frontend. Backend
+   mengirim keputusan semantik, teks, atau audio. Input kursor Pet memakai
+   event native, tanpa IPC per frame render.
 
-```
-Lumimi.exe — SATU exe, SATU proses (semuanya dalam satu proses OS)
-├─ Tauri
-│   ├─ WebView2 → frontend JS ter-embed (PixiJS + Live2D, MotionRuntime, panel)
-│   │    ├─ Render loop 100% lokal (tanpa IPC per-frame)
-│   │    └─ src/client/transport/ — SEAM TUNGGAL
-│   │         domain termigrasi → invoke() IPC · sisanya → HTTP loopback
-│   └─ Rust Core (in-process, thread tokio) — core/src
-│        ├── Agent (loop + tool + gate) · LLM (multi-provider + fallback)
-│        ├── Memory (lintas sesi) · Tools · Browser (CDP)
-│        ├── TTS/STT native (lib live2d-engine) · Persistence (config/sheet)
-│        ├── Command IPC: core_version · server_port · pet_model ·
-│        │   get_mode · set_mode (+ domain berikut bertahap)
-│        └── HTTP loopback (axum, PORT/HOST, CORS) → ADAPTER EKSTERNAL:
-│             CLI · OBS vtuber.html · dev browser · jembatan transisi
-└─ Dobel-klik kedua menempel ke instance pertama bila port sudah dilayani
-   server milik kita — tanpa server baru. Jendela pet = window Tauri KEDUA
-   ("pet") dalam PROSES yang sama (via /api/pet/launch → bridge
-   register_pet_host; tutup-oleh-user → notify_closed). Fallback spawn
-   proses/browser hanya bila core jalan TANPA shell (dev).
-```
+### Sesi dan agenda harian
 
-### Aturan migrasi IPC per-domain (mengikat)
+`agent-shell/src/daily.rs` menerima IPC dari jendela lokal utama dan Pet.
+Hanya jendela utama menulis sesi Companion melalui `companion_session`.
+`begin` mengembalikan snapshot dan menaikkan generasi. `finish` atau
+`cancel` harus cocok dengan permintaan aktif. `clear` menaikkan epoch.
+Ringkasan dan hasil Worker memakai `summary` dan `report`. Tidak ada
+endpoint HTTP untuk membaca transkrip sesi.
 
-Setiap domain yang pindah HTTP → IPC WAJIB sekaligus:
-1. Command di `agent-shell/src/main.rs` = selubung tipis atas fungsi
-   `live2d_core` (JANGAN duplikat logika; handler HTTP tetap memakai fungsi
-   yang sama — itu adapter eksternalnya).
-2. Helper bernama di `src/client/transport/` (modeGet/modeSet/…) — JANGAN
-   `invoke` mentah di call-site (satu titik cabut jembatan).
-3. Call-site lama dialihkan ke helper; guard/test menyertakan domain itu.
-4. Jembatan HTTP sementara (fallback + console.warn) dicabut per-domain
-   setelah migrasi terbukti di build nyata — bukan sekaligus di akhir.
-5. Render loop / per-frame TIDAK PERNAH lewat IPC (invarian tetap).
+`agenda_command` menjalankan transaksi di luar thread render. Skema
+SQLite v1 ada di [agenda.rs](../core/src/agenda.rs). Revisi mencegah
+penimpaan perubahan dari jendela lain. Penyelesaian memakai ID operasi.
+Impor menyimpan ID lama agar pengulangan tidak menghidupkan kembali
+entri yang sudah dihapus. Ekspor JSON membawa entri, tanpa tabel
+penyelesaian dan ID impor. Penjadwal core aktif selama aplikasi hidup.
 
-### Frame Loop Rule (KRITIS)
+`companion_settings` membaca konfigurasi tersamarkan, menyimpan preferensi
+`companion`, mengelola memori, dan memeriksa kategori proses terdepan
+di Windows bila diizinkan. Aktivitas tidak ditulis ke disk atau ke prompt.
 
-Rust hanya mengeluarkan **directive semantik** ("emotion: happy, gaze {x,y},
-motion: idle"). Frontend yang menerjemahkan ke animasi/parameter/blend/render,
-seluruhnya lokal. Tidak pernah `setAngleX()`/`setParameter()` lewat IPC.
+Operasi `memory` meneruskan `request.op` (`list`, `add`, `edit`, `forget`)
+ke `companion_memory::manage`. Browser dev memakai `GET /api/companion/memory?review=1`
+atau `POST /api/companion/memory`. Editor mengirim `previous` untuk menolak
+perubahan atas teks yang sudah diganti. `source: user` melindungi tulisan
+pengguna dari ekstraksi otomatis, `origin` menandai tulisan manual atau
+koreksi atas hasil percakapan. Perubahan memori memberi tahu jendela lain
+melalui penanda revisi tanpa isi memori. Pembacaan untuk peninjauan
+tidak menambah skor akses.
 
-```
-LLM → Agent/Decision (Rust) → Companion Directive → HTTP loopback → Frontend
-    → CompanionPolicy → MotionRuntime → ParameterArbiter → Live2D → Pixi → WebGL
-```
+### Integrasi desktop
 
----
+Di Windows, `agent-shell/src/desktop.rs` memasang handler pesan pada HWND
+utama. Perubahan waktu dan peristiwa bangun menyegarkan agenda. IPC
+`desktop_control` hanya menerima pemanggil utama. Preferensi baki, notifikasi
+dan pintasan ada di `data/desktop.json`, terpisah dari konfigurasi HTTP.
+Startup memakai nilai Lumimi pada Run milik pengguna Windows. Lokasi exe
+diperiksa sebelum membatalkan startup agar instalasi lain tetap utuh.
+Jendela `capture` memuat `capture.html` dan entry i18n. Jalur agenda
+jendela ini hanya menerima penyimpanan entri baru dengan revisi nol.
 
-## 4. Kondisi awal — SEJARAH (2026-09-29)
+Operasi `models` dan `probe` di `companion_settings` tersedia bagi
+jendela utama. Keduanya memakai `core/src/local_ai.rs` dengan kebijakan
+loopback yang sama seperti Chat. Probe menguji respons streaming dan
+permintaan tool fiktif tanpa menjalankan tool. Nama dan konteks model
+berasal dari daftar yang dilaporkan server bila ada. Deteksi RAM tersedia
+di desktop. Rekomendasi ukuran model merupakan perkiraan awal.
 
-Bagian ini mendeskripsikan kondisi pra-migrasi (0 command IPC, server Bun,
-port sidecar 8330, ±60 situs fetch). Diarsipkan; riwayat lengkap ada di git.
-Yang masih berlaku sebagai fakta arsitektur kini: klien HTTP mandiri
-(`vtuber.html`, `pet.html`, `src/cli/agent.ts`) + kopling motion-dsl TS↔Rust
-yang wajib sepadan + choke point path data — semuanya diringkas di §5 dan
-peta kode `AGENTS.md`.
+## 4. API Management dan model AI
 
----
+Kebijakan `companion.ai` disaring di `llm::companion_order` sebelum fallback.
+Default `configured` mempertahankan perilaku koneksi lama. `agenda`
+menghasilkan nol kandidat. `local` hanya menerima `localId` aktif dengan
+provider `openai-compatible` dan IP loopback literal. Klien ini menolak
+redirect dan melewati proxy. Layanan lokal tetap dikelola pengguna.
+Pembatasan berlaku pada percakapan, intent, ringkasan, ekstraksi,
+director dan perilaku Companion. STT, TTS, Worker dan konfigurasi siaran
+dikelola terpisah. Uji koneksi eksplisit mencatat waktu dan hasil uji.
+Streaming tidak berpindah koneksi sesudah delta pertama.
 
-## 5. Kontrak yang WAJIB utuh lintas migrasi (invarian)
 
-Setiap stage harus mempertahankan semuanya; kalau berubah, itu regresi.
+[`core/src/llm.rs`](../core/src/llm.rs) menentukan urutan kandidat per role.
+`order_for_role` mengambil koneksi `enabled: true` dengan role eksplisit
+lebih dahulu, lalu koneksi enabled dengan daftar role kosong (wildcard).
+Konfigurasi lama tanpa field `enabled` dimigrasikan saat dibaca. Tab **Percakapan**
+menampilkan kandidat dan cooldown dari `GET /api/llm/routing`, dan
+menyimpan perubahan lewat `POST /api/config`.
 
-- **Format file data byte-compatible:** `data/config.json` (atomic tmp+rename,
-  merge per-id koneksi, `runtimeOverrides`, apiKey plaintext di disk & di-MASK
-  ke antarmuka dengan placeholder `MASUKKAN…` / `••••`),
-  `data/assistant-sessions.json` (`{active, sessions:[{id,name,workDir,ts,
-  messages}]}`, cap 20×60), `.agent-memory/memory.json` (di akar app, cap
-  100×1200 char), cache `data/sheets/*` (stamp `scannerVersion`).
-- **Replay ber-kursor:** events assistant & vtuber bisa diminta `since=0` untuk
-  replay dari ring buffer (assistant bus 120 event ber-seq). Migrasi
-  polling→push WAJIB hybrid: replay awal via kursor + push live.
-- **Kosakata event stream panel** persis: `delta / tool_call / tool_result /
-  approval / speak / done{ok,reply,error,parked,taskId,position,paused}` +
-  semantik fallback `decideFallback` dua-kasus (`src/client/agent/panel/
-  stream.ts`).
-- **Model-Agnostic** (docs/MODEL-AGNOSTIC-RULES.md): TIDAK ADA id param
-  bernomor / nama model / range spesifik di Rust core; makna param hanya lewat
-  role space. Logika penyimpulan harus tetap benar setelah semua nama diganti.
-- **Sistem sheet** (docs/SHEET-SYSTEM.md): `user > ai` mutlak; `paramGroups` ≠
-  `presets`; angka hanya dari engine.
-- **Mode** (docs/MODES.md): satu mode aktif; teardown dulu saat pindah mode.
-- **Motion** (docs/MOTION-SYSTEM-SPEC.md): LLM hanya memilih id semantik; sanitize
-  satu pintu; runtime satu pemutar. **Frame loop tidak lewat IPC.**
-- **Keamanan/privasi** (AGENTS.md §5): loopback default; body cap; guard
-  traversal; frame webcam tak pernah keluar; audio mic default loopback lokal,
-  cloud hanya bila user pilih sadar.
-- **Guard legacy** ikut di-update di commit yang sama saat kontrak berubah
-  (guard menguji kode asli via `vm` — bukan salinan).
+Jika daftar kandidat role kosong, `llm::request_order` memakai koneksi
+enabled dan mendahulukan `activeId` bila masih aktif. Ini berlaku pada
+routing biasa. Untuk Chat, tab Percakapan menyertakan fallback dan pembatasan
+`companion.ai`. Role lain menampilkan kandidat role sebelum fallback.
+Jalur biasa dan streaming melewati koneksi dalam masa cooldown.
+Chat dengan beberapa kandidat mengistirahatkan koneksi 30 detik sesudah
+gangguan transport, 408 atau 5xx yang bertahan setelah retry sebelum teks
+pertama. Koneksi bisa dipilih kembali setelah jeda saat ada permintaan baru.
+Jalur streaming berhenti beralih provider setelah delta pertama atau
+pembatalan. EOF tanpa penanda akhir saat menerima SSE dianggap terputus.
 
----
+Stream chat berakhir dengan event `done`. Saat gagal, `ok: false` disertai
+`error`, `status` dari kegagalan terakhir (null bila tak ada percobaan), dan
+`noConnection` jika tidak ada kandidat yang diizinkan. Chat memakai status itu
+untuk menawarkan pengaturan atau pengiriman ulang. Percobaan ulang memakai
+giliran pengguna yang sama. Pesan kesalahan tidak masuk memori.
 
-## 6. Roadmap bertahap
+Role yang dikenal adalah `chat`, `motion`, `sheet`, `assistant`,
+`motion-vision`, `behavior`, `memory`, dan `moderation`. Vision motion
+hanya memakai koneksi enabled yang ditandai `motion-vision` eksplisit.
+Jalur `behavior` memerlukan role eksplisit untuk membuka gate keputusan
+remote. SystemOne yang cocok didahulukan dalam mode koneksi biasa. Lihat
+[alur moderasi VTuber](MODES.md#ai-vtuber) untuk gate role `moderation`.
 
-> **CATATAN satu-exe (2026-09-22):** roadmap Stage 0–5 di bawah adalah SEJARAH
-> eksekusi. Kondisi akhir MELAMPAUI rencana: bukan "dua proses sementara" —
-> server Rust hidup **in-process di dalam `Lumimi.exe`** (satu proses OS).
-> `bun run dev/start` = `cargo run -p live2d-core` (dev via browser), produk =
-> `Lumimi.exe`. Jangan memulai stage "pindah rute / sidecar / IPC" baru.
-> Sisa pekerjaan adalah stabilisasi + packaging, bukan migrasi.
+## 5. Kontrak data, event dan privasi
 
-Aturan: **tiap stage meninggalkan aplikasi tetap fungsional + gate hijau**
-(`bun run build` + `bunx tsc --noEmit` + `bun run test` + `cargo test` untuk
-crate yang tersentuh). Tiap stage punya definisi "selesai" sendiri dan boleh
-berhenti aman di situ.
+- Pertahankan kompatibilitas format `data/config.json`,
+  `data/assistant-sessions.json` (maksimal 20 sesi, 60 pesan per sesi),
+  `.agent-memory/memory.json`, serta cache `data/sheets/` dengan stamp
+  scanner. `GET /api/config` menyajikan proyeksi dengan API key tersamar.
+- Mesin TTS bersifat global. Nada, kecepatan dan bahasa tersimpan di sheet
+  karakter. Katalog, uji suara dan penyimpanan hanya memakai ulang kunci
+  untuk pasangan penyedia dan alamat yang sama. UI mengirim kunci draf
+  katalog di header `X-TTS-API-Key`. `POST /api/tts/test` menerima `sample`
+  hingga 240 byte dan memakai kalimat bawaan jika kosong atau terlalu panjang.
+- Batas `POST /api/sheet` sebesar 6 MiB menampung gambar latar hingga 3 MiB
+  (4 MiB dalam base64) beserta parameter, catatan, dan preset.
+- Jaga kursor replay Assistant dan VTuber. Assistant memakai bus berurutan
+  dengan ring buffer 120 event, di samping SSE untuk hasil ask dan approve.
+  Rincian alur panel ada di [MODES.md](MODES.md#panel-assistant).
+- Pertahankan [aturan model-agnostic](MODEL-AGNOSTIC-RULES.md), [prioritas data
+  user pada sheet](SHEET-SYSTEM.md), dan [validasi motion](MOTION-SYSTEM-SPEC.md)
+  di semua adapter. Perbarui guard yang mengekstrak kode asli ketika kontraknya
+  berubah.
+- Axum bind ke `127.0.0.1` secara default. Adapter HTTP memakai CORS permisif
+  untuk WebView dan klien eksternal. `HOST` dapat mengubah alamat bind.
+  Tetap jaga batas body per endpoint, pemeriksaan path dan larangan penyajian
+  file konfigurasi mentah.
+- Inferensi webcam berlangsung di perangkat. Audio mic boleh diproses oleh
+  core lokal atau oleh STT di browser. Pengiriman audio ke provider cloud
+  hanya berjalan bila user memilih provider tersebut. Detail per permukaan
+  ada di [MODES.md](MODES.md) dan [Troubleshooting](TROUBLESHOOTING.md).
+- Chat dan Pet memberi `POST /api/stt` header `X-STT-Route`: `local` atau
+  `openai:` diikuti alamat konfigurasi dalam bentuk `encodeURIComponent`.
+  Sebelum meneruskan WAV ke penyedia, core memeriksa kecocokan tujuan dan
+  mengambil kunci dari pembacaan konfigurasi yang sama. Perubahan dari
+  lokal ke cloud atau antaralamat menghasilkan HTTP 409. Klien eksternal
+  lama tanpa header masih mengikuti konfigurasi server.
 
-> **REVISI transport (2026-09-22, demi single-exe).** Mekanisme pengganti server
-> Bun bukan Tauri IPC melainkan **server HTTP Rust in-process (axum) di dalam
-> Tauri**. Jadi Stage 2–4 "pindah ke Rust" = **port rute Bun → handler axum**
-> (bukan command IPC), wire tetap HTTP loopback → frontend tak perlu ditulis
-> ulang. Stage 5 (frontendDist embed + buang exe Bun) = titik di mana produk
-> jadi **satu `Lumimi.exe`**. Tiap rute yang sudah diport dilayani server
-> Rust; selama transisi, rute yang belum diport masih oleh Bun (dua proses
-> SEMENTARA di dev) — single-exe tercapai saat SEMUA rute pindah + frontendDist.
-> `src/client/transport/` yang sudah ada tetap seam-nya; ia cukup diarahkan ke
-> server in-process (default sekarang: HTTP loopback, tak berubah).
+## Riwayat migrasi
 
-### Stage 0–5 — SELESAI SEMUA (2026-09-29)
-
-Roadmap migrasi tereksekusi penuh; kondisi akhir melampaui rencana (satu
-proses, §2). Detail tiap stage dihapus; riwayat lengkap ada di git. Jangan
-memulai stage migrasi baru dari bagian ini — sisa pekerjaan = stabilisasi +
-packaging.
-
-Aturan yang TETAP BERLAKU dari roadmap: **tiap perubahan meninggalkan
-aplikasi fungsional + gate hijau** (`bun run build` + `bunx tsc --noEmit` +
-`bun run test` + `cargo test` untuk crate yang tersentuh).
-
----
-
-## 6b. TEMUAN IPC (spike Stage 1 — mengubah urutan migrasi)
-
-Diverifikasi headless (server + jendela Tauri nyata + diagnostik):
-
-- `window.__TAURI__.core.invoke` ADA, command `app_info` ter-registrasi
-  (`generate_handler!`), tapi invoke **ditolak**: `"app_info not allowed.
-  Plugin not found"`.
-- Akar masalah (dibaca dari `tauri-2.11.6/src/ipc/authority.rs::resolve_access`):
-  otorisasi command difilter `origin.matches(&cmd.context)`. Shell memuat
-  frontend via `WebviewUrl::External("http://127.0.0.1:8310")` → origin
-  **Remote**. Command app default konteksnya **Local**, dan capability yang
-  cuma berisi permission `core:*` tidak memberi command app ke origin remote.
-  Menambah `remote.urls` ke capability pun tak menolong: command app **tidak
-  punya identifier permission** (dicek: tak ada di `gen/schemas`), jadi tak bisa
-  didaftarkan sebagai permission bercakupan-remote.
-
-**Konsekuensi (load-bearing):** selama frontend disajikan oleh server HTTP
-(origin remote), **Tauri IPC untuk command app tidak bisa dipakai.** Ini
-membalik urutan rencana: **frontend harus disajikan LOKAL oleh Tauri**
-(`frontendDist` → origin `tauri://`/`http://tauri.localhost`) SEBELUM IPC-first
-bisa jalan. Artinya "packaging frontendDist" (dulu Stage 5) menjadi
-**prasyarat Stage 1**, bukan langkah akhir.
-
-**Dampak ke arsitektur "shell load External URL":** model saat ini (shell =
-`WebviewUrl::External` ke server Bun) harus berubah jadi Tauri menyajikan aset
-frontend lokal, dan server HTTP turun peran jadi *compat adapter* (untuk CLI
-agent + OBS overlay + akses HP) — persis niat "HTTP = kompatibilitas opsional",
-tapi transisinya harus lebih awal.
-
-**Yang SUDAH terbukti jalan:** frontend penuh (Live2D + Pixi + TTS/STT) berjalan
-mulus di dalam jendela Tauri via HTTP (origin remote) — "model muncul, suara
-keluar". Jadi HttpTransport (mode kompatibilitas) valid; hanya jalur IPC yang
-menuntut origin lokal.
-
-**Keputusan (histori):** revisi "satu-jalur HTTP" 2026-09-22 sempat menghapus
-Tauri IPC untuk API. **Keputusan itu SUDAH DISUSUL** oleh revisi berikutnya
-(header dokumen §atas + §2b): produk kembali memakai `frontendDist` (aset
-ter-embed, `WebviewUrl::App` → origin lokal) **dan** IPC per-domain.
-
-**Kondisi NYATA sekarang** (terverifikasi di kode):
-- `agent-shell/tauri.conf.json` → `frontendDist: "../static"`, `withGlobalTauri: true`.
-- `agent-shell/src/main.rs` → `invoke_handler` dengan 6 command:
-  `core_version`, `server_port`, `pet_model`, `get_mode`, `set_mode`,
-  `import_model_dialog` (dialog folder native rfd + salin folder oleh core —
-  import model tanpa upload base64 lewat WebView).
-- `src/client/transport/index.ts` → helper IPC per-domain (`initLoopback` via
-  `server_port`, `modeGet`/`modeSet` via `get_mode`/`set_mode`, `coreVersion`,
-  `modelImportDialog`), dengan HTTP loopback sebagai jembatan transisi +
-  adapter eksternal (CLI/OBS/dev). **Jaminan koneksi exe + handshake
-  (2026-10-05):** port loopback tidak pernah diasumsikan — IPC `server_port`
-  + `server_token` dulu, lalu port DIVERIFIKASI lewat handshake `/api/version`
-  (`core_version` ada DAN `instance` == token instalasi dari
-  `live2d_core::instance_token`, deterministik per root app); bila gagal →
-  probe 8310..8399 dengan syarat token cocok — rentang WAJIB sinkron dengan
-  kandidat `pick_port` di shell. Server asing ATAU instalasi Lumimi lain
-  (portabel lama vs installer, dev vs exe) tidak pernah ditempeli meski
-  menjawab di port yang sama; dobel-klik kedua pada instalasi yang sama tetap
-  bisa attach (token sama). Kegagalan resolve tidak di-cache (boleh dicoba
-  ulang); `apiFetch` embedded yang kena kegagalan koneksi re-resolve port
-  sekali lalu mengulang request bila basis berganti (self-heal untuk kasus
-  historis "browser bisa, exe engga" saat server tergeser dari 8310).
-  `pet.html` memakai handshake yang sama (cermin mandiri — halaman itu tidak
-  memuat bundle.js). Dev/browser tidak tersentuh (same-origin by
-  construction).
-
-Jadi jalur internal = IPC per-domain (domain yang sudah migrasi) + HTTP loopback
-untuk sisanya; frontend TIDAK di-serve via `WebviewUrl::External`. §6b tinggal
-sebagai catatan sejarah temuan teknis (blokir-origin IPC pada origin remote).
-
-## 7. Risiko — SELESAI (2026-09-29)
-
-Tabel risiko migrasi dihapus; mitigasinya sudah jadi arsitektur final di
-atas. Riwayat lengkap ada di git. Risiko operasional yang masih hidup
-tinggal di `TROUBLESHOOTING.md`.
-
----
-
-## 8. Definisi sukses
-
-```
-Development : Bun + Tauri + Rust + TypeScript  → jalan normal
-Production  : Lumimi.exe                      → pengalaman lengkap, 1 exe
-Internal    : Rust = core/backend/native
-              TypeScript = UI + Live2D + Pixi + presentation
-              LLM = layanan eksternal yang bisa diganti
-```
-
-Dan rantai ini tetap bersih & terpisah:
-
-```
-LLM → Agent/Decision → Semantic Directive → HTTP loopback → Frontend
-    → MotionRuntime → ParameterArbiter → Live2D → PixiJS 8 → WebGL
-```
-
-Proyek **bukan** menjadi "renderer Rust". Proyek menjadi *aplikasi desktop
-Tauri yang core native-nya Rust, lapisan presentasi/render-nya tetap TypeScript
-+ PixiJS 8 + Live2D, dan LLM-nya layanan eksternal yang bisa diganti* — satu
-exe utama dari sisi user, fleksibel di provider LLM, dengan render Live2D
-real-time yang sepenuhnya lokal di frontend.
+Backend Bun dan sidecar inferensi sudah dipensiunkan. Saat spike, penggunaan
+`WebviewUrl::External` untuk halaman HTTP menyebabkan command aplikasi IPC
+ditolak karena origin remote. Itulah alasan shell memakai `frontendDist`
+dan `WebviewUrl::App`. Roadmap migrasi lama tersedia di riwayat Git.

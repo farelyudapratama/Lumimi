@@ -1,6 +1,6 @@
 [package]
 name = "lumimi"
-version = "0.1.2"
+version = "0.1.3"
 description = "Lumimi — satu exe satu proses: shell Tauri (WebView2) + server Rust in-process"
 edition = "2021"
 rust-version = "1.77"
@@ -25,6 +25,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "fs", "ma
 # Dialog folder NATIVE Windows untuk import model (command import_model_dialog)
 # — menyalin folder langsung di disk, tanpa upload base64 lewat WebView.
 rfd = "0.15"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation"] }
 
 [features]
 default = []

@@ -329,11 +329,17 @@ pub async fn unbind_session() {
     r.history.clear();
 }
 
-/// Mulai/attach runtime ke workDir. Bus di-reset (sesi baru). `model` +
+/// Mulai/attach runtime ke workDir. Bus di-reset hanya saat slot bebas. `model` +
 /// `role_map` opsional: konteks untuk tool motion (motion_*).
 pub async fn start(work_dir: &str, model: &str, role_map: Value) -> Value {
-    bus::reset();
     let mut r = rt().lock().await;
+    // Membuka Workbench dari Chat/CLI hanya mengikuti pekerjaan yang ada.
+    // Pemeriksaan dan perubahan slot wajib berada di bawah lock yang sama.
+    if r.busy || r.paused || !r.approvals.is_empty() {
+        return json!({ "ok": true, "attached": true, "workDir": r.work_dir,
+            "model": r.model, "sessionId": r.session_id });
+    }
+    bus::reset();
     r.running = true;
     r.busy = false;
     let _ = r.cancel_tx.send(false);
@@ -2193,6 +2199,31 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn membuka_panel_tidak_melepas_slot_atau_izin() {
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
+        stop().await;
+        start("awal", "lama", Value::Null).await;
+        for paused in [false, true] {
+            {
+                let mut r = rt().lock().await;
+                r.busy = true;
+                r.paused = paused;
+                r.active_task = Some(json!({ "taskId": "t_1" }));
+                if paused {
+                    r.approvals.push(json!({ "id": "ap_1", "tool": "write_file", "args": {} }));
+                }
+            }
+            let before = status().await;
+            let result = start("lain", "baru", Value::Null).await;
+            assert_eq!(result["attached"], true);
+            assert_eq!(result["model"], "lama");
+            assert_eq!(status().await, before);
+            assert_eq!(rt().lock().await.paused, paused);
+        }
+        stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn modify_saat_pause_menjalankan_pengganti() {
         // modify saat tugas menggantung di approval: kartu dibuang, slot lepas,
         // tugas pengganti berjalan (dulu: pengganti menunggu 60 detik lalu
@@ -2272,6 +2303,8 @@ mod tests {
 
     #[tokio::test]
     async fn budget_llm_per_tugas_habis() {
+        // start/ask di tes lain juga mereset penghitung runtime global ini.
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
         rt().lock().await.llm_calls = 0;
         for _ in 0..MAX_LLM_CALLS_PER_TASK {
             assert!(spend_llm_call().await);

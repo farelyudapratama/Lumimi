@@ -1,0 +1,47 @@
+#mic-panel, #mic-panel * { box-sizing: border-box; }
+#mic-panel[hidden], #mic-panel [hidden], #mic-status:empty, #mic-route:empty { display: none !important; }
+#mic-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  overflow: auto;
+  padding: 14px;
+  background: #2f2621;
+  border: 1px solid #927c6b;
+  color: #f7f0e8;
+  border-radius: 16px;
+  box-shadow: 0 3px 10px #0005;
+  font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+#mic-panel label, #mic-panel .mic-reading, .mic-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  flex-wrap: wrap;
+}
+#mic-panel .mic-auto { cursor: pointer; flex-wrap: nowrap; }
+#mic-auto { width: 16px; height: 16px; flex: none; accent-color: #ffa94d; margin: 0; }
+#mic-panel select, #mic-panel button {
+  border: 1px solid #927c6b;
+  border-radius: 9px;
+  background: #241c18;
+  color: #f7f0e8;
+  cursor: pointer;
+  font: inherit;
+  padding: 7px 10px;
+  min-height: 36px;
+}
+#mic-panel select { flex: 1 1 135px; min-width: 0; max-width: 100%; }
+#mic-panel button:hover { background: #3d322b; }
+#mic-panel #mic-start { background: #ffa94d; color: #2a1a0a; font-weight: 600; border-color: transparent; }
+#mic-panel #mic-start:hover { background: #ffc078; }
+#mic-panel :focus-visible { outline: 2px solid #ffb366; outline-offset: 2px; }
+#mic-route { color: #c3b4a6; }
+#mic-panel meter { flex: 1; height: 18px; min-width: 70px; }
+#mic-panel meter::-webkit-meter-optimum-value { background: #ffa94d; }
+.mic-reading { font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) {
+  #mic-panel button, #mic-panel select, #pet-ui .btn { min-height: 44px; }
+}

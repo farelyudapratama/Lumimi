@@ -16,6 +16,9 @@
  *
  * Gaze + sway + swing = rAF lokal, TANPA IPC per-frame (aturan arsitektur).
  */
+import { ambientStyle, connectPeer, greetingBlock, maySuggest, micActive, postPeer, voiceStyle } from "../agent/daily-session";
+import { listenOptions, options } from "../transport/daily";
+import { handleAgenda, watchAgenda } from "../shell/agenda";
 import { transport } from "../transport";
 import { createSenses } from "./senses";
 import { expandAABB, physicalToClient, type AABB } from "./hit";
@@ -27,6 +30,7 @@ import {
   IDLE_ACTIONS,
   IDLE_EMOTIONS,
   createDozeGovernor,
+  idleFrameLimit,
   localDecision,
   requestDecision,
   type DecideRequest,
@@ -37,12 +41,11 @@ import { AudioLipSync } from "../speech/lip-sync";
 import {
   chatReply,
   directorSegments,
-  sttText,
   ttsBlob,
   type ChatTurn,
   type DirectorCapabilities,
 } from "./chat";
-import { createRecorder, type Recorder } from "./voice";
+import { mountMicrophone } from "../speech/microphone";
 
 /** Sistem prompt percakapan pet (lebih longgar dari komentar proaktif). */
 const PET_CHAT_SYSTEM =
@@ -71,8 +74,9 @@ const bubbleEl = el("bubble") as HTMLElement | null;
 const bubbleText = el("bubble-text") as HTMLElement | null;
 
 let bubbleTimer = 0;
-function bubble(text: string, ms = 3500): void {
+function bubble(text: string, ms = 3500, reason = ""): void {
   if (!bubbleEl || !bubbleText) return;
+  el("bubble-reason")!.textContent = reason;
   bubbleText.textContent = text;
   bubbleEl.style.display = "block";
   window.clearTimeout(bubbleTimer);
@@ -93,6 +97,8 @@ const state = {
   lastPhysT: 0,
   lastPhysVx: null as number | null,
   lastReaction: "",
+  lastMotion: "",
+  lastExpression: "",
   /** Posisi fisik kursor saat grab mulai (acuan pindah jendela). */
   dragPhys: null as { x: number; y: number } | null,
   /** Native stream hidup? (fallback DOM bila tidak). */
@@ -106,7 +112,6 @@ const state = {
   nextDecideAt: 0,
   lateNightShown: "",
   // ── fase 3: suara ──
-  recorder: null as Recorder | null,
   speaking: false,
   history: [] as ChatTurn[],
   /** Audio aktif + lip-sync (untuk provider mulut framework). */
@@ -191,18 +196,19 @@ function reactTo(verb: string): void {
   const m = state.model;
   if (!m) return;
   const verbs = REACTION_VERBS[verb] ?? [verb];
-  let group: string | null = null;
-  for (const v of verbs) {
-    group = resolveMotionForVerb(m.internalModel?.motionManager?.definitions, v);
-    if (group) break;
+  // Variasikan hanya pilihan yang benar-benar tersedia untuk reaksi ini.
+  const groups = verbs.map(v => resolveMotionForVerb(m.internalModel?.motionManager?.definitions, v));
+  const group = groups.find(g => g && g !== state.lastMotion) ?? groups.find(Boolean);
+  if (group) {
+    state.lastMotion = group;
+    m.motion(group, -1, 2);
   }
-  if (group) m.motion(group, -1, 2);
-  let expr: string | null = null;
-  for (const v of verbs) {
-    expr = resolveExpressionForVerb(m.expressions, v);
-    if (expr) break;
+  const expressions = verbs.map(v => resolveExpressionForVerb(m.expressions, v));
+  const expr = expressions.find(e => e && e !== state.lastExpression) ?? expressions.find(Boolean);
+  if (expr) {
+    state.lastExpression = expr;
+    void m.expression(expr);
   }
-  if (expr) void m.expression(expr);
   const key = `pet.touch.${verb}`;
   const line = pickLine([t(key)], state.lastReaction);
   if (line && line !== key) {
@@ -277,8 +283,10 @@ function handleTouchEvents(events: TouchEvent[], phys: { x: number; y: number } 
 // ── Jalur sampel utama ───────────────────────────────────────────────────
 function onSample(x: number, y: number, down: boolean, tNow: number, phys: { x: number; y: number } | null): void {
   senses.feed({ x, y, down, t: tNow });
-  punch.feed(x, y);
-  const events = touch.feed(x, y, down, tNow);
+  const controls = document.elementFromPoint(x, y)?.closest("#pet-ui, #mic-panel");
+  if (controls) punch.openInput();
+  else punch.feed(x, y);
+  const events = touch.feed(x, y, down && (touch.isGrabbing() || (!controls && insideModel(x, y))), tNow);
   if (events.length) handleTouchEvents(events, phys);
 }
 
@@ -327,8 +335,22 @@ function listenDomPointer(): void {
 // ── Loop frame: sway + swing (SEMUA lokal — tak ada IPC per-frame) ───────
 function startFrameLoop(): void {
   let last = performance.now();
+  const ticker = w.__live2dView?.view?.pixiApp?.ticker;
+  const originalLimit = ticker?.maxFPS ?? 0;
+  let limit = 0;
   const tick = (): void => {
     const now = performance.now();
+    const idle = now - Math.max(senses.lastSampleMs() ?? 0, state.lastTouchT);
+    const cap = idleFrameLimit(idle, state.doze === "doze", state.speaking || waiting ||
+      touch.isGrabbing() || micActive());
+    if (limit !== cap) {
+      limit = cap;
+      if (ticker) ticker.maxFPS = cap ? Math.min(originalLimit || cap, cap) : originalLimit;
+    }
+    if (cap && now - last < 1000 / cap - 1) {
+      requestAnimationFrame(tick);
+      return;
+    }
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     const m = state.model;
@@ -401,12 +423,19 @@ async function boot(): Promise<void> {
   if (status) status.textContent = t("petWindow.loadingModel");
   let path = await petModelArg();
   if (!path) {
+    const selection = "lumimi.pet.model." + transport.httpBase();
+    window.addEventListener("storage", e => {
+      if (e.key !== selection) return;
+      if (e.newValue) location.reload();
+      else void closePet();
+    });
     try {
       const d = await transport.getJson<{ models?: string[] }>("/api/models");
-      const first = (d.models || [])[0];
-      if (first) {
+      const selected = localStorage.getItem(selection) || localStorage.getItem("live2d_last_model");
+      const name = selected && d.models?.includes(selected) ? selected : d.models?.[0];
+      if (name) {
         const dp = await transport.getJson<{ path?: string }>(
-          "/api/model/path?name=" + encodeURIComponent(first),
+          "/api/model/path?name=" + encodeURIComponent(name),
         );
         path = dp.path ?? null;
       }
@@ -426,7 +455,7 @@ async function boot(): Promise<void> {
   m.scale.set(s);
   m.x = (window.innerWidth - natW * s) / 2;
   m.y = (window.innerHeight - natH * s) / 2 - window.innerHeight * 0.03;
-  if (status) status.textContent = t("petWindow.active");
+  if (status) status.hidden = true;
   // Role writer (doze/mata) — baca param + rentang MILIK model (role space).
   try {
     state.roleWriter = buildRoleWriter(
@@ -479,27 +508,86 @@ function busyNow(): boolean {
     performance.now() - state.lastTouchT < 5000 || // baru saja digodain
     state.doze === "doze" ||
     state.speaking ||
-    (state.recorder?.isOn() ?? false)
+    micActive()
   );
 }
 
-// ── fase 3: bicara (TTS + lip-sync) & dengar (press-to-talk) ────────────
 function lipsyncProvider(): number | null {
   const a = state.ttsAudio;
   if (a && state.lip && !a.paused && !a.ended) return state.lip.sample();
   return null;
 }
 
-/** Mainkan satu segmen: bubble caption + TTS + mulut. Resolve saat selesai. */
+let voiceGeneration = 0;
+let pendingId = "";
+let waiting = false;
+let acknowledge: (() => void) | undefined;
+let releaseAudio: (() => void) | undefined;
+function interruptVoice() {
+  voiceGeneration++;
+  state.ttsAudio?.pause();
+  el("b-stop")!.hidden = true;
+  el("b-wave")!.hidden = false;
+  releaseAudio?.();
+  releaseAudio = undefined;
+  state.speaking = false;
+  postPeer("petSpeaking", pendingId, "off");
+}
+
+function resetVoice() {
+  if (pendingId && waiting) postPeer("cancel", pendingId);
+  interruptVoice();
+  waiting = false;
+  pendingId = "";
+  if (bubbleEl) bubbleEl.style.display = "none";
+}
+
+const channelReady = connectPeer(msg => {
+  if (msg.type === "mic" || msg.type === "resetVoice") {
+    if (msg.type === "resetVoice") microphone.cancel();
+    resetVoice();
+    return;
+  }
+  if (msg.type === "interrupt") {
+    if (msg.id) microphone.cancel();
+    interruptVoice();
+    if (pendingId !== msg.id) {pendingId = ""; waiting = false;}
+  }
+  if (!pendingId || msg.id !== pendingId) return;
+  if (msg.type === "ack") acknowledge?.();
+  if (msg.type === "error" || msg.type === "reply") waiting = false;
+  if (msg.type === "error") {
+    bubble(msg.text || t("pet.voice.fail"), 7000);
+    pendingId = "";
+  }
+  if (msg.type === "reply" && msg.text) {
+    interruptVoice();
+    const gen = voiceGeneration;
+    bubble(msg.text, 8500);
+    if (!state.model) return;
+    void directorSegments(transport.postJson.bind(transport), msg.text, directorCaps()).then(segs => {
+      if (gen === voiceGeneration && pendingId === msg.id) void speakSegments(segs);
+    });
+  }
+});
+window.addEventListener("pagehide", () => {
+  if (pendingId) postPeer("cancel", pendingId);
+  interruptVoice();
+});
+window.addEventListener("daily:pick", event => postPeer("pick", "", JSON.stringify((event as CustomEvent).detail)));
+const settingsReady = listenOptions();
+
 function speakSegment(seg: { text: string; actions: { motion?: string | null } }): Promise<void> {
   return new Promise((resolve) => {
     const m = state.model;
     if (!m) return resolve();
+    const gen = voiceGeneration;
+    releaseAudio = resolve;
     bubble(seg.text, Math.max(4000, seg.text.length * 180));
     if (seg.actions.motion) m.motion(seg.actions.motion, -1, 2);
     void (async () => {
       const blob = await ttsBlob(transport.fetch, seg.text);
-      if (!blob) return resolve(); // TTS gagal — caption bubble tetap tampil
+      if (!blob || voiceGeneration !== gen) return resolve(); // TTS gagal — caption bubble tetap tampil
       const audio = state.ttsAudio ?? new Audio();
       if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
       audio.src = URL.createObjectURL(blob);
@@ -515,18 +603,34 @@ function speakSegment(seg: { text: string; actions: { motion?: string | null } }
 }
 
 async function speakSegments(segs: { text: string; actions: { motion?: string | null } }[]): Promise<void> {
+  if (micActive()) return;
+  const gen = voiceGeneration;
+  el("b-stop")!.hidden = false;
+  el("b-wave")!.hidden = true;
+  postPeer("petSpeaking", pendingId, "on");
   state.speaking = true;
   try {
-    for (const s of segs) await speakSegment(s);
+    for (const s of segs) {
+      if (gen !== voiceGeneration) return;
+      await speakSegment(s);
+    }
   } finally {
-    state.speaking = false;
+    if (gen === voiceGeneration) {
+      state.speaking = false;
+      el("b-stop")!.hidden = true;
+      el("b-wave")!.hidden = false;
+      postPeer("petSpeaking", pendingId, "off");
+    }
   }
 }
 
+let memoryRevision = 0;
+window.addEventListener("daily:memory-revised", () => memoryRevision++);
+window.addEventListener("daily:settings", () => { if (options.pauseMemory) memoryRevision++; });
 async function extractMemoryTurn(): Promise<void> {
   // Fail-soft: ekstraksi memori jangka panjang dari giliran ini.
   try {
-    await transport.postJson("/api/companion/memory/extract", { turns: state.history.slice(-6) });
+    await transport.postJson("/api/companion/memory/extract", { turns: state.history.slice(-2) });
   } catch {}
 }
 
@@ -553,59 +657,65 @@ function directorCaps(): DirectorCapabilities {
   };
 }
 
-async function runVoiceTurn(): Promise<void> {
-  const rec = state.recorder;
-  if (!rec || state.speaking) return;
+async function runVoiceTurn(text: string): Promise<void> {
+  const gen = voiceGeneration;
+  const revision = memoryRevision;
+  const remember = !options.pauseMemory;
   bubble(t("pet.voice.think"), 15000);
-  const out = await rec.stop();
-  const text = out ? await sttText(transport.fetch, out.wav) : null;
-  if (!text) {
-    bubble(t("pet.voice.empty"), 3500);
+  const local = await handleAgenda(text);
+  if (gen !== voiceGeneration) return;
+  if (local) {
+    bubble(local, 8500);
     return;
   }
-  state.history.push({ role: "user", content: text });
-  if (state.history.length > 12) state.history = state.history.slice(-12);
+  await Promise.all([settingsReady,channelReady]);
+  if (gen !== voiceGeneration) return;
+  if (options.ai === "agenda") { bubble(t("daily.aiOff"), 6000); return; }
+  const id = pendingId = crypto.randomUUID();
+  const connected = await new Promise<boolean>(resolve => {
+    acknowledge = () => resolve(true);
+    postPeer("ping", id);
+    setTimeout(() => resolve(false), 1200);
+  });
+  if (pendingId !== id) return;
+  acknowledge = undefined;
+  if (connected) {
+    waiting = true;
+    postPeer("input", id, text);
+    return;
+  }
+  pendingId = "";
+  if (transport.isEmbedded()) { bubble(t("pet.voice.fail"), 5000); return; }
+  // Preview Pet mandiri di browser dev, tanpa jendela utama.
   const mem = await memoryContext(text);
-  const system = PET_CHAT_SYSTEM + (mem ? "\n" + mem : "");
-  const reply = await chatReply(transport.fetch, system, state.history.slice(-12), mem);
+  if (gen !== voiceGeneration) return;
+  const system = PET_CHAT_SYSTEM + voiceStyle() + (mem ? "\n" + mem : "");
+  const turns: ChatTurn[] = [...state.history.slice(-11), { role: "user", content: text }];
+  const reply = await chatReply(transport.fetch, system, turns, mem);
+  if (gen !== voiceGeneration) return;
   if (!reply) {
-    state.history.pop(); // giliran gagal — jangan tinggalkan user turn yatim
     bubble(t("pet.voice.fail"), 4000);
     return;
   }
-  state.history.push({ role: "assistant", content: reply });
+  state.history = [...turns, { role: "assistant", content: reply }];
   const segs = await directorSegments(transport.postJson.bind(transport), reply, directorCaps());
+  if (gen !== voiceGeneration) return;
   await speakSegments(segs);
-  void extractMemoryTurn();
+  if (remember && !options.pauseMemory && revision === memoryRevision) void extractMemoryTurn();
 }
 
-function wireVoiceButton(): void {
-  const b = el("b-talk");
-  if (!b) return;
-  const start = async (): Promise<void> => {
-    if (state.speaking || state.doze === "doze") return;
-    if (!state.recorder) state.recorder = createRecorder();
-    try {
-      await state.recorder.start();
-      state.lastTouchT = performance.now();
-      bubble(t("pet.voice.listening"), 30000);
-    } catch {
-      bubble(t("pet.voice.fail"), 4000);
-    }
-  };
-  const stop = (): void => {
-    if (state.recorder?.isOn()) void runVoiceTurn();
-  };
-  // Tahan tombol untuk bicara (press-to-talk); tekan mouse/sentuh sama.
-  b.addEventListener("pointerdown", (e) => { e.preventDefault(); void start(); });
-  b.addEventListener("pointerup", stop);
-  b.addEventListener("pointerleave", stop);
-}
+const microphone = mountMicrophone({
+  interrupt: resetVoice,
+  submit(text) {
+    state.lastTouchT = performance.now();
+    void runVoiceTurn(text).catch(() => bubble(t("pet.voice.fail"), 6000));
+  },
+});
 
 function startBrainLoop(): void {
   setInterval(async () => {
     const m = state.model;
-    if (!m || busyNow()) return;
+    if (!m || busyNow() || document.hidden || waiting) return;
     const now = performance.now();
     if (now < state.nextDecideAt) return;
     const k = senses.state(now);
@@ -620,7 +730,13 @@ function startBrainLoop(): void {
         motions: motions.map((id) => ({ id, description: "" })),
       },
     };
-    let d = await requestDecision(transport.postJson.bind(transport), req);
+    // Jangan tumpuk permintaan bila keputusan lama masih ditunggu.
+    state.nextDecideAt = Infinity;
+    const gen = voiceGeneration;
+    let d = greetingBlock()
+      ? null : await requestDecision(transport.postJson.bind(transport), req).catch(()=>null);
+    state.nextDecideAt = performance.now()+DECIDE_EVERY_MS;
+    if(gen!==voiceGeneration || m!==state.model || busyNow() || document.hidden || waiting)return;
     const usedEngine = !!d;
     if (!d) d = localDecision(state.brainIter++);
     // Terapkan (semua lokal — framework yang mengeksekusi).
@@ -635,7 +751,7 @@ function startBrainLoop(): void {
       // yang men-ease; tanpa SET param mentah).
       applyGaze("glance");
     }
-    state.nextDecideAt = now + (d.holdMs ?? DECIDE_EVERY_MS);
+    state.nextDecideAt = performance.now() + (d.holdMs ?? DECIDE_EVERY_MS);
   }, DECIDE_EVERY_MS);
 }
 
@@ -668,6 +784,7 @@ function startDozeLoop(): void {
 const BUDGET_KEY = "lumimi.pet.proactive.stamps";
 
 function startProactiveLoop(): void {
+  let variation=0;
   const budget = createBudget({
     now: () => Date.now(),
     load: () => {
@@ -692,13 +809,19 @@ function startProactiveLoop(): void {
     if (hour >= 23 || hour < 4) {
       const today = new Date().toDateString();
       if (state.lateNightShown === today) return;
-      state.lateNightShown = today;
       event = "late_night";
     }
+    const mode = await transport.modeGet().catch(() => null);
+    if (!mode || waiting || !await maySuggest("pet", mode.active, busyNow())) return;
+    if (event === "late_night") state.lateNightShown = new Date().toDateString();
+    const reason = t(event === "late_night" ? "greet.night" : "greet.idle");
+    const gen = voiceGeneration;
     budget.record();
-    const line = await fetchProactiveLine(transport.fetch, event);
+    const line = await fetchProactiveLine(transport.fetch, event, ambientStyle(hour, variation++) + voiceStyle());
+    if (!await maySuggest("pet",(await transport.modeGet().catch(()=>null))?.active ?? "",busyNow()) ||
+        gen !== voiceGeneration || busyNow() || waiting) return;
     if (line) {
-      bubble(line, 6000);
+      bubble(line, 6000, reason);
       state.lastReaction = line;
     } else {
       // LLM gagal → sapa kaleng sebagai fallback (degradasi aman).
@@ -709,7 +832,7 @@ function startProactiveLoop(): void {
       const line2 = pickLine(lines, state.lastReaction);
       if (line2) {
         state.lastReaction = line2;
-        bubble(line2);
+        bubble(line2, 6000, reason);
       }
     }
   }, 60_000);
@@ -717,6 +840,8 @@ function startProactiveLoop(): void {
 
 // ── Tombol bar ───────────────────────────────────────────────────────────
 async function closePet(): Promise<void> {
+  microphone.cancel();
+  resetVoice();
   try {
     await transport.postJson("/api/pet/close", {});
   } catch {}
@@ -729,8 +854,7 @@ async function closePet(): Promise<void> {
 
 function wireButtons(): void {
   el("b-wave")?.addEventListener("click", () => reactTo("greet"));
-  // Bicara = press-to-talk (fase 3) — tekan tahan, lepas kirim.
-  wireVoiceButton();
+  el("b-stop")?.addEventListener("click", resetVoice);
   const bThrough = el("b-through");
   bThrough?.addEventListener("click", async () => {
     try {
@@ -742,12 +866,19 @@ function wireButtons(): void {
       paintThrough(state.clickThrough);
     } catch {}
   });
-  if (!transport.isEmbedded() && bThrough) bThrough.hidden = true;
+  if (bThrough) bThrough.hidden = !transport.isEmbedded();
   el("b-close")?.addEventListener("click", () => void closePet());
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") void closePet();
   });
 }
+
+let announced = new Set<string>();
+watchAgenda((_items, due) => {
+  const fresh = due.filter(item => !announced.has(item.id));
+  announced = new Set(due.map(item => item.id));
+  if (fresh.length && localStorage.getItem("lumimi.main.visible")!=="true") bubble(t("agenda.due", { title: fresh.map(item => item.title).join(" · ") }), 12000);
+});
 
 wireButtons();
 void listenNativeCursor();

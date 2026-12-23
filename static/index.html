@@ -12,6 +12,7 @@
        first paint tidak boleh menunggu jaringan. app.css memakai stack
        font sistem. -->
   <link rel="stylesheet" href="css/app.css?v=matte1" />
+  <link rel="stylesheet" href="css/microphone.css" />
   <link rel="stylesheet" href="css/ai-connections.css" />
   <!-- Agent Workbench (mode assistant) — token & komponen ala harness.
        Scope-nya body.agent-mode; mode lain tidak tersentuh. -->
@@ -30,8 +31,8 @@
     <!-- Bar aktivitas ala coding-agent: switcher mode vertikal + tombol rail
          projek. ID mode-switch & tombol data-mode DIPERTAHANKAN — wiring
          mode-runtime.js (setPanel/switchMode) bergantung padanya. -->
-    <nav id="activity" aria-label="Mode">
-      <div class="mode-switch" id="mode-switch" role="tablist">
+    <nav id="activity" aria-label="Pilih mode" data-i18n-aria="top.modeNavAria">
+      <div class="mode-switch" id="mode-switch">
         <button data-mode="chat" class="active" data-i18n-title="top.tabTip.chat"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M7.56739 1.25H16.4326C17.3851 1.24999 18.1456 1.24999 18.7599 1.30018C19.3899 1.35165 19.9318 1.45963 20.4295 1.71322C21.2292 2.12068 21.8793 2.77085 22.2868 3.57054C22.5404 4.06824 22.6484 4.61012 22.6998 5.24013C22.75 5.85439 22.75 6.61493 22.75 7.56737V13.4326C22.75 14.3851 22.75 15.1456 22.6998 15.7599C22.6484 16.3899 22.5404 16.9318 22.2868 17.4295C21.8793 18.2291 21.2292 18.8793 20.4295 19.2868C19.9318 19.5404 19.3899 19.6483 18.7599 19.6998C18.1456 19.75 17.3851 19.75 16.4326 19.75H7.32902C6.99209 19.75 6.92607 19.7534 6.86946 19.7649C6.80417 19.7781 6.74093 19.7999 6.6814 19.8298C6.6298 19.8558 6.57573 19.8938 6.31063 20.1018L3.73345 22.1234C3.54621 22.2703 3.36743 22.4106 3.21281 22.5107C3.06282 22.6078 2.81049 22.7541 2.49299 22.7523C2.114 22.7501 1.75643 22.5762 1.52084 22.2793C1.32348 22.0306 1.28281 21.7418 1.26663 21.5639C1.24995 21.3804 1.24997 21.1532 1.25 20.9152L1.25 7.56738C1.25 6.61494 1.24999 5.85439 1.30018 5.24013C1.35165 4.61012 1.45964 4.06824 1.71323 3.57054C2.12069 2.77085 2.77086 2.12068 3.57054 1.71322C4.06824 1.45963 4.61012 1.35165 5.24014 1.30018C5.8544 1.24999 6.61495 1.24999 7.56739 1.25ZM5.36229 2.79519C4.82503 2.83909 4.50253 2.92184 4.25153 3.04973C3.73409 3.31338 3.31339 3.73408 3.04974 4.25153C2.92185 4.50252 2.83909 4.82503 2.7952 5.36228C2.75059 5.90829 2.75 6.60753 2.75 7.59999V20.8857C2.75 20.9219 2.75002 20.9561 2.75006 20.9883C2.77547 20.9684 2.80237 20.9474 2.83086 20.925L5.38483 18.9216C5.3986 18.9108 5.41225 18.9 5.42579 18.8894C5.62717 18.7312 5.80482 18.5916 6.00792 18.4895C6.1865 18.3998 6.37623 18.3343 6.57211 18.2947C6.7949 18.2496 7.02082 18.2498 7.27692 18.25C7.29415 18.25 7.31151 18.25 7.32902 18.25H16.4C17.3925 18.25 18.0917 18.2494 18.6377 18.2048C19.175 18.1609 19.4975 18.0782 19.7485 17.9503C20.2659 17.6866 20.6866 17.2659 20.9503 16.7485C21.0782 16.4975 21.1609 16.175 21.2048 15.6377C21.2494 15.0917 21.25 14.3925 21.25 13.4V7.6C21.25 6.60753 21.2494 5.90829 21.2048 5.36228C21.1609 4.82503 21.0782 4.50252 20.9503 4.25153C20.6866 3.73408 20.2659 3.31338 19.7485 3.04973C19.4975 2.92184 19.175 2.83909 18.6377 2.79519C18.0917 2.75058 17.3925 2.75 16.4 2.75H7.6C6.60754 2.75 5.90829 2.75058 5.36229 2.79519Z" fill="currentColor"/></svg></button>
         <button data-mode="vtuber" data-i18n-title="top.tabTip.vtuber"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="8.3" r="3.3"/><path d="M4.3 19.6c.9-3.5 3.5-5.4 6.5-5.4s5.6 1.9 6.5 5.4"/><circle cx="19.2" cy="4.6" r="1.4" fill="currentColor" stroke="none"/><path d="M16.9 2.7a3.3 3.3 0 0 1 4.6 0"/></svg></button>
         <button data-mode="assistant" data-i18n-title="top.tabTip.assistant"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.6" y="7.6" width="14.8" height="11.2" rx="3.4"/><path d="M12 4.9v2.7"/><circle cx="12" cy="3.4" r="1.3"/><circle cx="9.4" cy="12.4" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.6" cy="12.4" r="1.2" fill="currentColor" stroke="none"/><path d="M2 12.2h2.6M19.4 12.2H22"/><path d="M9.8 15.9h4.4"/></svg></button>
@@ -50,7 +51,7 @@
     <!-- ===================== RAIL PROJEK (toggle) ===================== -->
     <!-- Isi (indikator project + riwayat sesi assistant) dibangun
          window.__shellProjek dari bundle.js — di sini hanya kerangka. -->
-    <aside id="projek-rail" class="hidden" aria-label="Projek"></aside>
+    <aside id="projek-rail" class="hidden" aria-label="Projek" data-i18n-aria="shell.projek.title"></aside>
     </div><!-- /left-workspace -->
 
     <!-- ===================== PANGGUNG (tengah) ===================== -->
@@ -66,23 +67,32 @@
 
       <!-- Aktivitas agent konkret di panggung; tampil hanya saat bekerja /
            menunggu izin supaya karakter terasa bagian dari agent workflow. -->
-      <div id="stage-agent-chip" class="hidden" aria-live="polite">
-        <span class="sac-dot"></span>
+      <button type="button" id="stage-agent-chip" class="hidden" aria-live="polite" aria-controls="as-root">
+        <span class="sac-dot" aria-hidden="true"></span>
         <span class="sac-text"></span>
-      </div>
+        <span class="sac-action"></span>
+      </button>
 
-      <!-- Empty state: repo tidak membawa model (data/ di-gitignore, aset
-           berlisensi). Muncul saat data/model/ kosong — mengarah ke impor
-           folder/.zip lewat UI, atau copy manual ke data/model/. -->
-        <div id="stage-empty" class="stage-empty hidden">
+      <div id="stage-empty" class="stage-empty hidden">
         <div class="se-box">
-          <div class="se-title" data-i18n="stage.empty.title">Belum ada model Live2D</div>
-          <p><span data-i18n="stage.empty.desc1">Repo ini tidak menyertakan model (aset berlisensi). Impor model Cubism 4 milikmu lewat sini, atau copy folder model ke</span> <code>data/model/</code> <span data-i18n="stage.empty.desc2">lalu muat ulang.</span></p>
-          <div class="se-actions">
-            <button id="btn-empty-folder" class="mini-btn" data-i18n="sys.pickFolder">Pilih Folder Model</button>
-            <button id="btn-empty-zip" class="mini-btn" data-i18n="stage.empty.pickZip">Impor .zip</button>
+          <img class="se-art" src="welcome.svg" alt="" width="272" height="154" />
+          <div class="se-welcome">
+            <h1 class="se-title" data-i18n="stage.empty.title">Hai, aku Lumimi!</h1>
+            <p id="se-intro" data-i18n="stage.empty.hint">Kamu bisa langsung mencatat atau memasang pengingat. Hubungkan AI untuk mengobrol.</p>
+            <div class="se-actions">
+              <button id="se-connect" data-settings="ai" data-i18n="start.connect">Hubungkan AI</button>
+              <button id="se-note" data-i18n="start.note">Coba catat…</button>
+            </div>
           </div>
-          <p class="hint" data-i18n="stage.empty.hint">Model juga bisa ditambah kapan saja lewat Pengaturan → Model. Model terakhir yang dibuka diingat otomatis.</p>
+          <div class="se-import">
+            <h2 data-i18n="start.character">Impor karakter Live2D</h2>
+            <p data-i18n="start.importHint">Pilih folder atau ZIP berisi karakter Cubism 4 atau 5.</p>
+            <div class="se-actions">
+              <button id="btn-empty-folder" data-i18n="start.folder">Pilih folder</button>
+              <button id="btn-empty-zip" data-i18n="stage.empty.pickZip">Impor .zip</button>
+            </div>
+          </div>
+          <button class="mini-btn se-dock" data-settings="karakter" data-i18n="start.character">Impor karakter Live2D</button>
         </div>
       </div>
 
@@ -99,6 +109,10 @@
       <button id="btn-fullbody" class="hidden" data-i18n-title="live.fullBodyTip" data-i18n="live.fullBody">Full Body</button>
 
       <div id="hint" data-i18n="live.hint">Drag · Scroll: zoom · Dobel-klik: reset</div>
+      <div id="stage-settings" class="hidden">
+        <button data-settings="karakter" data-i18n="cfg.tab.character">Karakter</button>
+        <button data-settings="suara" data-i18n="cfg.tab.voice">Suara</button>
+      </div>
     </div>
 
     <!-- Pegangan resize workspace agent (drag = ubah lebar gabungan; dobel-klik =
@@ -114,10 +128,10 @@
            Placeholder di sini netral (bukan nama karakter tertentu) supaya app
            tidak pernah menampilkan identitas model lain. -->
       <div class="sb-header">
-        <div class="sb-avatar">?</div>
+        <button class="sb-avatar" data-settings="karakter" data-i18n-aria="cfg.tab.character" data-i18n-title="cfg.tab.character"><img src="apple-touch-icon.png" alt="" /></button>
         <div class="sb-id">
           <div class="sb-name">Lumimi</div>
-          <div class="sb-status"><span class="dot"></span> <span id="sb-state" data-i18n="sys.online">Online</span></div>
+          <button class="sb-status" data-settings="ai" data-i18n-title="chat.settings"><span class="dot"></span><span id="sb-state" aria-live="polite" data-i18n="start.loading">Memeriksa AI…</span></button>
         </div>
         <button id="btn-clear-chat" data-i18n-title="chat.clearTip" data-i18n="chat.clear">Clear</button>
         <!-- ⚙ panel kontrol sudah pindah ke dasar activity bar — gear ganda
@@ -129,35 +143,47 @@
 
       <div id="mode-chat" class="mode-panel">
       <!-- Chat history -->
-      <div id="chat-log">
+      <div id="chat-tools">
+        <details id="agenda" class="hidden">
+          <summary data-i18n-title="agenda.local"></summary>
+          <div class="agenda-list"></div>
+        </details>
+        <button data-settings="privasi" id="chat-memory" data-i18n="memory.short">Memori</button>
+        <button data-settings="ai" id="chat-greetings" data-i18n="greet.short">Sapaan</button>
+      </div>
+      <div id="chat-log" role="log" data-i18n-aria="top.tab.chat">
         <div class="msg agent">
-          <div class="msg-avatar">?</div>
+          <div class="msg-avatar"><img src="apple-touch-icon.png" alt="" /></div>
           <div class="msg-bubble" id="greeting-bubble" data-i18n="chat.greeting">Hei, kamu datang! Lagi kepikiran apa?</div>
         </div>
       </div>
 
-      <!-- Thinking indicator -->
+      <button id="chat-latest" class="hidden" data-i18n="chat.latest">Pesan terbaru</button>
       <div id="thinking" class="thinking hidden" data-i18n="chat.thinking">lagi dipikir...</div>
 
+      <div id="chat-recovery" class="hidden" role="status">
+        <span></span>
+        <button class="mini-btn" id="chat-settings" data-settings="ai" data-i18n="chat.settings">Koneksi AI</button>
+        <button class="mini-btn" id="chat-retry" data-i18n="chat.retry">Coba lagi</button>
+      </div>
+      <section id="mic-panel" hidden data-i18n-aria="mic.source"></section>
       <!-- Input -->
       <div class="chat-input">
         <button id="btn-mic" data-i18n-title="chat.micTip" data-i18n="chat.mic">Mic</button>
-        <input type="text" id="bubble-input" data-i18n-ph="chat.inputPh" placeholder="Ketik pesan lalu Enter..." />
+        <textarea rows="1" id="bubble-input" data-i18n-aria="chat.inputPh" data-i18n-ph="chat.inputPh" data-i18n-title="chat.sendTip" placeholder="Ketik pesan…"></textarea>
         <button id="btn-bubble" data-i18n-title="chat.sendTip" data-i18n="chat.send">Kirim</button>
         <button id="btn-chat-stop" class="hidden" data-i18n-title="chat.stopTip" data-i18n="chat.stop">Stop</button>
       </div>
-      <!-- Quick phrase: 4 icebreaker saja (dipangkas dari 7 — dock bawah
-           tidak boleh lebih ramai dari inputnya; sisanya tetap bisa diketik). -->
       <div class="quick-phrases">
-        <button class="phrase-btn" data-phrase="Halo~" data-i18n="chat.phrase1">Halo~</button>
-        <button class="phrase-btn" data-phrase="Apa kabar?" data-i18n="chat.phrase2">Apa kabar?</button>
-        <button class="phrase-btn" data-phrase="Ceritakan tentang dirimu" data-i18n="chat.phrase3">Cerita dong</button>
-        <button class="phrase-btn" data-phrase="Semangat ya!" data-i18n="chat.phrase5">Semangat!</button>
+        <button class="phrase-btn hidden" data-phrase="Halo~" data-i18n="chat.phrase1">Halo~</button>
+        <button class="phrase-btn" data-agenda="note" data-i18n="start.noteAction" data-i18n-title="agenda.local">Catat…</button>
+        <button class="phrase-btn" data-agenda="remind" data-i18n="start.remindAction" data-i18n-title="agenda.example">Ingatkan…</button>
+        <button class="phrase-btn" data-i18n="agenda.focus" data-i18n-title="agenda.local">Fokus 25 menit</button>
       </div>
-      <label class="brain-toggle">
-        <input type="checkbox" id="toggle-brain" checked />
-        <span data-i18n="chat.brainToggle">Biar dia mikir sendiri</span>
-      </label>
+      <div class="brain-toggle">
+        <label><input type="radio" name="message-mode" id="toggle-brain" checked /><span data-i18n="chat.brainToggle">Minta jawaban AI</span></label>
+        <label><input type="radio" name="message-mode" /><span data-i18n="start.read">Bacakan teks saya</span></label>
+      </div>
       </div><!-- /mode-chat -->
 
       <!-- ═══ MODE: AI VTUBER (streaming) ═══
@@ -172,6 +198,7 @@
           <button id="vt-stop" class="mini-btn" data-i18n="vt.stop">Berhenti</button>
           <span id="vt-status" class="note-status" data-i18n="vt.inactive">tidak aktif</span>
           <button id="vt-config-open" class="mini-btn" data-i18n-title="vt.cfgOpenTip" data-i18n="vt.cfgOpen">Pengaturan</button>
+          <button class="mini-btn" data-settings="siaran" data-i18n="cf.title">Filter Chat</button>
         </div>
         <div id="vt-alert" class="vt-alert hidden"></div>
         <div class="section-title" data-i18n="vt.feedTitle">Feed Live</div>
@@ -254,14 +281,19 @@
       <!-- ═══ MODE: DESKTOP PET ═══ -->
       <div id="mode-pet" class="mode-panel hidden">
         <div class="section-title" data-i18n="pet.title">Desktop Pet</div>
-        <p class="hint" data-i18n="pet.hint1">Karakter melayang transparan selalu di atas (shell Tauri; fallback Chrome/Edge). Jendela terpisah — app utama boleh ditutup, pet tetap jalan.</p>
-        <div class="note-row">
-          <button id="pet-launch" class="mini-btn" data-i18n="pet.open">Buka Jendela Pet</button>
-          <button id="pet-close" class="mini-btn" data-i18n="pet.close">Tutup Pet</button>
-          <button id="pet-through" class="mini-btn" data-i18n="pet.clickThrough">Klik Tembus</button>
+        <div class="pet-actions">
+          <strong id="pet-character"></strong>
+          <button class="mini-btn" data-settings="karakter" data-i18n="pet.choose">Pilih karakter</button>
         </div>
-        <div id="pet-status" class="note-status"></div>
-        <p class="hint" data-i18n="pet.hint2">Shell Tauri (WebView2 bawaan Windows) atau fallback Chrome/Edge --app + always-on-top. Tombol di jendela pet: sapa, bicara, klik-tembus, tutup. Web murni tidak bisa menembus desktop — makanya jendela khusus dibutuhkan.</p>
+        <div id="pet-status" role="status"></div>
+        <div class="pet-actions">
+          <button id="pet-launch" class="mini-btn" data-i18n="pet.open" disabled>Buka Pet</button>
+          <button id="pet-through" class="mini-btn" data-i18n="pet.clickThrough" hidden>Klik tembus</button>
+          <button id="pet-close" class="mini-btn" data-i18n="pet.close" hidden>Tutup Pet</button>
+        </div>
+        <p class="hint" id="pet-guide" data-i18n="pet.hint1" hidden>Geser karakter untuk memindahkan Pet.</p>
+        <p class="hint" id="pet-through-guide" data-i18n="pet.hint2" hidden>Klik tembus berlaku di luar karakter dan tombol.</p>
+        <button id="pet-chat" class="mini-btn" data-i18n="pet.chat">Kembali ke Chat</button>
       </div>
 
       <!-- Drawer backstage: meluncur DI ATAS rail (bukan menggantikan chat).
@@ -271,64 +303,53 @@
     <!-- Dock teknis workbench (tab Review/Terminal/Browser/Memory) — anak
          langsung .app supaya grid mode-agent bisa menempatkannya di kolom
          presence (bawah stage Live2D). Isi dibangun workbench.ts. -->
-    <section id="agent-tech" aria-label="Dock teknis workbench agent"></section>
+    <section id="agent-tech" aria-label="Panel teknis workbench" data-i18n-aria="as.tech.aria"></section>
     <!-- Pembagi dock presence: drag = ubah lebar dock, dobel-klik = reset,
          tombol chevron = lipat seluruh dock kanan. Grid item kolom 3
          (workbench.css); wiring drag di workbench.ts. -->
     <div id="wb-dock-divider" class="hidden" role="separator" aria-orientation="vertical"
-      aria-label="Lebar dock presence">
+      aria-label="Ubah lebar panel karakter" data-i18n-aria="wb.dock.dividerAria">
       <button id="btn-dock-collapse" class="wb-dock-chev" data-i18n-title="wb.dock.hide"
-        aria-label="Lipat dock presence" title="Lipat dock presence">
+        data-i18n-aria="wb.dock.hide" aria-label="Lipat dock presence" title="Lipat dock presence">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
       </button>
     </div>
-      <div id="controls-panel" class="hidden">
+      <div id="settings-shade" class="hidden"></div>
+      <div id="controls-panel" class="hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="drawer-head">
-          <div class="tabs">
-            <button class="tab active" data-tab="karakter" data-i18n="cfg.tab.character">Karakter</button>
-            <button class="tab" data-tab="suara" data-i18n="cfg.tab.voice">Suara</button>
-            <button class="tab" data-tab="ai" data-i18n="cfg.tab.ai">AI</button>
-            <button class="tab" data-tab="sheet" data-i18n="cfg.tab.sheet">Sheet</button>
-            <button class="tab" data-tab="motion" data-i18n="cfg.tab.motion">Motion</button>
-          </div>
-          <button id="btn-close-controls" class="drawer-close" data-i18n-title="cfg.closeTip">✕</button>
+          <h2 id="settings-title" data-i18n="start.settings">Pengaturan</h2>
+          <button id="btn-close-controls" class="drawer-close" data-i18n-aria="cfg.closeTip" data-i18n-title="cfg.closeTip">×</button>
         </div>
+          <div class="tabs">
+            <button class="tab active" data-tab="ai" aria-pressed="true" data-i18n="cfg.tab.ai">Percakapan</button>
+            <button class="tab" data-tab="karakter" data-i18n="cfg.tab.character">Karakter</button>
+            <button class="tab" data-tab="suara" data-i18n="cfg.tab.voice">Suara</button>
+            <button class="tab" data-tab="privasi" data-i18n="cfg.tab.privacy">Memori dan privasi</button>
+            <button class="tab" data-tab="app" data-i18n="cfg.tab.app">Aplikasi</button>
+            <button class="tab" data-tab="siaran" data-i18n="top.tab.vtuber">Siaran</button>
+            <span data-i18n="start.studio">Studio karakter</span>
+            <button class="tab" data-tab="sheet" data-i18n="cfg.tab.sheet">Sheet</button>
+            <button class="tab" data-tab="motion" data-i18n="ms.title">Motion Studio</button>
+          </div>
       <div class="tab-body">
 
-        <!-- ===== Karakter: segalanya tentang karakter AKTIF (per-model).
-              Urutan mengikuti keputusan user: apa yang aktif sekarang
-              (status strip) → kelola model → identitas → gerak → latar. -->
-        <div class="tab-pane active" data-pane="karakter">
-          <div class="section-title" data-i18n="cfg.modelActiveTitle">Model Aktif</div>
-          <div class="cfg-box" id="cfg-active-box">
-            <div id="cfg-model-status" class="cfg-statusline" role="status" aria-live="polite"></div>
-            <div class="note-row">
-              <button id="btn-inspect" class="mini-btn" data-i18n="cfg.inspect">Inspeksi Model (Generate Sheet)</button>
-              <span id="inspect-status" class="note-status" role="status" aria-live="polite"></span>
+        <div class="tab-pane" data-pane="karakter">
+          <div class="section-title" data-i18n="cfg.manageTitle">Karakter di perangkat ini</div>
+          <div id="model-list" class="model-list" aria-live="polite"></div>
+          <details class="cfg-fold" id="import-character" open>
+            <summary data-i18n="start.character">Impor karakter Live2D</summary>
+            <div id="model-drop" class="model-drop">
+              <p data-i18n="cfg.drop1">Seret folder berisi .model3.json ke sini atau pilih berkas.</p>
+              <input id="input-model-name" type="text" data-i18n-aria="cfg.modelNamePh" data-i18n-ph="cfg.modelNamePh" />
+              <button id="btn-pick-model" class="mini-btn" data-i18n="sys.pickFolder">Pilih Folder Model</button>
+              <input id="input-model-folder" type="file" webkitdirectory directory multiple hidden />
+              <button id="btn-pick-zip" class="mini-btn" data-i18n="stage.empty.pickZip">Impor .zip</button>
+              <input id="input-model-zip" type="file" accept=".zip,application/zip" hidden />
             </div>
-            <p class="hint" data-i18n="cfg.inspectHint">Scan param, expression, aksesoris model → simpan sebagai referensi AI. Auto-jalan saat pertama chat.</p>
-          </div>
+          </details>
 
-          <!-- Kelola model: import (drag & drop / zip) + daftar + hapus.
-               Wiring app.js: refreshModels / loadUserModel. -->
-          <div class="section-title" data-i18n="cfg.manageTitle">Tambah / Ganti Model</div>
-          <div id="model-drop" class="model-drop">
-            <p><span data-i18n="cfg.drop1">Drag &amp; drop folder model ke sini,</span><br /><span data-i18n="cfg.dropOr">atau</span></p>
-            <button id="btn-pick-model" class="mini-btn" data-i18n="sys.pickFolder">Pilih Folder Model</button>
-            <input id="input-model-folder" type="file" webkitdirectory directory multiple hidden />
-            <p class="model-drop-alt" data-i18n-html="cfg.uploadZip">Atau upload <b>.zip</b> model:</p>
-            <button id="btn-pick-zip" class="mini-btn" data-i18n="cfg.pickZip">Pilih File .zip</button>
-            <input id="input-model-zip" type="file" accept=".zip,application/zip" hidden />
-            <p class="hint" data-i18n-html="cfg.dropHint">Folder <i>atau</i> .zip; nama model diambil dari nama folder/zip.</p>
-          </div>
-          <div class="model-name-row">
-            <input id="input-model-name" type="text" data-i18n-ph="cfg.modelNamePh" placeholder="nama model (mis. Hatsune)" />
-          </div>
-          <div id="model-list" class="model-list"></div>
-
-          <!-- Identitas: nama tampil + catatan karakter (free-text milik
-               USER, ikut dikirim ke AI). -->
+          <div id="character-settings" hidden>
           <div class="section-title" data-i18n="cfg.identityTitle">Identitas</div>
           <div class="cfg-box">
             <label class="cfg-row" for="cfg-display-name">
@@ -338,20 +359,48 @@
             </label>
           </div>
           <div class="note-box">
-            <textarea id="input-user-note" rows="4"
+            <label for="input-user-note" class="cfg-label" data-i18n="cfg.personality">Kepribadian dan gaya bicara</label>
+            <textarea id="input-user-note" rows="3" maxlength="2000"
               data-i18n-ph="cfg.notePh"
               placeholder="Siapa dia? Sifat, gaya bicara, kebiasaan… mis. &quot;Dia pemalu, panggil aku Senpai, suka kucing.&quot;"
               aria-describedby="note-hint"></textarea>
-            <div class="note-row">
-              <button id="btn-save-note" class="mini-btn" data-i18n="cfg.saveNote">Simpan Catatan</button>
-              <span id="note-status" class="note-status" role="status" aria-live="polite"></span>
-            </div>
+            <span id="note-status" class="note-status" role="status" aria-live="polite"></span>
             <p class="hint" id="note-hint" data-i18n-html="cfg.noteHint">Catatan ini dikirim ke AI sebagai konteks karakter, disimpan per-model, dan <b>tidak hilang</b> saat kamu inspeksi ulang.</p>
           </div>
 
-          <!-- Gerakan & ekspresi per-model: dulu hardcode & reset tiap reload;
-               kini bagian dari character sheet. -->
-          <div class="section-title" data-i18n="cfg.motionExpTitle">Gerakan &amp; Ekspresi</div>
+          <details class="cfg-fold" id="affinity-panel">
+            <summary data-i18n="affinity.title">Afinitas</summary>
+            <div class="cfg-box">
+              <label class="cfg-check">
+                <input type="checkbox" id="affinity-enabled" />
+                <span data-i18n="affinity.enable">Sesuaikan respons dengan kedekatan</span>
+              </label>
+              <div id="affinity-controls" hidden>
+                <label class="cfg-row" for="affinity-score">
+                  <span class="cfg-label" data-i18n="affinity.score">Kedekatan</span>
+                  <input type="range" min="0" max="100" value="50" id="affinity-score" />
+                  <output for="affinity-score" id="affinity-value">50</output>
+                </label>
+                <div class="note-row">
+                  <span id="affinity-level" role="status"></span>
+                  <button type="button" id="affinity-reset" class="mini-btn" data-i18n="affinity.reset">Kembali ke 50</button>
+                </div>
+                <label class="cfg-check">
+                  <input type="checkbox" id="affinity-auto" />
+                  <span data-i18n="affinity.auto">Ubah skor lewat percakapan</span>
+                </label>
+                <p class="hint" data-i18n="affinity.autoHint">Pesan singkat seperti “makasih” (+3), “aku sayang kamu” (+6) atau “aku benci kamu” (−8) mengubah skor setelah dibalas. Jeda memori menghentikan perubahan otomatis.</p>
+                <label class="cfg-check">
+                  <input type="checkbox" id="affinity-bold" />
+                  <span data-i18n="affinity.bold">Respons lebih berani</span>
+                </label>
+                <p class="hint" data-i18n="affinity.boldHint">Pada 0–20 karakter bisa menolak dengan tegas. Pada 80–100 ia bisa lebih dulu menggoda atau mengungkapkan rasa sayang sesuai suasana.</p>
+              </div>
+              <p class="hint" id="affinity-status" role="status" data-i18n="affinity.hint">Tersimpan otomatis di perangkat ini per karakter. Matikan untuk membekukan skor dan kembali ke gaya biasa.</p>
+            </div>
+          </details>
+          <details class="cfg-fold">
+          <summary data-i18n="cfg.motionExpTitle">Gerakan &amp; Ekspresi</summary>
           <div class="cfg-box">
             <label class="cfg-check">
               <input id="cfg-blink" type="checkbox" /> <span data-i18n="cfg.blink">Kedip mata otomatis</span>
@@ -390,8 +439,9 @@
             </label>
           </div>
 
-          <!-- Latar panggung per-model: warna, gambar, atau keduanya. -->
-          <div class="section-title" data-i18n="cfg.bgTitle">Latar Panggung</div>
+          </details>
+          <details class="cfg-fold">
+          <summary data-i18n="cfg.bgTitle">Latar Panggung</summary>
           <div class="cfg-box" id="bg-box">
             <label class="cfg-row" for="cfg-bg-color">
               <span class="cfg-label" data-i18n="cfg.bgColor">Warna</span>
@@ -403,7 +453,7 @@
             <label class="cfg-row" for="cfg-bg-file">
               <span class="cfg-label" data-i18n="cfg.bgImage">Gambar</span>
               <span class="cfg-inline">
-                <input id="cfg-bg-file" type="file" accept="image/*" hidden />
+                <input id="cfg-bg-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
                 <button id="btn-bg-pick" class="mini-btn ms-small" data-i18n="cfg.pickImage">Pilih Gambar…</button>
                 <button id="btn-bg-clear" class="mini-btn ms-small" data-i18n-title="cfg.removeTip" data-i18n="cfg.remove">Hapus</button>
               </span>
@@ -416,11 +466,20 @@
             <p class="hint" data-i18n="cfg.bgHint">Gambar disimpan di dalam character sheet (data-URL, per-model). Latar gelap membuat karakter menonjol — atur redupnya kalau terlalu terang.</p>
           </div>
 
-          <div class="note-row">
-            <button id="btn-save-cfg" class="mini-btn" data-i18n="cfg.saveSettings">Simpan Pengaturan</button>
+          </details>
+          <details class="cfg-fold" id="cfg-active-box">
+            <summary data-i18n="cfg.inspectTitle">Detail teknis karakter</summary>
+            <div id="cfg-model-status" class="cfg-statusline" role="status" aria-live="polite"></div>
+            <p class="hint" data-i18n="cfg.inspectHint">Pindai ulang jika berkas karakter berubah.</p>
+            <button id="btn-inspect" class="mini-btn" data-i18n="cfg.inspect">Pindai ulang</button>
+            <span id="inspect-status" class="note-status" role="status" aria-live="polite"></span>
+          </details>
+          <p class="hint" id="cfg-hint" data-i18n="cfg.cfgHint">Pengaturan ini hanya berlaku untuk karakter aktif.</p>
+          <div class="note-row cfg-actions">
+            <button id="btn-save-cfg" class="mini-btn cfg-save" data-i18n="cfg.saveCharacter">Simpan karakter</button>
             <span id="cfg-status" class="note-status" role="status" aria-live="polite"></span>
           </div>
-          <p class="hint" id="cfg-hint" data-i18n="cfg.cfgHint">Disimpan per-model di dalam character sheet. Gaze &amp; framing langsung terasa; pitch &amp; kecepatan terasa saat karakter bicara.</p>
+          </div>
         </div>
 
         <!-- ===== Suara: satu tempat untuk seluruh rantai suara.
@@ -444,14 +503,13 @@
               </select>
             </label>
 
-            <!-- "Aktif sekarang": state nyata (provider terpilih × status
-                 engine native dari /api/media/status) — tampil tanpa klik. -->
             <p class="cfg-activeline" id="tts-active-line" role="status" aria-live="polite" hidden></p>
 
             <!-- Panel Mesin Native: status model lokal + unduhan per-engine
                  (SuperTonic saja / Whisper saja / keduanya). Sumber unduhan:
                  HF Supertone/supertonic-3 & ggerganov/whisper.cpp. -->
-            <div id="media-native-panel" class="cfg-box">
+            <details id="media-native-panel" class="cfg-fold">
+              <summary data-i18n="cfg.localEngines">Unduhan suara dan mikrofon</summary>
               <div class="media-row">
                 <div class="media-info">
                   <div class="media-name" data-i18n="media.tts">Suara (TTS) — SuperTonic</div>
@@ -468,7 +526,7 @@
                 <button id="btn-media-del-stt" class="mini-btn hidden" data-i18n="media.delete">Hapus</button>
                 <button id="btn-media-dl-stt" class="mini-btn hidden" data-i18n="media.download">Unduh</button>
               </div>
-            </div>
+            </details>
 
             <label class="cfg-row tts-remote-row tts-endpoint-row" for="cfg-tts-endpoint">
               <span class="cfg-label" data-i18n="cfg.endpoint">Endpoint</span>
@@ -486,7 +544,7 @@
               <span class="cfg-label" data-i18n="cfg.voice">Voice</span>
               <span class="cfg-inline">
                 <select id="cfg-tts-voice" aria-describedby="cfg-tts-hint"></select>
-                <input id="cfg-tts-voice-free" type="text" maxlength="120" hidden
+                <input id="cfg-tts-voice-free" type="text" maxlength="120" hidden data-i18n-aria="cfg.voice"
                   data-i18n-ph="cfg.voicePh" placeholder="id voice / nama bebas" aria-describedby="cfg-tts-hint" />
               </span>
             </label>
@@ -494,14 +552,14 @@
               <span class="cfg-label" data-i18n="cfg.modelLabel">Model</span>
               <span class="cfg-inline">
                 <select id="cfg-tts-model" aria-describedby="cfg-tts-hint"></select>
-                <input id="cfg-tts-model-free" type="text" maxlength="120" hidden
+                <input id="cfg-tts-model-free" type="text" maxlength="120" hidden data-i18n-aria="cfg.modelLabel"
                   data-i18n-ph="cfg.modelPh" placeholder="id model / nama bebas" aria-describedby="cfg-tts-hint" />
               </span>
             </label>
             <label class="cfg-row tts-style-row" for="cfg-tts-style">
               <span class="cfg-label" data-i18n="cfg.style">Gaya bicara</span>
               <span class="cfg-inline">
-                <select id="cfg-tts-style-pick" aria-describedby="cfg-tts-hint">
+                <select id="cfg-tts-style-pick" data-i18n-aria="cfg.style" aria-describedby="cfg-tts-hint">
                   <option value="" data-i18n="cfg.styleDefault">(default / netral)</option>
                 </select>
                 <input id="cfg-tts-style" type="text" maxlength="300" hidden
@@ -511,7 +569,7 @@
             <label class="cfg-check tts-remote-row" for="cfg-tts-hemat">
               <input id="cfg-tts-hemat" type="checkbox" data-i18n-title="cfg.hematTip" /> <span data-i18n="cfg.hemat">Mode Hemat Request (gabung kalimat per paket ±800 karakter)</span>
             </label>
-            <details class="hint-details">
+            <details class="hint-details tts-remote-row">
               <summary data-i18n="cfg.ttsDetails">Detail provider</summary>
               <p class="hint" id="cfg-tts-hint" data-i18n-html="cfg.ttsHint">
                 Browser = suara bawaan sistem. Gradio = perilaku lama (endpoint space).
@@ -523,28 +581,28 @@
             </details>
           </div>
 
-          <!-- Gaya suara per-model (character sheet). "Cempreng" khusus
-               SuperTonic native → barisnya tampil hanya untuk auto/supertonic. -->
-          <div class="section-title" data-i18n="cfg.voiceStyleTitle">Gaya Suara (per model)</div>
+          <p class="hint" id="voice-scope"></p>
+          <div id="voice-style" hidden>
+          <div class="section-title" id="voice-style-title"></div>
           <div class="cfg-box">
             <label class="cfg-row" for="cfg-tts-pitch">
-              <span class="cfg-label" data-i18n="cfg.pitch">Pitch suara</span>
+              <span class="cfg-label" data-i18n="cfg.pitch">Tinggi nada</span>
               <input id="cfg-tts-pitch" type="range" min="0" max="2" step="0.05"
-                aria-describedby="cfg-hint" />
+                aria-describedby="voice-scope" />
               <output id="cfg-tts-pitch-out" class="cfg-out" for="cfg-tts-pitch"></output>
             </label>
 
             <label class="cfg-row" for="cfg-tts-rate">
               <span class="cfg-label" data-i18n="cfg.rate">Kecepatan bicara</span>
               <input id="cfg-tts-rate" type="range" min="0.5" max="2" step="0.05"
-                aria-describedby="cfg-hint" />
+                aria-describedby="voice-scope" />
               <output id="cfg-tts-rate-out" class="cfg-out" for="cfg-tts-rate"></output>
             </label>
 
             <label class="cfg-row tts-native-row" for="cfg-tts-nasal" data-i18n-title="cfg.nasalTip">
-              <span class="cfg-label" data-i18n="cfg.nasal">Cempreng (nasal)</span>
+              <span class="cfg-label" data-i18n="cfg.nasal">Sengau</span>
               <input id="cfg-tts-nasal" type="range" min="0" max="1" step="0.1"
-                aria-describedby="cfg-hint" />
+                aria-describedby="voice-scope" />
               <output id="cfg-tts-nasal-out" class="cfg-out" for="cfg-tts-nasal"></output>
             </label>
 
@@ -560,26 +618,24 @@
             </label>
             <p class="hint" data-i18n="cfg.speechFollowsHint">Ikuti bahasa teks = suara menyesuaikan bahasa balasan. Pilih bahasa tetap (mis. Jepang) = teks tetap bahasa user, tapi yang dibacakan suara adalah terjemahannya.</p>
 
-            <label class="cfg-row" for="cfg-tts-sysvoice">
+            <label class="cfg-row tts-system-row" for="cfg-tts-sysvoice">
               <span class="cfg-label" data-i18n="cfg.sysVoice">Suara Sistem</span>
-              <select id="cfg-tts-sysvoice" aria-describedby="cfg-hint">
+              <select id="cfg-tts-sysvoice" aria-describedby="voice-scope">
                 <option value="" data-i18n="cfg.sysVoiceAuto">(otomatis sesuai bahasa)</option>
               </select>
             </label>
           </div>
 
-          <div class="note-row">
-            <button id="btn-test-voice" class="mini-btn" data-i18n="cfg.testVoice">Tes Suara</button>
-            <button id="btn-save-cfg-voice" class="mini-btn" data-i18n="cfg.saveSettings">Simpan Pengaturan</button>
+          </div>
+          <div class="note-row cfg-actions">
+            <button id="btn-test-voice" class="mini-btn" data-i18n="cfg.testVoice">Coba suara</button>
+            <button id="btn-save-cfg-voice" class="mini-btn cfg-save" data-i18n="cfg.saveVoice">Simpan suara</button>
             <span id="cfg-status-voice" class="note-status" role="status" aria-live="polite"></span>
           </div>
-          <p class="hint" data-i18n="cfg.voiceSaveHint">Mesin suara disimpan global (semua model); gaya suara disimpan per-model di character sheet.</p>
         </div>
 
         <!-- ===== AI: koneksi LLM + perilaku proaktif + persepsi kamera. -->
-        <div class="tab-pane" data-pane="ai">
-          <section id="conn-list" class="api-management" aria-label="Koneksi AI" data-i18n-aria="cfg.connTitle"></section>
-
+        <div class="tab-pane" data-pane="siaran">
           <!-- Filter Chat (moderasi komentar penonton).
                Blocklist kata + mesin keputusan (Jev/Laya via role "moderation"
                atau LLM lain) menahan komentar spam/melanggar sebelum diproses
@@ -604,6 +660,10 @@
             </div>
           </div>
 
+        </div>
+        <div class="tab-pane active" data-pane="ai">
+          <section id="conn-list" class="api-management" aria-label="Koneksi AI" data-i18n-aria="cfg.connTitle"></section>
+          <div id="chat-preferences"></div>
           <!-- Inisiatif (Kelakuan).
                User atur KAPAN karakter mulai proaktif lewat profil (Mati..Hidup)
                atau slider mentah — tanpa menyentuh config.json manual. Aksi
@@ -655,6 +715,9 @@
             <p class="hint" id="beh-quiet-countdown" data-i18n="beh.quietCountdown">Masa tenang: —</p>
           </div>
 
+        </div>
+        <div class="tab-pane" data-pane="privasi">
+          <div id="privacy-settings" class="daily-section"></div>
           <!-- Kamera reaktif (opt-in).
                Modul js/camera-presence.js sudah lengkap sejak awal, tapi checkbox
                ini tidak pernah ada di markup: `getElementById('useCamera')` selalu
@@ -747,15 +810,11 @@
 
           <div class="section-title" data-i18n="ms.listTitle">Daftar Gerakan</div>
           <div id="motion-registry-list" class="preset-list"></div>
-          <p class="hint" data-i18n-html="ms.listHint">Sumber: <b>bawaan</b> = 9 gerakan aplikasi, <b>model</b> = motion dari
+          <p class="hint" data-i18n-html="ms.listHint">Sumber: <b>bawaan</b> = paket untuk model yang cocok, <b>model</b> = motion dari
             file model, <b>milikmu</b> = hasil Motion Studio. Hanya milikmu yang bisa diedit/hapus.</p>
         </div>
 
-      </div>
-
-      <!-- Footer drawer: preferensi level-aplikasi + info runtime.
-           Bahasa = preferensi global (ganti → setLang + reload); Server =
-           URL loopback aktif, klik = salin. Keduanya terlihat di semua tab. -->
+      <div class="tab-pane" data-pane="app">
       <div class="srv-info" id="srv-info-row">
         <label class="srv-lang" for="cfg-lang">
           <span data-i18n="cfg.langLabel">Bahasa</span>
@@ -765,6 +824,10 @@
           </select>
         </label>
         <button id="srv-badge" class="srv-badge" type="button" data-i18n-title="cfg.srvTip" title="Server lokal — klik untuk salin URL" hidden></button>
+      </div>
+      <p class="hint" data-i18n="cfg.langHint">Mengganti bahasa akan memuat ulang aplikasi.</p>
+      <div id="app-settings" class="daily-section"></div>
+      </div>
       </div>
     </div><!-- /controls-panel -->
   </div><!-- /.app -->
@@ -1160,9 +1223,5 @@
        karena memakai window.__live2dAgent (registry, runtime, sheet). -->
   <script src="js/motion-editor.js?v=drag5"></script>
   <script type="module" src="js/camera-presence.js"></script>
-  <!-- STT dua arah (push-to-talk): Whisper lokal via transformers.js — audio
-       tidak pernah di-upload. Self-wire ke #btn-mic; konfigurasi dari
-       /api/config section `stt`. -->
-  <script type="module" src="js/voice-input.js"></script>
 </body>
 </html>

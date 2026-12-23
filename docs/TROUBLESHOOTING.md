@@ -3,38 +3,133 @@
 Masalah umum dan solusinya. Detail arsitektur: [`AGENTS.md`](../AGENTS.md) untuk
 kontributor, README untuk ringkasan produk.
 
-- **Chat diam total atau panggung kosong?** Belum `bun run build`: `static/js/bundle.js` dan `static/js/live2d-view.mjs` tidak ada (dua-duanya di-gitignore), jadi `window.__agent` tidak terpasang dan renderer tidak termuat. Jalankan build, lalu refresh.
+- **Chat tidak membalas?** Ketik `Agenda` untuk memeriksa alur lokal.
+  Jika daftar muncul, Chat siap dipakai meski belum ada model Live2D.
+  Untuk percakapan AI, pilih **Minta jawaban AI**. Jika yang terlihat
+  **Chat dan agenda**, periksa koneksi lewat status AI di bawah nama. Saat ada
+  pesan kegagalan, buka **Koneksi AI**. Pastikan koneksi untuk chat
+  diaktifkan. Untuk akses ditolak, cek kunci dan izin model. Untuk 402,
+  cek saldo. Untuk 429, tunggu atau periksa kuota. Setelah memperbaiki
+  koneksi, pilih **Coba lagi** tanpa mengetik ulang pesan.
+- **Pengingat tidak muncul?** Ketik `Agenda` dan cek waktu yang tersimpan.
+  Di desktop, periksa folder data yang berisi `daily.sqlite3`. Di browser
+  dev, pakai profil dan origin yang sama. Pengingat yang terlewat muncul
+  saat Lumimi dibuka kembali.
+- **Pintasan tidak bekerja?** Aktifkan pintasan di Integrasi Windows lalu
+  simpan. Jika aplikasi lain memakai salah satu kombinasi, kedua pintasan
+  dibatalkan. Bebaskan kombinasi tersebut dan coba lagi.
+- **Pengingat Windows tidak muncul?** Aktifkan baki dan notifikasi, lalu
+  periksa pengaturan notifikasi Windows. Agenda dalam aplikasi tetap
+  menampilkan tenggat. Sebelum memindahkan instalasi portable, matikan
+  startup dan simpan. Aktifkan kembali dari lokasi baru.
+- **Agenda lama belum muncul?** Buka profil asal. Impor pertama memeriksa
+  `lumimi.agenda.v1.*` dan menyimpan ID lama. Untuk profil berbeda, pilih
+  **Chat → Agenda → Data agenda → Ekspor agenda** lalu impor JSON di
+  profil tujuan. Periksa jumlah dan isi sebelum membersihkan salinan lama.
+  Ekspor sebelum downgrade. Versi lama tidak membaca SQLite dan tidak
+  mendukung seluruh aturan pengulangan.
+- **Database gagal dibuka?** Tutup aplikasi dan salin folder data ke
+  tempat aman. Periksa ruang serta izin. Untuk memulihkan, gunakan salinan
+  database dari aplikasi yang sudah ditutup atau impor ekspor ke instalasi
+  bersih. Jangan menimpa berkas yang rusak sebelum membuat salinan.
+- **AI lokal tidak merespons?** Pastikan server yang dipilih berjalan,
+  model tersedia dan alamat memakai IP loopback seperti
+  `http://127.0.0.1:11434/v1`. Aktifkan koneksi dan uji dari **Pengaturan → Percakapan**.
+  Tombol uji di daftar koneksi memeriksa jawaban teks. Di desktop,
+  **Siapkan AI lokal** juga mendeteksi streaming dan format panggilan
+  tool tanpa menjalankan tool. Panduan ini untuk server tanpa kunci API.
+  Kapasitas konteks yang dilaporkan model bisa berbeda dari kapasitas
+  efektif di komputer ini. Pilih **Agenda saja** untuk menghentikan
+  panggilan model bahasa Companion.
+- **Tombol Chat tidak merespons dan panggung kosong saat menjalankan dari source?**
+  Jalankan `bun run build`, lalu muat ulang. Build menghasilkan
+  `static/js/bundle.js` untuk Chat dan `static/js/live2d-view.mjs` untuk
+  panggung. Keduanya diabaikan Git.
 - **Karakter kurang atau terlalu lebay mengikuti mouse?** Panel konfigurasi, slider **Ekspresif kepala/mata/badan (gaze)**: per-model, live-apply, persist lewat Simpan.
-- **Diam 30 menit?** Tab AI, **Kelakuan**, **Hidup**, Simpan. Otak membaca `quietMs` langsung dari `window.__appEvents` (live, tanpa restart).
+- **Diam 30 menit?** Buka **Pengaturan → Percakapan → Inisiatif**, pilih **Hidup**, lalu **Simpan**. Perubahan `quietMs` berlaku tanpa memulai ulang.
 - **0 emosi?** Cek console `[exp3] adopted N`. Kalau 0, model memang tanpa `.exp3`; bikin preset `emosi` di tab Sheet.
 - **Motion karakter cuma "bawaan" di Motion Studio?** Semua `.motion3.json` di folder model kini kedetek:
   yang dideklarasikan di `FileReferences.Motions` model3.json DAN yang yatim (adopsi disk via
   `GET /api/model/motions`, console `[motion3] adopted N`). Tiap klip jadi entri terpisah
-  (`motion_<stem>`, label "model"), termasuk klip di grup bernama `""`. Re-inspeksi model bila sheet
+  (label "model"), termasuk klip di grup bernama `""`. ID mengikuti nama grup
+  untuk grup satu klip, atau nama klip untuk grup lain, dengan dukungan alias.
+  Re-inspeksi model bila sheet
   masih menunjukkan `motionGroups` lama (cache basi). Cek console `[motion] registry: N klip native`.
 - **Motion sekali main lalu tak bisa diputar lagi / idle berhenti?** Sudah dibenerin (revisi
   2026-09-25): bug protokol prioritas framework membuat `_currentPriority` lengket — rebuild
   `bun run build` dan refresh. Klip `Meta.Loop` dihentikan otomatis saat clipUntil habis supaya
   auto-idle kembali.
-- **Fetch gagal?** Cek `location.origin`, jangan hardcode `127.0.0.1:8310`.
+- **Fetch gagal?** Browser dev memakai `location.origin`. Di `Lumimi.exe`,
+  cek port aktual, handshake `/api/version`, dan hasil `initLoopback` dari
+  [transport](../src/client/transport/index.ts). Port bisa bergeser saat
+  `8310` terpakai.
 - **Model CJK 404?** `safeJoin` men-decode `%E7%A5%9E` jadi `神宫白子`, ditangani `core/src/static_serve.rs`.
-- **Upload model gagal?** Di Lumimi.exe tombol "Pick Model Folder" memakai
+- **Impor karakter gagal?** Di Lumimi.exe tombol **Pilih folder** memakai
   dialog folder NATIVE lewat IPC (`import_model_dialog`): folder DISALIN
   langsung di disk ke `data/model/<nama>/` — tanpa upload base64 lewat
   WebView. Folder wajib memuat `*.model3.json`; nama model diambil dari stem
   file itu kecuali kamu mengisi kolom nama. Di dev browser (tanpa shell)
-  upload jalan lewat JSON base64 ke `/api/upload` atau `/api/import-zip`
-  dengan batas body 512 MB khusus dua rute itu. "Failed to fetch" pada folder
-  besar = build exe lama (sebelum batas 512 MB) — rebuild.
-- **Akses dari HP atau LAN?** `HOST=0.0.0.0`, tapi sadari semua orang di jaringan bisa membaca server.
-- **Model blank di headless?** Normal: swiftshader tidak render WebGL ke framebuffer; model tetap load (console `[Live2D] Model loaded`).
-- **TTS 429 atau suara browser terus?** Kuota provider TTS habis (mis. Gemini free tier); sistem otomatis jatuh ke suara browser. Tunggu reset kuota atau isi billing. Detail provider di menu Mesin Suara.
-- **Generate TTS lambat kok belum bersuara?** Generate yang lambat bukan kegagalan: fallback suara browser hanya terjadi kalau provider benar-benar error (HTTP/network) atau request menggantung sampai batas (±2 menit per request). Provider yang rutin lebih lambat dari itu = provider/kuota bermasalah, bukan batas aplikasi.
-- **Suara panjang terpotong atau berjeda?** Pipeline per-kalimat menunggu latensi provider (Gemini sekitar 12 sampai 16 detik per request); segmen berikutnya di-prefetch, jadi pastikan jaringan stabil.
+  upload jalan lewat JSON base64 ke `/api/model/upload` atau `/api/model/import-zip`
+  dengan batas body 512 MB khusus dua rute itu. Untuk kegagalan upload
+  folder besar, periksa respons HTTP dan ukuran payload base64. Di shell,
+  gunakan dialog folder native.
+- **Alamat bind server?** Default `127.0.0.1`. Variabel `HOST` mengubah
+  alamat bind Axum. `HOST=0.0.0.0` membuka listener ke antarmuka jaringan,
+  termasuk API lokal yang tidak memakai autentikasi pengguna.
+- **Model blank di headless?** Untuk harness motion, cek status load dan
+  hasil capture canvas sinkron. Jendela yang tidak terlihat bisa
+  menghentikan rAF. Jalur capture ada di [Motion Studio](MOTION-SYSTEM-SPEC.md).
+- **Latar belum tersimpan?** Pilih gambar PNG, JPG, WebP, atau GIF hingga
+  3 MB di **Karakter → Latar Panggung**. Setelah pratinjau muncul, pilih
+  **Simpan karakter**. **Simpan suara** hanya menyimpan pengaturan suara.
+- **Suara tidak terdengar?** Buka **Pengaturan → Suara → Coba suara**.
+  Tes bisa dijalankan sebelum mengimpor karakter. Jika contoh berhasil,
+  pilih **Simpan suara** lalu gunakan **Bacakan teks saya** di Chat.
+- **TTS 429 atau suara browser terus?** Periksa kuota penyedia jika muncul
+  429. Mode **Otomatis** memakai suara sistem jika SuperTonic belum tersedia.
+  Jika kamu mengganti layanan atau alamat, isi ulang kunci API bila diperlukan.
+- **Generate TTS lambat?** Panggung menunggu fase sintesis. Timeout
+  `fetchTTSAudio` mulai dari 120 detik dan menyesuaikan panjang teks serta
+  terjemahan bahasa. Error atau timeout dapat memicu fallback suara browser.
+- **Suara panjang berjeda?** Saat memakai pipeline per segmen, segmen
+  berikutnya disiapkan sambil memutar yang sekarang. Mode hemat request
+  mengirim satu balasan utuh ke TTS.
 - **VTuber Twitch feed kosong padahal "Terhubung"?** Sebagian ISP atau proxy memblokir TMI chat Twitch; coba VPN atau hotspot, atau pakai provider YouTube/mock.
-- **Assistant menolak menjalankan perintah?** Itu fitur: `write_file` dan `run_command` menunggu persetujuanmu di kartu approval panel Assistant.
-- **STT tidak mulai merekam?** Karakter sedang bicara TTS; push-to-talk sengaja ditolak saat itu (anti-echo, supaya dia tidak mengobrol dengan dirinya sendiri).
-- **TTS/STT native diam, atau "engine native tidak tersedia"?** Engine native sekarang library in-process (bukan lagi sidecar exe). STT butuh `cargo build --release -p lumimi --features engine-stt` (cmake plus LLVM/libclang di PATH plus `LIBCLANG_PATH`); TTS jalan tanpa itu. Tanpa build STT, pilih provider TTS/STT lain, dan fitur degrade dengan anggun.
-- **Native pertama kali lama, atau "mengunduh model…"?** Model tidak dibundel: diunduh sekali on-demand (SuperTonic sekitar 385 MB, Whisper GGML sekitar 40 sampai 150 MB) dari HuggingFace lalu di-cache (`~/.cache/supertonic3` plus `engines/models/`). Butuh online sekali; offline sebelum terunduh memunculkan error jelas dan fitur degrade. Unduhan ditulis atomik (`.part` lalu di-rename plus cek content-length), jadi putus di tengah tidak meninggalkan file korup; status "tersedia" berarti manifest lengkap (16 file SuperTonic), bukan sekadar vocoder.onnx. Tombol Hapus di panel Mesin Native (pengaturan, bagian Voice Engine) membersihkan semua lokasi itu sekaligus — termasuk cache bersama `~/.cache/supertonic3` — lewat `POST /api/media/delete`.
+- **Assistant menunggu izin?** Cek kartu persetujuan rencana atau tool.
+  Izin "selalu izinkan" berlaku selama runtime dan cakupannya tergantung
+  tool. Lihat [Assistant](MODES.md#ai-assistant).
+- **Lumimi masih menyebut hal yang sudah dihapus?** Buka **Chat → Memori**
+  untuk memeriksa ingatan yang tersimpan. Jika teks lama masih ada di
+  percakapan, **Bersihkan chat** menghapus konteks Chat dan Pet. Salinan
+  yang pernah kamu simpan ke Agenda tetap ada.
+- **Tidak ingin disapa saat bekerja?** Buka **Chat → Sapaan**, lalu pilih
+  **Jeda sapaan 1 jam** atau tetapkan jam tenang. Jika jeda sudah selesai
+  tetapi sapaan belum muncul, periksa izin sapaan, sesi fokus, pengaturan
+  Inisiatif, dan koneksi AI.
+- **Mikrofon tidak menangkap suara?** Pilih **Mic → Uji mic** di Chat atau
+  **Bicara → Uji mic** di Pet. Izinkan mikrofon di pengaturan privasi Windows
+  atau browser. Jika indikator tidak bergerak, coba perangkat lain. Akhiri
+  rekaman di jendela lain sebelum merekam lagi.
+- **Bahasa transkrip keliru?** Untuk Whisper di browser, ubah **Bahasa
+  ucapan** ke bahasa yang akan digunakan atau pilih **Deteksi otomatis**.
+  Di Chat biarkan kirim otomatis tidak dicentang agar bisa menyunting teks.
+- **Pet sulit diklik?** Di jendela utama pilih **Pet → Matikan klik tembus**.
+  **Kembali ke Chat** membiarkan Pet terbuka. Untuk menutupnya pilih **Tutup Pet**.
+- **STT native tidak tersedia?** `GET /api/media/status` menunjukkan
+  `stt.compiled` dan `stt.available`. Whisper native di shell perlu
+  `cargo build --release -p lumimi --features engine-stt`, CMake,
+  LLVM/libclang, dan file model. Chat dan Pet dengan provider `auto` atau `local`
+  memakai STT browser ketika native belum tersedia. Unduhan pertama memerlukan
+  akses ke jsDelivr dan Hugging Face. Jika unduhan gagal, periksa koneksi
+  dan rekam ulang.
+  SuperTonic sudah didukung build bawaan dan memakai model yang berbeda.
+- **Model suara native belum tersedia?** Buka **Pengaturan → Suara →
+  Unduhan suara dan mikrofon**. Paket hanya membawa engine. Unduhan
+  SuperTonic dan Whisper berasal dari HuggingFace. Core mencari model
+  di `engines/models/` dan bisa memakai cache SuperTonic bersama
+  `~/.cache/supertonic3` bila lengkap. Status SuperTonic tersedia
+  memerlukan 16 file manifest. Tombol Hapus memakai
+  `POST /api/media/delete` dan turut membersihkan cache bersama untuk
+  SuperTonic.
 - **STT native kurang akurat?** Default model `base`. Ganti `stt.engineModel` ke `small` atau `medium` di `data/config.json` (lebih akurat, lebih berat, unduhan lebih besar). Model `tiny` paling ringan tapi paling sering salah kata.
 - **STT error "stt.apiKey belum diisi" / "HTTP 401" saat provider `openai`?** Provider cloud ini hanya jalan bila `config.json` punya `"stt": { "provider": "openai", "apiKey": "sk-..." }`; 401/403 berarti kunci salah, 404 berarti `stt.endpoint` tidak memuat `/v1` (isi base URL, mis. `https://api.groq.com/openai/v1` — path `/audio/transcriptions` ditempel otomatis). Audio diunggah ke endpoint itu — provider ini pilihan sadar, tidak pernah default.

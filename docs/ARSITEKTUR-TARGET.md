@@ -1,18 +1,10 @@
 # Arsitektur, Alur, dan Behavioral Modes — Kontrak Perilaku
 
-> **Status (2026-09-29): KONTRAK PERILAKU BEKU — bukan target, bukan tutorial.**
-> Rework Fase 2–6 selesai 2026-09-19; integrasi ulang View → Engine sudah
-> jalan. Dokumen yang dulu 48 seksi (±1.746 baris) dipadatkan ke kontrak yang
-> masih dirujuk kode: §§1–18 (mental model + policy) dan §§32–34 (§36
-> checklist pindah mode, dengan koreksi: pengecualian teardown penuh =
-> `MODES.md`). Yang dibuang: tutorial contoh debug, fase integrasi yang sudah
-> lewat, golden rules/meta sesi lama, dan seksi yang otoritasnya sudah pindah
-> (engine motion/parameter → `MOTION-SYSTEM-SPEC.md` + `MODEL-AGNOSTIC-RULES.md`).
->
-> **Aturan baca:** dokumen ini mengikat HANYA untuk kontrak perilaku di bawah.
-> Untuk motion baca `MOTION-SYSTEM-SPEC.md`, untuk makna parameter baca
-> `MODEL-AGNOSTIC-RULES.md`, untuk mode baca `MODES.md`. Kalau bertentangan,
-> tiga dokumen itu yang menang.
+> Dokumen ini menetapkan kontrak perilaku di §§1–18, §§32–34, dan §36.
+> Bagian bernomor lain menyimpan konteks historis. Untuk siklus hidup
+> yang berjalan hari ini lihat [MODES.md](MODES.md), untuk transport lihat
+> [arsitektur Tauri dan Rust](ARCHITECTURE-TAURI-RUST.md), dan untuk
+> penerjemahan gerak lihat [Motion Studio](MOTION-SYSTEM-SPEC.md).
 
 ---
 
@@ -98,8 +90,7 @@ Agent dapat:
 - memakai tools;
 - meminta approval;
 - melakukan cancel;
-- melakukan queue/park;
-- memodifikasi task.
+- mengganti tugas aktif.
 
 ---
 
@@ -420,7 +411,11 @@ Worker berbeda dari Companion karena fokusnya adalah **task completion**, bukan 
 
 # 9. Worker Task Identity
 
-Worker tidak idealnya hanya mempunyai:
+Core saat ini memberi ID pada `activeTask` dan memakai satu slot. Tugas
+baru ditolak ketika slot terisi. Field `parkedTasks` masih kosong. Desain
+antrean berikut adalah target bila fitur park dilanjutkan.
+
+Worker membutuhkan lebih dari:
 
 ```text
 busy = true
@@ -479,23 +474,15 @@ Saat paused:
 ACTIVE SLOT = task tersebut
 ```
 
-Task baru tetap park/queue.
+Pada core saat ini, ask baru ditolak sampai slot bebas.
 
 ---
 
 # 11. Worker Cancel
 
-Gunakan task identity:
-
-```text
-cancel(taskId)
-```
-
-Target dapat berupa:
-
-- active task;
-- paused task;
-- parked task.
+Pada core saat ini, `POST /api/assistant/cancel` menargetkan slot aktif,
+baik saat berjalan maupun saat menunggu approval. Pembatalan terarah
+dengan `taskId` untuk tugas yang diparkir adalah bagian desain antrean.
 
 Cancel bersifat cooperative.
 
@@ -509,7 +496,9 @@ Penting:
 
 Modify active task bukan sekadar task independen baru.
 
-Target ordering:
+Pada core saat ini, modify membatalkan atau melepas slot aktif lalu
+mencoba menjalankan pengganti setelah slot bebas. Urutan berikut adalah
+kontrak desain jika antrean Worker tersedia.
 
 ```text
 A → A' → B → C
@@ -753,7 +742,10 @@ Companion proactive sebaiknya ditekan agar tidak mengganggu task.
 
 Companion proactive tidak berjalan.
 
-> Ini adalah target policy dari arsitektur sebelumnya. Repo hasil revert harus diverifikasi ulang sebelum mengklaim sudah memiliki behavior tersebut.
+Gate panggung memeriksa toggle Brain, mode aktif dan status Worker.
+Di `stage`, pekerjaan aktif atau permintaan izin tertunda menahan
+komentar spontan. Input pengguna tetap dapat diproses. Lihat
+[MODES.md](MODES.md#mode-aktif-dan-teardown).
 
 ---
 
@@ -923,9 +915,8 @@ Stale resource milik A boleh perlu dibersihkan, tetapi jangan mengubah state mod
 
 # 35. Context Switching — DICABUT (2026-09-29)
 
-Bagian ini bertentangan dengan `MODES.md` (teardown penuh saat pindah mode)
-dan konflik itu sudah diputuskan: **yang menang = `MODES.md`**. Jangan
-menghidupkan kembali isi lama bagian ini dari history git.
+Siklus hidup runtime mode saat ini dijelaskan di
+[MODES.md](MODES.md#mode-aktif-dan-teardown).
 
 ---
 

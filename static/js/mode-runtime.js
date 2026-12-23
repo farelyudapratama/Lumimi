@@ -48,11 +48,24 @@
   }
 
   // ── Mode switching ───────────────────────────────────────────
+  const switcher = $("#mode-switch");
+  for (const mode of ["chat", "pet", "assistant", "vtuber"]) {
+    const button = switcher?.querySelector(`[data-mode="${mode}"]`);
+    if (!button) continue;
+    button.append(__t("top.tab." + mode));
+    switcher.append(button);
+  }
+  $("#btn-toggle-controls")?.append(__t("start.settings"));
+  $("#btn-projek-rail")?.append(__t("start.projects"));
+
   function setPanel(mode) {
     $$(".mode-panel").forEach((p) => p.classList.add("hidden"));
     const panel = $("#mode-" + mode);
     if (panel) panel.classList.remove("hidden");
-    $$("#mode-switch button").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+    $$("#mode-switch button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === mode);
+      b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+    });
     // Workspace agent melebar dan pane teknis hanya hidup di mode Assistant.
     const workspace = $("#agent-workspace");
     if (workspace) workspace.classList.toggle("agent-wide", mode === "assistant");
@@ -69,14 +82,25 @@
     if (lbl) lbl.textContent = labels[mode] || mode;
   }
 
-  async function switchMode(mode) {
-    if (mode === active) { setPanel(mode); return; }
+  // Urutkan klik cepat agar hanya satu panel memiliki lifecycle aktif.
+  let transition = Promise.resolve();
+  let chatScroll = 0;
+  function switchMode(mode, focusWorker = false) {
+    transition = transition.catch(e => console.warn("[mode]", e)).then(() => activate(mode, focusWorker));
+    return transition;
+  }
+
+  async function activate(mode, focusWorker) {
+    if (mode === active) return;
+    if (active === "chat") chatScroll = $("#chat-log")?.scrollTop ?? 0;
     // 1) hancurkan runtime client lama (UI saja — assistant & pet di server
     //    adalah layanan mandiri, tidak ikut dimatikan). Speech aktif ikut
     //    dihentikan (checklist §36 arsitektur: bicara tidak menyambung silang
     //    antar mode).
     try { if (destroyFn) destroyFn(); } catch (e) { console.warn("[mode] teardown lama gagal:", e); }
     destroyFn = null;
+    window.voiceInput?.reset();
+    window.__live2dAgent?.stopPackReaction?.();
     try { window.__live2dAgent && window.__live2dAgent.stopSpeaking && window.__live2dAgent.stopSpeaking(); } catch (e) {}
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     // 2) mode aktif untuk PANEL; server hanya membongkar runtime vtuber.
@@ -86,11 +110,16 @@
     const serverMode = mode === "chat" ? "stage" : mode;
     try { await modeSet(serverMode); } catch (e) { console.warn("[mode] server switch:", e.message); }
     active = mode;
+    window.voiceInput?.cancel();
     setPanel(mode);
     // 3) nyalakan runtime client baru
     if (mode === "vtuber") destroyFn = startVtuberClient();
-    else if (mode === "assistant") destroyFn = startAssistantClient();
+    else if (mode === "assistant") destroyFn = startAssistantClient(focusWorker);
     else if (mode === "pet") destroyFn = startPetClient();
+    else if (mode === "chat" && $("#chat-log")) {
+      $("#chat-log").scrollTop = chatScroll;
+      $("#bubble-input")?.focus?.({ preventScroll: true });
+    }
   }
 
   // ═════════════════════════════════════════════════════════════
@@ -320,10 +349,10 @@
   // Panel ini hanya LAYAR: runtime assistant di server adalah layanan
   // mandiri (tetap hidup saat pindah panel / CLI agent memakainya juga).
   // ═════════════════════════════════════════════════════════════
-  function startAssistantClient() {
+  function startAssistantClient(focusWorker) {
     if (window.__agentPanel && typeof window.__agentPanel.start === "function") {
       try {
-        return window.__agentPanel.start();
+        return window.__agentPanel.start(focusWorker);
       } catch (e) {
         console.warn("[assistant] panel gagal nyala:", e);
         return function () {};
@@ -340,81 +369,83 @@
   // ═════════════════════════════════════════════════════════════
   function startPetClient() {
     const status = $("#pet-status");
-    let throughOn = false;
+    const launch = $("#pet-launch"), close = $("#pet-close"), through = $("#pet-through");
+    let running = false, throughOn = false, native = false, busy = false, revision = 0;
+    let error = "";
+    let mounted = true;
+    const hasCharacter = () => !!window.__live2dAgent?.isReady?.();
+    function paint() {
+      const ready = hasCharacter();
+      $("#pet-character").textContent = ready ? window.__live2dAgent.characterFolderName() : "";
+      launch.hidden = running || !ready;
+      close.hidden = !running;
+      through.hidden = !running || !native;
+      through.textContent = __t(throughOn ? "pet.clickThroughOnBtn" : "pet.clickThrough");
+      through.setAttribute("aria-pressed", String(throughOn));
+      launch.disabled = close.disabled = through.disabled = busy;
+      $("#pet-guide").hidden = !running;
+      $("#pet-through-guide").hidden = through.hidden;
+      const message = error || __t(running ? (throughOn ? "pet.throughActive" : "pet.windowOpen") :
+        ready ? "pet.notOpen" : "start.petMissing");
+      if (status.textContent !== message) status.textContent = message;
+    }
     async function checkStatus() {
+      if (busy || !mounted) return;
+      const id = ++revision;
       try {
         const st = await modeGet();
-        if (!st.pet?.running) {
-          status.textContent = __t("pet.notOpen");
-          throughOn = false;
-        } else if (st.pet.shell) {
-          status.textContent =
-            (st.pet.shell === "tauri"
-              ? __t("pet.shellTauri")
-              : __t("pet.shellBrowser")) +
-            (st.pet.clickThrough ? __t("pet.clickThroughOn") : "") +
-            (st.pet.shell === "tauri" ? "" : __t("pet.noClickThrough"));
-        } else {
-          status.textContent = __t("pet.windowOpen");
+        if (!mounted || id !== revision) return;
+        if (running !== !!st.pet?.running || throughOn !== !!st.pet?.clickThrough) error = "";
+        running = !!st.pet?.running;
+        native = st.pet?.shell === "tauri";
+        throughOn = running && native && !!st.pet.clickThrough;
+        paint();
+        return running;
+      } catch {
+        if (mounted && id === revision) status.textContent = __t("pet.statusError");
+      }
+    }
+    async function change(action, data) {
+      if (!mounted || busy || (action === "launch" && (!hasCharacter() || running))) return;
+      revision++;
+      busy = true;
+      error = "";
+      paint();
+      if (action === "launch") status.textContent = __t("pet.opening");
+      if (action === "close") window.voiceInput?.reset();
+      try {
+        await post("/api/pet/" + action, data);
+      } catch (e) {
+        if (mounted) {
+          busy = false;
+          error = __t("sys.errGeneric", { msg: e.message });
+          paint();
         }
-        paintThrough();
-      } catch (e) { status.textContent = ""; }
+        return;
+      }
+      busy = false;
+      await checkStatus();
     }
-    function paintThrough() {
-      const b = $("#pet-through");
-      if (b) {
-        b.textContent = throughOn ? __t("pet.clickThroughOnBtn") : __t("pet.clickThrough");
-        b.classList.toggle("active", throughOn);
-      }
-    }
-    const onLaunch = async () => {
-      status.textContent = __t("pet.opening");
-      try {
-        const d = await post("/api/pet/launch");
-        status.textContent = d.how ? __t("pet.openedHow", { how: d.how }) : __t("pet.opened");
-        checkStatus();
-      } catch (e) {
-        status.textContent = __t("sys.errGeneric", { msg: e.message });
-      }
-    };
-    const onClose = async () => {
-      try { await post("/api/pet/close"); } catch (e) {}
-      throughOn = false;
-      paintThrough();
-      status.textContent = __t("pet.closed");
-    };
-    // Klik-tembus hanya ada di shell Tauri; server mengabaikan bila shell
-    // browser. Saat menyala, satu-satunya cara mematikan adalah dari sini —
-    // klik pada jendela pet menembus ke desktop.
-    const onThrough = async () => {
-      throughOn = !throughOn;
-      paintThrough();
-      try {
-        const d = await post("/api/pet/clickthrough", { on: throughOn });
-        throughOn = !!d.clickThrough;
-        paintThrough();
-      } catch (e) {
-        throughOn = false;
-        paintThrough();
-      }
-    };
+    const onLaunch = () => change("launch");
+    const onClose = () => change("close");
+    const onThrough = () => change("clickthrough", { on: !throughOn });
+    const onChat = () => switchMode("chat");
+    $("#pet-chat").addEventListener("click", onChat);
+    window.addEventListener("character:ready", checkStatus);
+    launch.disabled = close.disabled = through.disabled = true;
     $("#pet-launch").addEventListener("click", onLaunch);
     $("#pet-close").addEventListener("click", onClose);
     $("#pet-through").addEventListener("click", onThrough);
-    checkStatus();
-    const iv = setInterval(checkStatus, 5000);
-    // Auto-buka saat panel pet dipilih — TAPI hanya kalau jendela belum
-    // jalan; onLaunch mematikan-menyalakan, jadi re-enter panel tidak
-    // me-restart jendela yang sudah ada.
-    (async () => {
-      try {
-        const st = await modeGet();
-        if (st.pet?.running) { checkStatus(); return; }
-      } catch (e) {}
-      onLaunch();
-    })();
+    const iv = setInterval(checkStatus, 2000);
+    // Membuka ulang Pet akan menutup jendela lama. Tunggu status sebelum memutuskan.
+    void checkStatus().then((running) => {
+      if (mounted && running === false && hasCharacter()) void onLaunch();
+    });
 
     return function destroy() {
+      mounted = false;
+      window.removeEventListener("character:ready", checkStatus);
+      $("#pet-chat").removeEventListener("click", onChat);
       // Panel ditutup ≠ jendela pet ditutup: pet adalah layanan mandiri
       // (kontrak baru sejak shell Tauri). Yang dilepas hanya UI panel.
       $("#pet-launch").removeEventListener("click", onLaunch);
@@ -426,10 +457,9 @@
 
   // ── Boot ─────────────────────────────────────────────────────
   $$("#mode-switch button").forEach((b) => b.addEventListener("click", () => switchMode(b.dataset.mode)));
-  modeGet().then((st) => {
-    // mode tersimpan di server hanya berlaku sesi runtime; UI selalu mulai chat
-    setPanel("chat");
-  }).catch(() => setPanel("chat"));
+  $("#stage-agent-chip")?.addEventListener("click", () => switchMode("assistant", true));
+  // Panel awal tidak perlu menunggu jaringan atau menimpa navigasi pengguna.
+  setPanel("chat");
 
   // ekspor untuk debug
   window.__modeRuntime = { switchMode, get active() { return active; } };

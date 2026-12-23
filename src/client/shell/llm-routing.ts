@@ -1,7 +1,7 @@
 import { getLang, t } from "../i18n/index";
 import { openConnectionEditor } from "./llm-connection-editor";
 import {
-  connectionNames, connectionRequest, connectionState, errorSummary, ROLE_KEYS,
+  chatConnectionState, connectionNames, connectionRequest, connectionState, errorSummary, ROLE_KEYS,
   type Connection, type ConnectionConfig, type RolePlan,
 } from "./llm-connections-model";
 
@@ -38,10 +38,17 @@ export function startLlmRouting(): () => void {
   const titleGroup = el("div");
   titleGroup.append(heading, count);
   let editorClose: (() => void) | null = null;
-  const add = button(t("api.add"), () => {
-    editorClose = openConnectionEditor(null, () => { void refresh(true); });
-  }, "api-button api-primary");
-  header.append(titleGroup, add);
+  const add = button(t("start.api"), () => editConnection(null), "api-button api-primary");
+  const local = button(t("start.local"), () => {
+    const wizard = document.querySelector<HTMLDetailsElement>("#local-wizard");
+    if (!wizard) return editConnection(null, true);
+    wizard.open = true;
+    wizard.querySelector("select")?.focus();
+    wizard.scrollIntoView({ block: "start" });
+  });
+  const actions = el("div", "api-actions");
+  actions.append(add, local);
+  header.append(titleGroup, actions);
   const tabs = el("div", "api-tabs");
   tabs.setAttribute("role", "tablist");
   tabs.setAttribute("aria-label", t("api.sections"));
@@ -98,8 +105,30 @@ export function startLlmRouting(): () => void {
   let config: ConnectionConfig = { connections: [], activeId: null };
   let names = new Map<string, string>();
   let routeSignature = "";
+  let chatSignature = "";
+  let lastChat: "success" | "error" | undefined;
+  function showStatus(state: string) {
+    document.body.dataset.chatAi = state;
+    window.dispatchEvent(new Event("chat:availability"));
+  }
   const cards = new Map<string, { signature: string; node: HTMLElement }>();
   const lifetime = new AbortController();
+  function editConnection(conn: Connection | null, localPreset = false) {
+    editorClose = openConnectionEditor(conn, async () => {
+      const existing = new Set(cards.keys());
+      lastChat = undefined;
+      notice.hidden = true;
+      list.inert = true;
+      try { await refresh(true); } finally { list.inert = false; }
+      if (!alive || !visible()) return;
+      const id = conn?.id ?? config.connections.find(c => !existing.has(c.id))?.id;
+      const card = id && cards.get(id)?.node;
+      if (!card) return;
+      selectView(0);
+      card.querySelector("details")!.open = true;
+      card.querySelector<HTMLButtonElement>(".api-test")?.focus();
+    }, localPreset);
+  }
   function visible() { return !document.hidden && host!.getClientRects().length > 0; }
   function message(text: string, error = false) {
     notice.replaceChildren(el("span", "", text));
@@ -157,10 +186,8 @@ export function startLlmRouting(): () => void {
       body.append(errorDetails);
     }
     const actions = el("div", "api-actions");
-    const edit = button(t("conn.edit"), () => {
-      editorClose = openConnectionEditor(conn, () => { void refresh(true); });
-    });
-    const test = button(t("conn.test"), () => { void testConnection(conn, test); });
+    const edit = button(t("conn.edit"), () => editConnection(conn));
+    const test = button(t("start.test"), () => { void testConnection(conn, test); }, "api-button api-test");
     const setDefault = button(t("api.setDefault"), () => { void mutate(setDefault, { action: "setActive", id: conn.id }, t("api.defaultNotice", { name })); });
     setDefault.disabled = conn.id === config.activeId;
     const deletion = el("div", "api-delete-confirm");
@@ -170,7 +197,7 @@ export function startLlmRouting(): () => void {
     const confirm = button(t("api.confirmDelete"), () => { void mutate(confirm, { action: "delete", id: conn.id }, t("api.deletedNotice", { name })); }, "api-button api-danger");
     deletion.append(el("p", "", t("api.deleteQuestion", { name })), cancel, confirm);
     actions.append(edit, test, setDefault, deleteButton);
-    body.append(actions, deletion);
+    body.append(el("p", "api-help", t("start.testHint", { target: conn.baseUrl || conn.provider || name })), actions, deletion);
     details.append(summary, body);
     row.append(toggle, details);
     return row;
@@ -179,6 +206,8 @@ export function startLlmRouting(): () => void {
   function renderConnections(next: ConnectionConfig) {
     config = next;
     names = connectionNames(next.connections);
+    tabs.hidden = !next.connections.length;
+    if (tabs.hidden) selectView(0);
     count.textContent = t("api.count", { enabled: next.connections.filter((c) => c.enabled === true).length, total: next.connections.length });
     const ids = new Set(next.connections.map((c) => c.id));
     for (const [id, card] of cards) {
@@ -272,15 +301,28 @@ export function startLlmRouting(): () => void {
     controller?.abort();
     control.disabled = true;
     control.textContent = t("cfg.testing");
+    notice.hidden = true;
     try {
       const response = await connectionRequest<{ valid: boolean; reply?: string }>("/api/test", { connection: conn }, lifetime.signal);
       if (!alive) return;
       message(response.valid ? t("api.testPassed", { name: names.get(conn.id) || conn.id }) : t("api.testFailed", { name: names.get(conn.id) || conn.id }), !response.valid);
+      if (response.valid && document.body.classList.contains("mode-chat")) {
+        const back = button(t("start.back"), () => {
+          document.getElementById("btn-close-controls")?.click();
+          const retry = document.getElementById("chat-retry");
+          (retry?.getClientRects().length ? retry : document.getElementById("bubble-input"))?.focus();
+        });
+        notice.append(back);
+        if (visible()) back.focus();
+      }
+      notice.scrollIntoView({ block: "nearest" });
     } catch (error) {
       if (alive) message(t("api.testError", { name: names.get(conn.id) || conn.id, error: (error as Error).message }), true);
+      notice.scrollIntoView({ block: "nearest" });
     } finally {
+      lastChat = undefined;
       busy = false;
-      if (alive) { control.disabled = false; control.textContent = t("conn.test"); void refresh(true); }
+      if (alive) { control.disabled = false; control.textContent = t("start.test"); void refresh(true); }
     }
   }
 
@@ -298,8 +340,19 @@ export function startLlmRouting(): () => void {
         connectionRequest<{ roles: RolePlan[] }>("/api/llm/routing", undefined, signal),
       ]);
       if (!alive || signal.aborted || generation !== revision) return;
+      if (configResult.status === "fulfilled" && routingResult.status === "fulfilled") {
+        const plans = routingResult.value.roles;
+        const next = configResult.value;
+        const candidates = plans.find(p => p.role === "chat")?.candidates;
+        const signature = JSON.stringify(candidates?.map(c => next.connections.find(conn => conn.id === c.id)));
+        if (signature !== chatSignature) lastChat = undefined;
+        chatSignature = signature;
+        const state = chatConnectionState(next, plans);
+        showStatus(lastChat && ["success", "error", "untested"].includes(state) ? lastChat : state);
+      } else showStatus("unknown");
       if (configResult.status === "fulfilled") {
         renderConnections(configResult.value);
+        window.dispatchEvent(new CustomEvent("daily:connections", {detail:configResult.value.connections}));
       } else {
         message(t("api.loadFailed"), true);
         notice.append(button(t("api.retry"), () => { void refresh(true); }));
@@ -315,14 +368,24 @@ export function startLlmRouting(): () => void {
       if (alive && generation === revision && visible()) timer = window.setTimeout(() => { void refresh(); }, 15000);
     }
   }
+  // Chat streaming tidak menulis testStatus. Pertahankan hasilnya selama rute masih sama.
+  window.addEventListener("daily:provider", () => {
+    lastChat = "success";
+    showStatus(lastChat);
+  }, { signal: lifetime.signal });
+  window.addEventListener("chat:failed", () => {
+    lastChat = "error";
+    void refresh(true);
+  }, { signal: lifetime.signal });
+  window.addEventListener("daily:settings", () => void refresh(true), { signal: lifetime.signal });
   const visibility = () => {
     if (visible()) void refresh();
-    else { window.clearTimeout(timer); controller?.abort(); }
+    else window.clearTimeout(timer);
   };
   const observer = new MutationObserver(visibility);
   for (const target of [pane, drawer]) if (target) observer.observe(target, { attributes: true, attributeFilter: ["class", "hidden"] });
   document.addEventListener("visibilitychange", visibility);
-  void refresh();
+  void refresh(true);
   function destroy() {
     alive = false;
     revision++;

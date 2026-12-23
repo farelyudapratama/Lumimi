@@ -1,3 +1,7 @@
+import { handleAgenda, parseAgenda } from "./shell/agenda";
+import { mountDailySettings } from "./shell/daily-settings";
+import { mountAgenda } from "./shell/agenda-view";
+
 /**
  * client/bundle-entry.ts — Single entrypoint that bundles the TS client core into
  * static/js/bundle.js and installs it onto `window` for the legacy static/js/app.js
@@ -31,9 +35,11 @@ import { collectNativeExpressions } from "./engine/native-expressions";
 import { buildNativeClips, buildNativeClipsFromCounts } from "./engine/native-clips";
 import * as LipSync from "./speech/lip-sync";
 import { createSpeechPolicy } from "./speech/speech-policy";
+import { mountMicrophone } from "./speech/microphone";
 import * as Character from "./character/runtime";
 import { directorToIntents, behaviorToIntents } from "./character/adapters";
 import * as i18n from "./i18n/index";
+import { mountAffinity } from "./shell/affinity-settings";
 import { transport } from "./transport/index";
 import "./agent/directive-parser";
 import "./agent/brain"; // installs window.__agent at module load
@@ -108,12 +114,13 @@ if (typeof window !== "undefined") {
   try { startProjekRail(); } catch {}
   // Hint panggung memudar setelah interaksi pertama (drag/zoom).
   try { startStageHintFade(); } catch {}
-  // Rencana routing LLM (read-only) di bawah daftar koneksi tab AI.
-  try { startLlmRouting(); } catch {}
-  // Panel Filter Chat (moderasi komentar penonton) di tab AI.
-  try { startChatFilter(); } catch {}
-  // Mount ada setelah panel Assistant membangun halaman teknis; panel memanggil
-  // start ulang saat tab Browser tersedia.
   i18n.init();
+  mountAffinity();
+  if (document.getElementById("mic-panel")) window.voiceInput = mountMicrophone();
+  try { startLlmRouting(); } catch {}
+  try { startChatFilter(); } catch {}
+  window.__isAgenda = text => !!parseAgenda(text, Date.now());
+  window.__handleAgenda = handleAgenda;
+  if (document.getElementById("agenda")) void mountDailySettings().finally(mountAgenda);
   console.log("🎭 Lumimi: TS core installed (MotionDSL/Registry/Runtime/Taxonomy/LipSync + brain + i18n)");
 }

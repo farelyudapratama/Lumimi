@@ -30,6 +30,7 @@ const DICTS: Record<Lang, Record<string, string>> = { id: DICT_ID, en: DICT_EN }
 const LS_KEY = "l2d.lang";
 
 let lang: Lang = "id";
+let userOverride = false;
 
 function normalize(v: unknown): Lang | null {
   return v === "id" || v === "en" ? v : null;
@@ -45,14 +46,15 @@ export function getLang(): Lang {
 }
 
 /** Ganti bahasa: tulis localStorage + mirror ke config (untuk bahasa AI di
- *  sisi server). Pemanggil (panel pengaturan) yang memutuskan reload halaman —
- *  app.js legacy punya banyak state modul, sweep tanpa reload tidak memadai. */
-export function setLang(next: Lang): void {
+ *  sisi server). Mengembalikan Promise yang selesai saat sinkronisasi server
+ *  tuntas (atau gagal diam-diam) agar pemanggil bisa menunggu sebelum reload. */
+export function setLang(next: Lang): Promise<void> {
+  userOverride = true;
   lang = normalize(next) ?? "id";
   try {
     localStorage.setItem(LS_KEY, lang);
   } catch {}
-  persistToServer(lang);
+  return persistToServer(lang);
 }
 
 export function t(key: string, vars?: Record<string, string | number>): string {
@@ -86,11 +88,11 @@ export function apply(root: ParentNode = document): void {
   document.documentElement.lang = lang;
 }
 
-function persistToServer(l: Lang): void {
+function persistToServer(l: Lang): Promise<void> {
   // Selesaikan basis dulu (embedded → IPC server_port; dev: no-op) supaya
   // mirror bahasa tidak melayang ke origin salah saat port server bergeser.
   // Gagal kirim = diam — localStorage tetap sumber keputusan bahasa.
-  initLoopback()
+  return initLoopback()
     .catch(() => null)
     .then(() =>
       fetch(apiUrl("/api/config"), {
@@ -99,7 +101,8 @@ function persistToServer(l: Lang): void {
         body: JSON.stringify({ action: "saveI18n", i18n: { lang: l } }),
       }),
     )
-    .catch(() => {});
+    .then(() => undefined)
+    .catch(() => undefined);
 }
 
 /** Inisialisasi sinkron (bundle.js dieksekusi sebelum app.js, DOM sudah ter-parse):
@@ -113,29 +116,36 @@ export function init(): void {
 
   if (stored) {
     lang = stored;
-  } else {
-    lang = detectBrowserLang();
-    try {
-      localStorage.setItem(LS_KEY, lang);
-    } catch {}
-    persistToServer(lang);
+    apply();
+    return;
   }
+
+  // First-run: tampilkan deteksi browser langsung, JANGAN tulis localStorage
+  // atau timpa config server dulu sebelum membaca /api/config — kalau config
+  // sudah punya pilihan konkret, nilai itu menang dan ikut disimpan ke lokal.
+  lang = detectBrowserLang();
   apply();
 
-  // Rekonsiliasi first-run: bila config sudah menyimpan pilihan konkret
-  // (mis. dari mesin/browser lain), itu menang atas deteksi otomatis.
-  // Basis API lewat seam (apiUrl) — relatif salah di origin embedded.
   initLoopback()
     .catch(() => null)
     .then(() => fetch(apiUrl("/api/config")))
     .then((r) => (r && r.ok ? r.json() : null))
+    .catch(() => null)
     .then((cfg: any) => {
-      if (stored) return; // repeat visit — localStorage adalah keputusan final
+      if (userOverride) return; // user sudah mengganti bahasa selama fetch berlangsung
       const fromConfig = normalize(cfg?.i18n?.lang);
-      if (fromConfig && fromConfig !== lang) {
+      if (fromConfig) {
         lang = fromConfig;
+        try {
+          localStorage.setItem(LS_KEY, lang);
+        } catch {}
         apply();
+        return;
       }
-    })
-    .catch(() => {});
+      // Config masih "auto"/belum tersedia → simpan hasil deteksi browser.
+      try {
+        localStorage.setItem(LS_KEY, lang);
+      } catch {}
+      persistToServer(lang);
+    });
 }

@@ -141,7 +141,8 @@ pub async fn handle_animate_text(config_path: &Path, body: &Value) -> Value {
     let char_name = sanitize_persona_text(&body.get("characterName").cloned().unwrap_or(Value::Null), 60);
 
     let motion_block = if !motions.is_empty() {
-        let lines = motions.iter().take(24).map(|m| {
+        // Ruang untuk paket karakter setelah gerakan pengguna.
+        let lines = motions.iter().take(48).map(|m| {
             let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
             let desc = m.get("description").and_then(|v| v.as_str()).unwrap_or(id);
             let compat = m.get("compatibleEmotions").and_then(|v| v.as_array())
@@ -150,14 +151,14 @@ pub async fn handle_animate_text(config_path: &Path, body: &Value) -> Value {
                 .map(|s| format!(" (cocok saat: {s})")).unwrap_or_default();
             format!("- {id}: {desc}{compat}")
         }).collect::<Vec<_>>().join("\n");
-        format!("Gerakan buatan user (Motion Studio) — pakai field \"motion\" dengan id PERSIS:\n{lines}\nGerakan ini dirancang user sendiri; utamakan bila maknanya pas. Jangan mengarang id.\n")
+        format!("Gerakan yang tersedia (Motion Studio dan paket karakter) — pakai field \"motion\" dengan id PERSIS:\n{lines}\nUtamakan gerakan yang cocok dengan ucapan. Jangan mengarang id.\n")
     } else {
         String::new()
     };
     let name_line = if char_name.is_empty() { String::new() } else { format!("\nKarakter yang kamu animasikan: {char_name}\n") };
     let note_block = if note_lines.is_empty() { String::new() } else { format!("\nPENJELASAN PARAMETER DARI USER (otoritatif — hormati makna ini):\n{note_lines}\n") };
     let persona_block = if persona_lines.is_empty() { String::new() } else { format!("\nKEPRIBADIAN KARAKTER (ditulis user — pilih emosi, gesture, dan intensity yang konsisten dengan kepribadian ini, jangan generik):\n{persona_lines}\n") };
-    let motion_field = if !motions.is_empty() { "\n   - \"motion\": id gerakan user bila ada yang sangat pas (atau null)" } else { "" };
+    let motion_field = if !motions.is_empty() { "\n   - \"motion\": id gerakan yang cocok (atau null)" } else { "" };
 
     // Blok param mentah + field skema. Penjelasan yang user konfigurasi ikut
     // jadi dasar keputusan; range dicantumkan supaya nilai yang dipilih sah.
@@ -217,7 +218,7 @@ Skema (bukan contoh isi — hanya struktur):\n\
     );
 
     let msgs = vec![llm::ChatMessage { role: "user".into(), content: prompt }];
-    let reply = match llm::llm_for_role(config_path, "motion", &msgs, "").await {
+    let reply = match llm::companion_llm(config_path, "motion", &msgs, "").await {
         Ok(ok) => ok.reply,
         Err(_) => return fallback(),
     };

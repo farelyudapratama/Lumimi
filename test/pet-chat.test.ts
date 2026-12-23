@@ -28,13 +28,13 @@ describe("pet chat — sttText", () => {
     expect(await sttText(empty, new Uint8Array([1]))).toBeNull();
   });
 
-  it("HTTP error / melempar → null (fail-soft)", async () => {
+  it("kegagalan layanan berbeda dari rekaman senyap", async () => {
     const bad = async (): Promise<Response> => new Response("err", { status: 500 });
-    expect(await sttText(bad, new Uint8Array([1]))).toBeNull();
+    await expect(sttText(bad, new Uint8Array([1]))).rejects.toThrow("STT 500");
     const boom = async (): Promise<Response> => {
       throw new Error("offline");
     };
-    expect(await sttText(boom, new Uint8Array([1]))).toBeNull();
+    await expect(sttText(boom, new Uint8Array([1]))).rejects.toThrow("offline");
   });
 });
 

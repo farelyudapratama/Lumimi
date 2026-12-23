@@ -21,6 +21,8 @@ data/
 # model inferensi yang diunduh on-demand (Whisper ggml-*.bin, cache SuperTonic
 # di ~/.cache) — runtime data, bukan source.
 engines/models/
+# runtime ONNX Runtime (DLL DirectML, unduhan setup:ort) - biner pihak ketiga
+engines/runtime/
 
 # state runtime agent (ingatan tool remember — lokal saja)
 .agent-memory/

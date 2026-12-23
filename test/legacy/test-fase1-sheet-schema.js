@@ -400,12 +400,26 @@ ok('role override extraction exists in app.js',
   /function roleOverridesFromSheet\(/.test(appSrc));
 
 section('6. config wiring in the app');
-ok('TTS reads pitch from the model config, not a literal',
-  /u\.pitch = vcfg\.ttsPitch/.test(appSrc));
+const voices = [{ name: 'A', lang: 'en-US' }, { name: 'B', lang: 'id-ID' }];
+const speech = vm.createContext({
+  SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+  speechSynthesis: { getVoices: () => voices },
+});
+for (const name of ['detectTextLang', 'ttsLangForText', 'browserUtterance']) {
+  vm.runInContext(extractFn(appSrc, name), speech);
+}
+const style = Object.freeze({ ttsPitch: 0.7, ttsRate: 1.4, ttsLang: 'id-ID' });
+const sample = speech.browserUtterance('Good morning', style);
+ok('ucapan memakai nada dan kecepatan dari konfigurasi karakter',
+  sample.pitch === 0.7 && sample.rate === 1.4 &&
+  extractFn(appSrc, 'browserTTS').includes('browserUtterance(text, currentModelConfig())'));
 ok('the old hardcoded TTS line is gone',
   !/u\.lang = 'id-ID'; u\.rate = 1; u\.pitch = 1\.15/.test(appSrc));
-ok('voice picking uses the configured language',
-  /vcfg\.ttsLang/.test(appSrc));
+ok('bahasa pilihan mengalahkan deteksi bahasa teks', sample.lang === 'id-ID' && sample.voice === voices[1]);
+ok('mode otomatis mengikuti bahasa teks',
+  speech.browserUtterance('Good morning', { ...style, ttsLang: 'auto' }).voice === voices[0]);
+ok('suara pilihan pengguna mengalahkan pilihan otomatis menurut bahasa',
+  speech.browserUtterance('Halo', { ...style, ttsVoiceName: 'A' }).voice === voices[0]);
 ok('framing on load comes from config, not a hardcoded upper',
   !/frameModel\('upper'\);\s+\/\/ default framing/.test(appSrc));
 ok('applyModelConfig pushes blink into state',

@@ -10,13 +10,55 @@
  *     interpolasi {var} dan variabel tak dikenal dibiarkan apa adanya.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "fs";
-import { join } from "path";
+import { readdirSync, readFileSync, statSync } from "fs";
+import { extname, join } from "path";
 import { DICT_ID } from "../src/client/i18n/dict-id";
 import { DICT_EN } from "../src/client/i18n/dict-en";
 import { t } from "../src/client/i18n/index";
 
 const REPO = join(import.meta.dir, "..");
+
+const IGNORE_DIRS = new Set(["node_modules", ".git", "dist", "target", "data", "cubism", "i18n"]);
+const IGNORE_FILES = new Set([
+  "bundle.js",
+  "i18n.js",
+  "live2d-view.mjs",
+  "pet.js",
+  "harness-motion.mjs",
+  "pixi8.mjs",
+  "live2dcubismcore.min.js",
+]);
+
+function walkCode(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    if (IGNORE_DIRS.has(name)) continue;
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) walkCode(full, out);
+    else if ([".ts", ".js", ".html"].includes(extname(name)) && !IGNORE_FILES.has(name)) out.push(full);
+  }
+  return out;
+}
+
+function runtimeKeys(): { file: string; key: string }[] {
+  const hits: { file: string; key: string }[] = [];
+  // Cocokkan literal penuh t("...") / __t("...") / i18n.t("...") / __i18n.t("...")
+  // sambil mengabaikan konkatenasi dinamis seperti t("prefix." + x).
+  const re = /(?:\b(?:__i18n|i18n)\.)?\b(?:__t|t)\(\s*(["'])([a-zA-Z0-9_]+\.[a-zA-Z0-9_.-]+)\1\s*[,)]/g;
+  for (const full of [...walkCode(join(REPO, "src")), ...walkCode(join(REPO, "static"))]) {
+    const src = readFileSync(full, "utf8");
+    const rel = full.slice(REPO.length + 1);
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(src))) {
+      const key = m[2];
+      // Lewati ekstensi file atau string domain yang bukan kunci kamus.
+      if (/\.(js|ts|css|html|json|png|svg|wav|mp3|onnx|bin|txt|md|exe|dll|zip|moc3|cdi3|physics3|pose3|motion3|exp3|model3|jpg|jpeg|webp|wasm)$/i.test(key)) {
+        continue;
+      }
+      hits.push({ file: rel, key });
+    }
+  }
+  return hits;
+}
 
 function htmlKeys(file: string): string[] {
   const html = readFileSync(join(REPO, file), "utf8");
@@ -51,12 +93,17 @@ describe("i18n dictionaries", () => {
 });
 
 describe("i18n markup coverage", () => {
-  for (const file of ["static/index.html", "static/pet.html", "static/vtuber.html"]) {
+  for (const file of ["static/index.html", "static/pet.html", "static/vtuber.html", "static/capture.html"]) {
     test(`${file} — semua kunci data-i18n* dikenal`, () => {
       const missing = htmlKeys(file).filter((k) => !(k in DICT_ID) || !(k in DICT_EN));
       expect(missing).toEqual([]);
     });
   }
+
+  test("semua kunci literal t()/i18n.t()/__t() di src/ dan static/ dikenal", () => {
+    const missing = runtimeKeys().filter(({ key }) => !(key in DICT_ID) || !(key in DICT_EN));
+    expect(missing).toEqual([]);
+  });
 
   test("index.html memuat core i18n via bundle.js; pet.html via i18n.js", () => {
     expect(readFileSync(join(REPO, "static/index.html"), "utf8")).toContain('src="js/bundle.js"');

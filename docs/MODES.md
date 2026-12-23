@@ -1,48 +1,42 @@
-# docs/MODES.md — Sistem 3 Mode (VTuber / Assistant / Pet)
+# Mode dan layanan Lumimi
 
-Dokumen mengikat untuk arsitektur mode. Aturan di sini menopang UI baru tanpa
-membongkar inti lama.
+## Mode aktif dan teardown
 
-## Aturan inti (terkunci)
+Server menyimpan satu pilihan mode aktif. `modeGet` dan `modeSet` memakai
+IPC `get_mode` dan `set_mode` di shell, dengan jembatan `GET/POST /api/mode`.
+Nilai sah adalah `stage` (Chat, default server), `vtuber`, `assistant`,
+dan `pet`. Start feed VTuber juga menyetel mode server ke `vtuber`.
 
-1. **Satu mode aktif.** `POST /api/mode {mode}` pintu pindah mode di jalur
-   HTTP; di shell Tauri pintu yang sama tersedia sebagai IPC `set_mode`
-   (helper `modeSet` di `src/client/transport/`, HTTP sebagai jembatan
-   transisi). Mode yang sah: `stage` (default) / `vtuber` / `assistant` / `pet`.
-2. **Pindah mode = teardown dulu.** `handleModePost` memanggil `teardownMode(modeLama)`
-   **sebelum** mengaktifkan mode baru: vtuber → `vtuberStop()` (WS/interval server),
-   assistant → `assistantStop()` (riwayat & approval dibuang), pet → `petClose()`
-   (jendela overlay ditutup). Client melakukan hal yang sama di
-   `static/js/mode-runtime.js` (`destroyFn()` + `clearInterval(pollTimer)` +
-   `__live2dAgent.stopSpeaking()` — bicara aktif & antrean speech ikut mati,
-   lihat policy speech di `src/client/speech/speech-policy.ts`).
-3. **Mode non-aktif tidak diproses sama sekali** — tidak ada polling, tidak ada
-   interval, tidak ada feed yang berjalan di latar. Termasuk otak proaktif:
-   event idle/away/return/mood dari companion ditekan saat mode aktif bukan
-   `stage` atau saat task Worker berjalan — gate `proactiveAllowed()` di
-   `reactEvent()` (brain.ts) membaca `/api/mode` SEBELUM memanggil LLM.
-4. Status gabungan selalu bisa dibaca: `GET /api/mode` →
-   `{active, vtuber, assistant, pet}`.
+| Operasi | Perilaku |
+|---|---|
+| Ganti panel | `static/js/mode-runtime.js` melepas panel lama, polling milik panel, dan speech panggung sebelum memasang panel berikutnya. UI mulai di Chat. |
+| Tinggalkan VTuber | Klien melepas feed dan meminta stop. Core juga menghentikan VTuber saat mode server berpindah dari `vtuber`. |
+| Tinggalkan Assistant | Workbench melepas listener, polling, dan stream UI. Core Assistant tetap tersedia untuk tugas aktif, CLI, dan hand-off dari Chat. |
+| Tinggalkan Pet | Panel utama melepas listener dan polling. Overlay ditutup lewat kontrol Tutup atau `POST /api/pet/close`. |
 
-## Shell 4 kolom (2026-09-07)
+Saat masuk ke Pet, panel hanya membuka jendela otomatis bila karakter sudah
+siap dan status menyatakan Pet belum berjalan. Tanpa karakter, pilih
+**Pilih karakter** untuk mengimpor atau memuat model. **Kembali ke Chat**
+memulihkan draf dan posisi gulir. Jendela Pet tetap terbuka.
 
-Layout app ala coding-agent: `[activity+projek/history][stage Live2D][conversation][technical pane]`.
+Status mode menyertakan `active`, status VTuber dan Pet, serta placeholder
+Assistant. Status Worker yang sebenarnya tersedia di `GET /api/assistant/status`.
+Guard proaktivitas panggung menahan idle, away, return, dan mood saat
+mode selain `stage`. Di Chat, guard juga memeriksa status Worker melalui
+[worker-status.ts](../src/client/agent/worker-status.ts). Serah terima
+yang sedang berlangsung, `busy`, atau satu izin tertunda sudah cukup
+untuk menahan komentar spontan. Bila pembacaan gagal, sumber yang masih
+tersedia tetap diperiksa. Input eksplisit dan pengingat lokal tetap
+berjalan. Pet memiliki governor sendiri.
 
-- **Activity bar** (`<nav id="activity">`): switcher mode vertikal — id
-  `mode-switch` + tombol `data-mode` DIPERTAHANKAN agar wiring
-  `mode-runtime.js` tak berubah; tombol projek membuka rail.
-- **Rail projek/history** (`#projek-rail`, dibangun `src/client/shell/projek.ts`
-  → `window.__shellProjek`): indikator project (basename workdir) + riwayat
-  sesi assistant (lihat seksi Multi-session). Activity + rail dibungkus
-  `#left-workspace` sebagai kolom konteks pertama.
-- **Stage Live2D** tetap kolom kedua; sizing otomatis (`stageSize()` membaca
-  `#stage.clientWidth`).
-- **Conversation** = `#sidebar` di dalam `#agent-workspace`; state/TASK,
-  transcript, quick actions, dan composer tetap terlihat.
-- **Technical pane** = `#agent-tech`: tab Review, Terminal, Browser yang
-  benar-benar fungsional. Combined workspace resizable 650–1200px.
-- Breakpoint `<1280px`: technical pane ditumpuk di bawah conversation dan
-  gutter desktop mati; `<1024px`: shell menjadi vertikal.
+## Tata letak Assistant
+
+Activity bar dan rail proyek berada di kiri. Workbench menempati kolom tengah
+dengan transcript, approval, dan composer. Dock kanan berisi panggung Live2D
+di atas tab Review, Terminal, Browser, dan Memory. Pembagi dock bisa digeser,
+dan dock bisa dilipat menjadi kapsul status. Kode tata letak ada di
+`static/index.html`, `static/css/workbench.css`, dan
+`src/client/agent/panel/workbench.ts`.
 
 ## Multi-session assistant (2026-09-07, dipersist 2026-10-07)
 
@@ -54,12 +48,11 @@ migrasi sekali dari `assistant-history.json` lama + arsip `.bak`):
   messages/append/ensure_run_session` — path injectable untuk test).
   Auto-nama sesi = pesan user pertama (40 char), fallback tanggal. Tulis
   atomic tmp→rename.
-- **Transcript dipersist**: tiap `/api/assistant/ask` menulis giliran user
-  (sebelum loop) + jawaban final assistant (termasuk "Dibatalkan oleh user.")
-  ke sesi yang terikat runtime — giliran tool antara TIDAK disimpan (yang
-  tercatat = permintaan + hasil; detail tool tetap hidup di transcript panel).
-  Runtime error TIDAK menulis giliran. Jalur approve (resume setelah izin)
-  mempersist finalnya juga.
+- **Transcript dipersist.** Ask yang diterima menulis pesan user sebelum loop.
+  Balasan Assistant ditulis saat tersedia, termasuk pada resume setelah izin
+  dan pembatalan. Kegagalan LLM dapat menyisakan pesan user. Detail tool
+  tersedia melalui event runtime dan store observability.
+
 - **Sesi run per app dibuka** (`ensure_run_session`, memo per-proses): sesi
   agent BARU dibuat lazy saat permukaan pertama menyentuh agent (start panel,
   hand-off chat, atau CLI start) — dibuka lagi = sesi baru. Hand-off
@@ -70,65 +63,47 @@ migrasi sekali dari `assistant-history.json` lama + arsip `.bak`):
   adalah long-term memory (companion-memory), bukan transcript sesi lain.
 - API: `GET /api/assistant/sessions`, `POST /api/assistant/sessions/new
   {workDir?}`, `POST /api/assistant/sessions/switch {id}`,
-  `POST /api/assistant/sessions/delete {id}` — new/switch menolak saat `busy`
-  (409) dan LANGSUNG mengikatkan runtime (hydrate `rt.history` dari store);
-  delete menghapus sesi terikat hanya saat tidak busy, lalu runtime pindah ke
-  sesi aktif pengganti (atau lepas bila store kosong).
+  `POST /api/assistant/sessions/delete {id}`. New dan switch menyimpan
+  pilihan di disk lebih dahulu lalu mencoba mengikat runtime dan menghidrasi
+  `rt.history`. Jika runtime sibuk, pengikatan mengembalikan 409 meski
+  store sudah berubah. Delete menghapus sesi terikat saat slot bebas, lalu
+  runtime pindah ke sesi pengganti atau lepas bila store kosong.
 - **Pindah sesi TIDAK mematikan runtime** (kontrak mode utuh): handler
-  mengganti `rt.history`/`rt.sessionId` via `assistant::bind_session` lalu
-  persist `active`. Panel menangkap event DOM `agent:session-changed`
+  menghidrasi `rt.history` dan mengikat ID via `assistant::bind_session`.
+  Panel menangkap event DOM `agent:session-changed`
   (dilempar `projek.ts` — dan brain setelah hand-off chat) dan hydrate ulang
   transcript dari `/history`. Masuk mode Assistant ke-N (setelah stop)
   meng-hydrate ulang transcript sesi terikat, bukan mulai kosong.
   `bun run agent` ikut membuka sesi aktif tanpa perubahan.
 
-## Cancel per-task & status global (2026-09-07 (2))
+## Status dan pembatalan Assistant
 
-- **Cancel kooperatif**: `POST /api/assistant/cancel` menyetel sinyal batal
-  (watch channel `cancel_tx`, hanya saat `busy`/paused → `{ok,accepted}`);
-  loop mengecek sinyal di awal tiap turn, dan — karena watch — panggilan LLM
-  serta `run_command` yang sedang menggantung dibatalkan SEKETIKA (child
-  process di-kill), bukan menunggu selesai seperti semula. Reply
-  "Dibatalkan oleh user." + bus `error "dibatalkan: oleh user"`. Runtime
-  TIDAK dimatikan (beda dengan `POST /api/assistant/stop` yang membongkar
-  runtime & approval). Saat tugas **paused** menunggu approval (loop sudah
-  exit), cancel membersihkan sendiri: kartu approval dibuang, slot lepas —
-  tanpa ini cancel di keadaan approval tidak pernah dikonsumsi. Panel: tombol
-  "Stop Task" (`#as-cancel`), aktif saat `running && (busy || liveAsk)`.
-- **Metadata tool**: `GET /api/assistant/status` menyertakan
-  `tools: [{name, level}]` (dari registry `TOOLS`) — panel menampilkan
-  badge "auto" (safe) / "izin" (mutating) di header kartu tool & approval.
-- **Status global**: tombol Assistant di activity bar diberi `data-agent`
-  (off/idle/busy/approval) dari poll `/status` 4 dtk (`projek.ts`) — status
-  agent terlihat tanpa membuka panel. Pill panel punya state tambahan
-  `approval` (dari `pendingApprovals` — saat loop pause untuk izin,
-  `busy=false`, jadi sumbernya bukan busy).
-- Side panel resizable via `#sb-gutter` (drag 320–900px, persist
-  localStorage, dobel-klik = reset); quick actions 4 shortcut di composer
-  (teks i18n = prompt, dikirim apa adanya).
+- `GET /api/assistant/status` menyajikan `running`, `busy`, `activeTask`,
+  `pendingApprovals`, `plan`, `lastEvent`, dan metadata registry tool. Rail
+  memakai pembaca yang sama dengan Chat dan Workbench. Rail memeriksa
+  setiap empat detik di luar Assistant. Di Assistant, Workbench memeriksa
+  setiap dua detik. Pembacaan bersamaan memakai satu request. Aksi dan
+  kembalinya fokus jendela memicu penyegaran. Status gagal dibaca ditandai
+  tidak diketahui.
+- **Lihat pekerjaan** dan **Tinjau izin** di panggung membuka Workbench
+  melalui pergantian mode biasa. Saat slot terisi, `POST /api/assistant/start`
+  mengembalikan `attached: true` dan mempertahankan tugas, izin, sesi, folder
+  serta bus event. Kembali ke Chat mempertahankan draf dan posisi gulir.
+- Tombol tinjau memfokuskan kartu pertama yang masih menunggu izin. Tekan
+  angka saat berada di kartu untuk memilih opsi, lalu Enter untuk konfirmasi.
+  Navigasi ke panel lain tidak mengirim keputusan. Pengguna bisa mengetik
+  draf di Workbench ketika sibuk. Kirim tersedia setelah slot bebas.
+- `POST /api/assistant/cancel` menargetkan tugas aktif. Saat tugas berjalan,
+  sinyal dibaca oleh loop, panggilan LLM yang bisa dibatalkan, dan
+  `run_command`. Saat menunggu approval, cancel membuang kartu dan melepas
+  slot langsung. Runtime tersedia untuk tugas berikutnya.
+- `POST /api/assistant/stop` mengakhiri runtime dan membersihkan approval,
+  allowlist, serta undo di RAM. Sesi tersimpan dapat dihidrasi kembali.
+  Gunakan cancel untuk membatalkan eksekusi yang sedang berjalan.
 
-### Hierarki Agent Workspace (2026-09-07 (5))
+## AI VTuber
 
-Panel Assistant tidak lagi diperlakukan sebagai form konfigurasi + chat.
-Hierarkinya dikunci menjadi tiga lapisan:
-
-1. **Apa yang agent kerjakan** — state row + kartu TASK hero. Pesan user
-   terakhir (`Transcript.currentTask`) menjadi judul tugas; `status.plan`
-   tampil sebagai checklist live (pending/in-progress/done/failed + progres).
-2. **Apa yang benar-benar dikerjakan** — transcript/activity yang padat,
-   tool/diff/verifikasi, serta tab Review dan Terminal.
-3. **Intervensi user** — quick actions tenang + composer command di bawah.
-
-Chrome lama (judul Assistant, label Folder kerja besar, hint panjang) dibuang;
-workspace + cancel/stop/reset/memory menjadi satu utility row. Composer memakai
-placeholder identitas karakter (`Tanya {name}…`) dan tombol kirim `↑`.
-
-Karakter bukan viewer terpisah: `GET /api/assistant/status` menyertakan field
-additive `lastEvent: {type,label}|null`; `projek.ts` menampilkan
-`#stage-agent-chip` hanya saat busy/approval (`Bekerja — write_file …`) dan
-menyembunyikannya saat idle. Akting ekspresi/pose tetap dari `actor.ts`.
-
-## AI VTuber (`core/src/vtuber.rs`)
+Implementasi feed dan koneksi ada di `core/src/vtuber.rs`.
 
 | Provider | Kredensial | Sumber event |
 |---|---|---|
@@ -157,34 +132,34 @@ Cubism 5) memutar sendiri versinya saat on-air.
 Filter chat (moderasi komentar, `core/src/chat_filter.rs`): komentar
 audience yang lolos suppression DILEWATI dua lapis sebelum diproses LLM —
 (1) blocklist kata/frasa milik user (section `chatFilter` di
-data/config.json, diedit dari panel **Filter Chat** tab AI; cocok
+data/config.json, diedit dari **Siaran → Filter Chat**; cocok
 case-insensitive sebagai bagian teks), (2) mesin keputusan opsional
 (`useDecision`): koneksi SystemOne (Jev cloud / Laya lokal) dengan role
 `moderation` didahulukan lewat `v1/systemone` (pola sama dengan role
-`behavior`), fallback ke LLM mana pun yang ditandai role `moderation`
-EKSPLISIT (gate `has_explicit_role` — tidak membajak koneksi chat umum).
+`behavior`). Jika SystemOne yang memenuhi syarat tidak ada, jalur LLM
+dibuka oleh koneksi enabled yang menandai `moderation` secara eksplisit.
+Setelah gate terbuka, jalur LLM mengikuti routing role umum, termasuk
+kandidat wildcard.
 Komentar yang ditahan tetap tampil di feed (transparansi) plus event
 system alasannya, tapi tidak dibalas. Aturan tambahan bebas user
 (`extraRules`) ikut jadi instruksi mesin. Fail-open: mesin gagal,
 timeout (10 dtk), atau jawaban tak terbaca → komentar diteruskan dengan
 catatan throttled di feed, blocklist lokal tetap jalan.
 
-## AI Assistant (`core/src/agent/assistant.rs`)
+## AI Assistant
 
-- Runtime: `{workDir, history (maks 60), approvals Map, activeTask, parkedTasks,
-  pendingReplacement, busy}`.
-- **Task identity (§9–12 ARSITEKTUR-TARGET)**: worker bukan sekadar `busy`
-  — tiap request = `taskId (t_n)`. Satu slot aktif (`activeTask`); task baru
-  saat slot dipegang **di-park** (antrean FIFO cap 20; penuh → item baru
-  ditolak eksplisit; prompt tidak masuk history sebelum task jalan). Pause
-  approval **tetap memegang slot** (status `awaiting_approval`, busy hidup) —
-  task baru di-park, resume melanjutkan task yang sama tanpa lewat gerbang.
-  `POST /api/assistant/cancel {taskId?}`: running → kooperatif, paused →
-  terminal langsung, parked → dikeluarkan spesifik. `POST
-  /api/assistant/modify {taskId, text}`: replacement mewarisi posisi
-  (aktif → cancel kooperatif + pendingReplacement; paused → langsung;
-  antrean → in-place). Slot kosong → drain otomatis (replacement dulu,
-  lalu antrean FIFO). Status mengekspos `activeTask`/`parkedTasks`.
+Runtime berada di `core/src/agent/assistant.rs`.
+
+- **Satu slot eksekusi.** `ask` memberi tugas aktif ID `t_n`. Ask baru
+  ditolak selama slot sibuk atau menunggu approval. `parkedTasks` di status
+  berupa array kosong. Approval mempertahankan slot sampai tugas dilanjutkan
+  atau dibatalkan.
+- **Ubah tugas.** `POST /api/assistant/modify {taskId?, text}` memakai slot
+  aktif, terlepas dari ID yang dikirim. Core membatalkan tugas yang berjalan
+  secara kooperatif dan mencoba menjalankan pengganti setelah slot bebas.
+  Jika menunggu approval, kartu dibuang dan slot langsung dilepas. Saat idle,
+  teks dijalankan sebagai tugas baru.
+
 - Tools (registry di `core/src/agent/loop_.rs` (TOOLS), **29 tool**; level = data,
   bukan if-else di loop): 14 tool coding (`list_dir`, `read_file`, `search_code`,
   `git_diff`, `write_file`, `edit_file`, `delete_file`, `run_command`,
@@ -193,18 +168,18 @@ catatan throttled di feed, blocklist lokal tetap jalan.
   (`browser_status/open/navigate/inspect/click/type/history/screenshot/tabs/close/grant_private`)
   + 4 tool motion (`motion_analyze/validate/save/verify`).
   Level `safe` jalan otomatis; `mutating` ditahan server sampai approval user.
-- Protokol LLM: system prompt memerintahkan tool call; balasan model dideteksi
-  dengan `detect()` — cari **nama tool yang dikenal** di teks (model memformat
-  bebas: `TOOL: nama {json}`, `**Tool: nama**` + fence json, atau `nama {json}`),
-  lalu ambil `{...}` pertama dalam jendela 64.000 char (JSON terpotong
-  diselamatkan dan DITANDAI ke model — isi write_file bisa setengah);
-  JSON longgar (key tanpa kutip, kutip tunggal) ditoleransi.
-- Setelah tool aman dieksekusi, hasil dimasukkan sebagai pesan `[hasil tool]`
-  dan loop lanjut (maks 6 turn) sampai jawaban final.
+- Protokol LLM memakai direktif teks atau native function-calling pada jalur
+  provider yang mendukungnya. Parser menoleransi JSON longgar dan memberi tahu
+  model ketika argumen dipulihkan dari payload terpotong.
+- Hasil tool masuk ke konteks untuk iterasi berikutnya. Loop membatasi
+  iterasi hingga 25 per eksekusi atau resume, dengan anggaran per tugas.
+
+- Jika rencana sudah disusun untuk tugas berjalan, rencana harus disetujui
+  sebelum mutasi pertama. Gerbang izin tool tetap berlaku setelahnya.
 - Approval: `POST /api/assistant/approve {id, approve, always}` — mengeksekusi
   tool lalu melanjutkan reasoning; menolak memasukkan pesan "User MENOLAK".
-  Varian streaming `POST /api/assistant/approve-stream` (SSE) mengalirkan
-  hasil tool + lanjutan reasoning — dipakai panel browser. Opsi `always` =
+  Varian streaming `POST /api/assistant/approve-stream` (SSE) mengirim
+  hasil dari lanjutan reasoning dan dipakai panel. Opsi `always` =
   allowlist SESI (kosong lagi di `stop()`), dengan kunci yang TIDAK seragam:
   tool lain per nama tool, `run_command` per **perintah persis**, dan
   `write_file`/`edit_file`/`delete_file` per **folder induk path** —
@@ -221,65 +196,118 @@ catatan throttled di feed, blocklist lokal tetap jalan.
   `spawn_subagent` sendiri di-cap **24 panggilan gabungan** supaya
   delegasi besar tidak melapiskan budget orchestrator.
 
-### Panel agent (remake ala ZCode, 2026-09-07)
+### Panel Assistant
 
-Panel assistant **port ke TS**: `src/client/agent/panel/` (stream / transcript /
-actor / view / panel) di-bundle ke `bundle.js` sebagai `window.__agentPanel`;
-`mode-runtime.js` hanya bridge `start()`. Bentuk:
+[`src/client/agent/panel/`](../src/client/agent/panel) dibundel sebagai
+`window.__agentPanel`. Workbench memasang view, transcript, aktor karakter,
+stream, dan tab dock.
 
-- **Workspace melebar** — `#agent-workspace.agent-wide` menampung kolom
-  conversation + technical pane saat mode assistant; karakter tetap terlihat
-  di kolom stage.
-- **Transcript live** — pertanyaan dikirim via SSE `/api/assistant/ask-stream`
-  (delta token, kartu tool + args/hasil, kartu approval, `speak`, `done`),
-  bukan lagi `POST /ask` blocking. Approve via `/approve-stream` agar kartu
-  bermetamorfosis mulus ("menunggu izin" → "menjalankan" → hasil).
-- **Satu sumber kebenaran per state** — kartu approval & plan dari poll
-  `/api/assistant/status` (2 dtk, keyed by `ap.id`); transcript mode `live`
-  (SSE) vs `follow` (bus `/events?since=`, untuk pantau CLI/klien lain).
-  Bus `thinking/tool_call/permission/final/error` disupresi dari transcript
-  saat live (padanannya dari SSE); `verification/subagent` selalu dirender.
-- **Keyboard approval hanya kartu teratas** — Tab/tombol angka/Enter memandu
-  kartu terlama yang pending; kartu lain diklik langsung (dulu satu Enter
-  menyetujui SEMUA kartu sekaligus). Transcript panel berkapasitas 600 blok
-  (lama diganti penanda; log lengkap tetap di sesi tersimpan), render delta
-  SSE dikoalesce via rAF, dan dedupe hydrate memakai teks penuh (bukan
-  160 char pertama — dua pesan berawalan sama tidak saling menelan).
-- **Protokol putus-koneksi dua-kasus** (`decideFallback`): SSE gagal sebelum
-  event pertama → cek status fresh, resend `POST /ask` sekali bila tidak busy;
-  putus setelah ≥1 event → tidak pernah resend, lanjut follow dari bus
-  (server menolak ask kedua saat `busy` — defense-in-depth).
-- **Direktur akting** (`actor.ts`) tetap ada, mapping per-event diperluas:
-  verification gagal → prihatin, lolos → ringan tanpa komentar;
-  subagent_completed → senang; plan_revised → gaze think;
-  permission_resolved disetujui → lega, ditolak → tanpa reaksi.
-- **Diff, markdown, tab, undo (vibecoding, 2026-09-07 (2))**:
-  - `panel/diff.ts` menghitung diff file di CLIENT dari argumen tool mutasi
-    (`write_file`/`edit_file`/`delete_file` lewat SSE) — kartu tool mutasi
-    menampilkan diff, kartu approval menampilkan pratinjau diff terbuka, dan
-    tiap akhir giliran memunculkan kartu ringkasan "N file berubah +a −r".
-  - `panel/md.ts` (zero-dep, token data → textContent, tanpa innerHTML)
-    merender jawaban `final` sebagai markdown.
-  - Tab **Obrolan / Review / Terminal** di atas transcript: Review = daftar
-    file berubah sesi ini (registry client + `notes.filesTouched` dari
-    `/api/assistant/status` — field additive) + tombol Revert; Terminal =
-    riwayat `run_command` (command + output).
-  - **Undo**: `execTool` menyimpan snapshot isi file SEBELUM write/edit/
-    delete sukses (`Runtime.undo`, cap 20 FIFO, in-memory, tidak dipersist —
-    seperti approval). `GET /api/assistant/undo` + `POST /api/assistant/
-    revert {id}`; revert menulis balik isi lama / menghapus bila file tadinya
-    belum ada; satu rekaman per path = kondisi asli sebelum rantai mutasi;
-    revert ganda ditolak. CLI ikut tercakup (jalur `execTool` sama).
-- Kontrak lama utuh: CLI `bun run agent` memakai runtime yang sama; panel
-  hanya LAYAR — destroy() melepas UI, runtime tetap hidup.
+- **Transcript dan izin.** `/ask-stream` dan `/approve-stream` saat ini
+  mengirim `speak` bila ada, `delta` berisi jawaban utuh, dan `done` saat
+  hasil tersedia. Panel mengikuti event runtime melalui `/events?since=`,
+  termasuk tugas dari CLI atau Chat. Kartu approval dan plan diambil dari
+  polling `/status` (setiap 2 detik).
+- **Koneksi terputus.** Bila stream belum menerima event dan status segar
+  menyatakan slot bebas, panel dapat mengirim ulang lewat `/ask` sekali.
+  Bila event sudah diterima, panel mengikuti bus tanpa mengirim ulang.
+- **Review dan Undo.** Snapshot `write_file`, `edit_file`, dan `delete_file`
+  disimpan di RAM, hingga 20 entri. Satu entri per path menyimpan kondisi
+  sebelum rangkaian perubahan sampai di-revert. Daftar tersedia lewat
+  `GET /api/assistant/undo` dan file dikembalikan lewat
+  `POST /api/assistant/revert {id}`. Efek `run_command` di luar cakupan
+  undo. Tab Terminal menyajikan command dan output.
+- **Observability.** `data/agent-store.db` mencatat run, langkah rencana, dan
+  tool secara fail-soft. Riwayat tersedia melalui `/api/assistant/runs`
+  dan tool `run_history`.
 
-## Companion memory & routing Chat/Pet → Agent (2026-10-04)
+## Agenda lokal di Chat dan Pet
 
-Dua lapis yang TERPISAH (transcript ≠ memori) untuk mode stage/chat dan pet:
+Chat teks bisa berjalan sebelum model Live2D siap. Untuk balasan AI, Chat
+tetap memerlukan koneksi yang berfungsi. Untuk perintah berikut,
+`src/client/shell/agenda.ts` memproses teks di perangkat sebelum klasifikasi
+intent, memori, dan panggilan LLM. Perintah tetap bisa dipakai saat toggle
+otak mati.
 
-1. **Session context** (client, RAM — mati saat app/browser ditutup; TIDAK
-   ada persistensi transcript):
-   `src/client/agent/companion-memory.ts`. Giliran user+assistant penuh
+| Contoh di Chat | Hasil |
+|---|---|
+| `Catat beli kopi` | Catatan tanpa waktu |
+| `Ingetin gue minum 10 menit lagi` | Pengingat satu kali |
+| `Ingatkan rapat besok jam 15.30` | Pengingat dengan jam lokal |
+| `Fokus 25 menit` | Pengingat istirahat |
+| `Agenda` | Daftar yang belum selesai, diurutkan berdasarkan tenggat |
+
+Tombol Catat dan Ingatkan memakai draf di kolom pesan. Pengingat seperti
+`Ingatkan besok pagi rapat` membuka pilihan waktu di jendela utama.
+**Selesai** mencatat penyelesaian dan memajukan pengulangan menurut jam
+lokal. **Urungkan** berlaku tujuh detik bila belum ada perubahan lain.
+**Tunda 10 menit** dan **Besok** hanya menggeser kejadian yang sedang tampil.
+Timer fokus dihitung dari tenggat absolut. Fokus, jam tenang, mode siaran
+dan izin Worker menahan sapaan spontan. Pengingat yang diminta tetap tampil.
+Jam tenang memakai waktu lokal dan bisa melintasi tengah malam.
+
+Di Chat, kalimat seperti `Aku harus mengirim laporan besok` bisa memunculkan
+**Tambahkan ke Agenda** di bawah pesan pengguna. Pengenalan pola ini lokal,
+tetapi pesan tetap masuk percakapan AI seperti biasa. Tawaran mengikuti
+izin sapaan dan pemeriksaan gangguan. Lumimi menyalin teks ke draf tanpa
+menebak jamnya. **Salin ke Agenda** di Memori membuka editor yang sama.
+Keduanya baru menulis catatan atau pengingat setelah pengguna memilih **Simpan**.
+
+Desktop menyimpan agenda di `data/daily.sqlite3`. Core membangunkan kedua
+jendela melalui `agenda-changed`. Jendela utama menampilkan pengingat.
+Pet memberi isyarat bila jendela utama tersembunyi. Saat aplikasi ditutup,
+pengingat yang terlewat muncul pada pembukaan berikutnya. Browser dev
+menggunakan `lumimi.daily.v2` di profil dan origin tersebut. STT mengikuti
+pengaturan provider sebelum agenda menerima transkrip.
+
+### Rutinitas dan pintasan
+
+**Rutinitas dan ringkasan mingguan** membuka editor pengingat berulang.
+Pagi memakai jam 08.00 dan malam jam 20.00 sebagai isian awal. Jam, judul
+dan frekuensi bisa diubah sebelum menyimpan. Ringkasan mencakup hari ini
+dan enam tanggal lokal sebelumnya. Penyelesaian yang diurungkan dikeluarkan
+dari perhitungan. Target nol mematikan tampilan kemajuan.
+
+Jika diizinkan, Lumimi mencari judul yang selesai pada tiga tanggal berbeda
+selama tujuh hari tersebut. Timer, fokus, pengingat berulang dan judul yang
+masih terbuka dikecualikan. Hanya tindakan simpan di editor yang membuat
+pengingat baru. Menonaktifkan saran menghentikan perhitungan berikutnya.
+
+**Integrasi Windows** tersedia di pengaturan AI. Pilihan startup, baki,
+notifikasi dan pintasan awalnya mati. Ctrl + Alt + L membuka Chat dan
+memfokuskan kolom pesan. Ctrl + Alt + N membuka jendela catatan cepat.
+Enter menyimpan satu catatan lokal dan Esc membatalkan. Klik kiri ikon
+baki untuk memulihkan jendela. Klik kanan untuk memilih catatan atau keluar.
+Pengingat Windows menampilkan jumlah tenggat baru tanpa isi agenda.
+Keluar sepenuhnya menghentikan penjadwal sampai peluncuran berikutnya.
+
+## Afinitas per karakter
+
+Di **Pengaturan → Karakter → Afinitas** pengguna bisa mengaktifkan gaya
+hubungan untuk Chat, Pet yang terhubung ke Chat, dan sapaan spontan panggung.
+Default mati. Skor awal 50; batas tahapnya 0–20 dingin, 21–39 menjaga jarak,
+40–60 saling mengenal, 61–79 akrab, 80–100 sangat dekat. Opsi respons lebih
+berani hanya mengubah gaya di kedua ujung. Gaya ikut konteks pembicara dan
+Animation Director. Pemilihan klip tetap keputusan Director.
+
+Slider dan sakelar langsung tersimpan di `localStorage` per `modelKey()`
+(`lumimi.affinity.v1:`). Perubahan jalur model dapat menghasilkan kunci baru.
+Mematikan fitur mempertahankan skor. Tombol kembali ke 50 menetralkan skor.
+Fitur ini tidak menyimpan teks. Jika penyesuaian otomatis diaktifkan,
+`src/client/agent/affinity.ts` hanya mengenali sejumlah ungkapan langsung
+Indonesia/Inggris. Skor baru berlaku untuk respons itu dan disimpan setelah
+balasan sukses. Jeda memori, pembatalan, pergantian karakter, atau penyuntingan
+skor selama permintaan mencegah penulisan lama. Sapaan spontan tidak mengubah skor.
+
+## Memori Companion dan hand-off Chat ke Agent
+
+Chat dan Pet desktop memakai satu koordinator di jendela utama. Setelah
+parser agenda, Pet mengirim transkrip via BroadcastChannel untuk proses
+tersebut. Chat menampilkan jawaban, jendela asal memutar suara. Preview
+Pet mandiri di browser masih punya konteks sendiri jika tidak ada koordinator.
+
+1. **Konteks sesi** di RAM. Pada desktop, `core/src/companion_session.rs`
+   memegang snapshot dan generasi melalui IPC. Di browser, koordinator
+   memakai `src/client/agent/companion-memory.ts` langsung. Giliran percakapan
    disimpan dalam sesi (cap 400 giliran FIFO); per request dikirim:
    potongan lama paling relevan (skor tumpang-tindih token, maks 6) +
    jendela terakhir (16 giliran) — splice mentah 24-entry lama DIHAPUS,
@@ -290,7 +318,7 @@ Dua lapis yang TERPISAH (transcript ≠ memori) untuk mode stage/chat dan pet:
    user yang tersimpan — model tidak pernah tahu apa yang sudah diucapkannya).
 2. **Long-term memory** (persisten, core): `core/src/companion_memory.rs`,
    store `data/companion-memory.json` (cap 120 entri, dedupe Jaccard 0.7,
-   eviksi entri terlemah — hits + recency). Ekstraksi otomatis tiap ±6
+    eviksi entri terlemah berdasarkan jumlah dan waktu akses). Ekstraksi otomatis tiap ±6
    giliran user via LLM role "memory" (`POST /api/companion/memory/extract`,
    post-reply, tidak pernah menunda bicara); retrieval server-side
    (`GET /api/companion/memory?q=`) supaya semua surface berbagi logika yang
@@ -308,18 +336,18 @@ Dua lapis yang TERPISAH (transcript ≠ memori) untuk mode stage/chat dan pet:
    companion (memori agent sendiri tetap `remember`/`recall` di
    `.agent-memory/`).
 
-**Routing intent** (Chat/Pet → Agent, tanpa command khusus): gerbang recall
-longgar (`looksTaskish`) HANYA menentukan layak-tidaknya pesan diadu ke
-`POST /api/companion/intent` (LLM role "memory" — keputusan berdasar makna
-keseluruhan; fail-soft → chat biasa). Kata kerja tunggal ("cari/cek/bikin")
-tidak pernah memutuskan routing. Tugas diteruskan ke `POST /api/assistant/ask`
-lengkap dengan ringkasan sesi + memori relevan (user tidak mengulang
-penjelasan); slot worker dicek dulu (Rust belum punya antrean parked — ask
-kedua saat busy akan menumpuk di history yang sama). Hasil akhir diumumkan
-companion sebagai bicara ringkas; laporan penuh tetap di panel Assistant.
-Role baru **"memory"** bisa di-bind ke model murah di panel ⚙️ (tanpa bind →
-koneksi aktif; sengaja TANPA has_explicit_role guard agar fitur jalan
-zero-config).
+**Hand-off Chat → Agent.** `looksTaskish` menentukan apakah pesan masuk ke
+klasifikasi intent `POST /api/companion/intent` (role `memory`). Jika gagal,
+Chat menawarkan **Buka di Assistant** sebagai draf. Pada AI lokal, tugas
+juga perlu diteruskan secara eksplisit. Dalam mode koneksi biasa, untuk
+tugas yang teridentifikasi, Chat memeriksa status Worker.
+Saat slot terisi, permintaan kembali ke kolom Chat untuk diedit dan dikirim
+ulang. Bila sudah ada draf baru, tombol **Sunting** di pesan asal dapat
+menyisipkan teks tanpa menghapus draf. Tidak ada antrean otomatis.
+Saat slot bebas, Chat meneruskan pesan, ringkasan dan memori relevan ke `/api/assistant/ask` dengan
+`session:"run"`. Companion membacakan hasil ringkas dan laporan penuh
+tersedia di panel Assistant. Role `memory` mengikuti [routing dan
+fallback koneksi core](ARCHITECTURE-TAURI-RUST.md#4-api-management-dan-model-ai).
 
 Session context & task state tetap terisolasi (ARSITEKTUR-TARGET §44):
 memory companion tidak menyentuh `assistant-sessions.json` maupun
@@ -327,11 +355,63 @@ memory companion tidak menyentuh `assistant-sessions.json` maupun
 mengosongkan sesi IN PLACE (giliran + ringkasan); long-term memory tidak
 tersentuh dan tetap mengalir ke percakapan berikutnya. Ringkasan sesi
 TIDAK PERNAH otomatis ditulis ke store memori — jalur tulis long-term
-memory hanya ekstraksi terkurasi dan POST manual. Pet conversation sengaja
-belum diintegrasikan — infrastruktur shared-nya siap dipakai saat
-arsitektur Pet/Agent berkembang.
+memory melalui ekstraksi terkurasi, POST manual dan koreksi pengguna.
+**Chat → Memori** membuka **Memori dan privasi**. Pengguna bisa mencari,
+menambah, menyunting dan menghapus ingatan. Daftar menampilkan asal dan
+waktu pembaruan bila tersedia. Penyuntingan oleh pengguna melindungi
+entri dari penggantian, penggabungan dan penggusuran oleh ekstraksi AI.
+Jika sudah ada 120 memori, hapus satu sebelum menambah memori manual.
+Jeda penyimpanan otomatis berlaku untuk Chat dan Pet. Pengguna tetap bisa
+menyimpan memori manual, dan AI masih bisa membaca memori yang relevan.
+Koreksi dan penghapusan membatalkan ekstraksi yang sedang berjalan dan
+melewati giliran yang sudah menunggu ekstraksi di koordinator. Isi sesi
+masih bisa terbaca sampai percakapan dibersihkan.
 
-## Desktop Pet (`core/src/pet.rs` + `static/pet.html`)
+**Chat → Sapaan** membuka pengaturan bersama Chat dan Pet. Izin dan jeda
+satu jam langsung tersimpan. Pilih **Simpan jam tenang** setelah mengisi
+dua jam berbeda. **Akhiri jeda sapaan** hanya membatalkan jeda satu jam.
+Pengaturan Inisiatif di bawahnya berlaku untuk panggung. Keterangan pada
+sapaan menunjukkan pemicunya, misalnya percakapan sepi atau pengguna
+kembali. Di Chat, klik keterangan untuk membuka pengaturan.
+
+Gaya bicara mengikuti karakter atau pilihan ringkas dan hangat di pengaturan.
+Konteks waktu sapaan memakai periode hari lokal. Sapaan spontan diperiksa
+lagi sebelum disuarakan. Pet membatasi laju gambar setelah satu menit tanpa
+input ke 30 fps dan saat doze ke 15 fps pada renderer dengan ticker.
+Interaksi, input baru atau suara mengembalikan batas semula.
+
+## Mikrofon di Chat dan Pet
+
+**Mic** di Chat dan **Bicara** di Pet membuka pemilih input. Panel memeriksa
+tujuan rekaman sebelum meminta izin. **Uji mic** hanya mengukur tingkat
+suara, tanpa menyimpan sampel atau mengirimnya untuk transkripsi. Pilihan
+perangkat tersimpan di profil dan berlaku di kedua jendela. Untuk Whisper
+di browser, **Bahasa ucapan** bisa mengikuti bahasa konfigurasi, memakai
+Indonesia atau Inggris, atau mendeteksi otomatis.
+
+- **Rekam** di Chat menambahkan transkrip di akhir draf. Pengiriman otomatis
+  perlu dicentang dan hanya berlaku bila kolom kosong. `stt.autoSend: false`
+  menonaktifkan pilihan itu. **Rekam dan kirim** di Pet langsung memproses
+  teks setelah pengguna berhenti bicara atau memilih **Selesai**.
+- **Batal** atau Esc membuang hasil dan melepas perangkat, termasuk bila izin
+  baru diberikan setelah pembatalan. Esc memerlukan fokus keyboard. Pindah
+  mode atau karakter juga membatalkan masukan suara. Jika audio sudah dikirim
+  ke penyedia, pembatalan hanya menghentikan penantian dan pemakaian hasil.
+- `speech/microphone.ts` memakai Web Locks untuk membatasi satu sesi aktif.
+  Pesan antarjendela menghentikan pemutaran saat perekaman mulai. Aktivitas
+  mikrofon menahan ucapan baru dan sapaan spontan. Uji maksimal 10 detik,
+  rekam maksimal 30 detik. Setelah mendeteksi suara, jeda `stt.silenceMs`
+  mengakhiri rekaman (bawaan 1,5 detik).
+- `speech/transcription.ts` memilih Whisper native bila tersedia untuk
+  `auto` atau `local`, dan Whisper di browser bila belum tersedia. `browser`
+  selalu memakai jalur kedua. Kode dan model browser perlu diunduh saat
+  pertama dipakai. `static/js/whisper-worker.js` menjalankan inferensi di
+  thread terpisah. Pembatalan menghentikan worker, sedangkan transkripsi
+  sukses mempertahankannya sampai dua menit tanpa pemakaian berikutnya.
+  `openai` mengirim WAV ke tujuan konfigurasi melalui core.
+  Pilihan transkripsi terpisah dari koneksi AI yang menerima teks.
+
+## Desktop Pet
 
 Web murni tidak bisa menembus desktop; pet berjalan di jendela aplikasi
 terpisah. SATU PROSES: pet adalah window Tauri KEDUA ("pet") dalam
@@ -349,14 +429,15 @@ tak ada mode CLI `pet` lagi.
     - Klik-tembus + punch-through: toggle "Klik Tembus" di panel Pet
       → `POST /api/pet/clickthrough {on}` → pet page memanggil Tauri
       `setIgnoreCursorEvents`. Saat menyala, klik menembus ke desktop
-      KECUALI di atas model — thread indra native (`agent-shell/src/
+       kecuali di atas model dan kontrol Pet. Thread indra native (`agent-shell/src/
       pet_native.rs`, GetCursorPos + GetAsyncKeyState, ~25 Hz, event push
       `pet://cursor` — BUKAN polling IPC per-frame) memberi tahu pet.js
       di mana kursor berada; punch controller (`src/client/pet/punch.ts`)
       membolongkan klik dengan histeresis (enter 4 px / exit 24 px).
-2. **Fallback (hanya bila core jalan TANPA shell — dev `cargo run -p
-   live2d-core`)**: spawn `Lumimi.exe` + Chrome/Edge `--app` (opaque,
-   always-on-top via PowerShell `SetWindowPos`, tanpa klik-tembus).
+2. **Fallback** jika host shell tidak tersedia atau gagal membuka Pet.
+   Core mencoba menjalankan `Lumimi.exe` dengan argumen lama `pet`.
+   Jika executable tidak ditemukan atau spawn gagal, core mencoba
+   Chrome/Edge `--app` (opaque, always-on-top best effort, tanpa klik-tembus).
    Catatan jujur: argumen `pet` diabaikan shell (`parse_args` di
    `agent-shell/src/main.rs`) — exe yang di-spawn membuka jendela UTAMA
    kedua (`index.html`), BUKAN overlay pet transparan. Jadi fallback ini
@@ -377,21 +458,30 @@ tak ada mode CLI `pet` lagi.
       + `setBlinkGate(false)`;
     - `brain.ts` — otak idle: POST `/api/behavior/decide` (kosakata =
       kemampuan nyata model) tiap ~6 dtk → gaze/motion/ekspresi;
-      `engine=false` → siklus deterministik lokal. Governor doze
+      `engine=false` → siklus deterministik lokal. Mesin remote memerlukan
+      koneksi enabled yang menandai role `behavior`. Governor doze
       histeresis: idle 10 menit → tidur, input apa pun bangun;
     - `proactive.ts` — komentar unprompted ber-budget (maks 3/jam
-      bergulir, tenang 30 menit pasca-sentuh, syarat user hadir) dari
-      `/api/chat-stream` + konteks memori companion; persist localStorage;
-    - `voice.ts` + `wav.ts` + `chat.ts` — press-to-talk (tahan tombol
-      Bicara): mic → AudioWorklet → WAV PCM16 → `POST /api/stt` (whisper
-      in-process loopback, TANPA cloud) → `/api/chat-stream` → director
+      bergulir, tenang 30 menit pasca-sentuh dan syarat user hadir).
+      `/api/chat-stream` menghasilkan caption singkat berdasarkan event.
+      Stempel budget disimpan di localStorage.
+    - `voice.ts` + `wav.ts` + `chat.ts`: AudioWorklet menangkap sampel mono
+      untuk [transkripsi](#mikrofon-di-chat-dan-pet), lalu `/api/chat-stream` → director
       `/api/animate-text` → per segmen `POST /api/tts` → playback +
       lip-sync (`AudioLipSync` modul yang sama dengan app.js, provider ke
-      `setLipsyncProvider`). Ekstraksi memori pasca-turn fail-soft.
+      `setLipsyncProvider`).
+      Pada desktop, koordinator utama mengambil konteks dan menjalankan
+      pemeliharaan memori satu kali. Pet menjalankan director dan suara
+      untuk jawaban yang dimintanya.
+      Perintah agenda berhenti setelah transkripsi. Hanya percakapan
+      biasa yang dilanjutkan ke memori, chat dan director.
    Semua reaksi/gerak dieksekusi lokal (framework); IPC hanya event input
    + command, render loop tidak pernah lewat IPC.
-4. Pindah mode dari app utama otomatis menutup jendela pet (`petClose()` di
-   teardown).
+4. Panel Pet membuka overlay jika jendela belum berjalan. Overlay yang
+   sudah terbuka dapat dipakai sambil berpindah panel di app utama. Setelah
+   pemuatan berhasil, panggung menyimpan folder karakter menurut alamat
+   core di profil lokal. Pet memeriksa pilihan itu terhadap daftar model
+   di disk dan memuat ulang ketika pengguna mengganti karakter.
 
 ## Catatan pengembangan lanjutan
 

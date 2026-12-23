@@ -11,6 +11,7 @@
 
 import { createLifecycle } from "../lifecycle";
 import { httpBase } from "../transport";
+import { workerState, workerStatus } from "../agent/worker-status";
 import {
   WORKSPACE_CEIL,
   WORKSPACE_FLOOR,
@@ -102,11 +103,7 @@ export function startProjekRail(): () => void {
     rail.appendChild(el("div", "prj-title", t("shell.projek.title")));
 
     // ── Kartu project (workdir aktif dari /status) ──
-    let workDir = "";
-    try {
-      const st = await requestJSON(API + "/api/assistant/status");
-      workDir = String(st.workDir || "");
-    } catch {}
+    const workDir = (await workerStatus.read())?.workDir || "";
     if (stale()) return;
     const card = el("button", "prj-card") as HTMLButtonElement;
     card.type = "button";
@@ -232,47 +229,31 @@ export function startProjekRail(): () => void {
   // Dot kecil pada tombol Assistant: user melihat agent hidup/nunggu izin
   // tanpa membuka panel mana pun. Poll ringan 4 dtk, selalu jalan.
   const asBtn = document.querySelector('#mode-switch button[data-mode="assistant"]') as HTMLElement | null;
-  async function refreshAgentBadge(): Promise<void> {
-    if (!asBtn) return;
-    let st: {
-      running?: boolean;
-      busy?: boolean;
-      pendingApprovals?: unknown[];
-      lastEvent?: { type?: string; label?: string } | null;
-    };
-    try {
-      st = await requestJSON(API + "/api/assistant/status");
-    } catch { return; } // server lewat — biarkan badge terakhir
-    const pending = Array.isArray(st.pendingApprovals) ? st.pendingApprovals.length : 0;
-    const state = !st.running ? "off" : pending > 0 ? "approval" : st.busy ? "busy" : "idle";
-    asBtn.dataset.agent = state;
-    const stateLabel = state === "approval" ? t("as.status.approval")
-      : state === "busy" ? t("as.status.busy")
-      : state === "idle" ? t("as.status.idle")
-      : t("as.status.off");
-    // Jangan timpa tooltip nama mode — gabungkan: nama tetap terbaca
-    // (screen reader/rail tooltip) plus status agent sebagai informasi.
-    asBtn.setAttribute("title", t("top.tabTip.assistant") + " · " + stateLabel);
-
-    // Stage chip hanya saat ada kerja/izin — idle sengaja sunyi.
-    const chip = document.getElementById("stage-agent-chip");
-    const chipText = chip?.querySelector(".sac-text") as HTMLElement | null;
-    if (chip && chipText) {
-      const show = state === "busy" || state === "approval";
-      chip.classList.toggle("hidden", !show);
-      chip.dataset.state = state;
-      if (show) {
-        const raw = String(st.lastEvent?.label || "")
-          .replace(/\{[\s\S]*$/, "")
-          .replace(/\s+/g, " ")
-          .trim();
-        chipText.textContent = raw ? stateLabel + " — " + raw.slice(0, 48) : stateLabel;
-      }
-    }
-  }
   if (asBtn) {
-    void refreshAgentBadge();
-    lifecycle.interval(() => { void refreshAgentBadge(); }, 4000);
+    const chip = document.getElementById("stage-agent-chip");
+    const label = chip?.querySelector(".sac-text");
+    const action = chip?.querySelector(".sac-action");
+    lifecycle.add(workerStatus.subscribe(st => {
+      const state = workerState(st);
+      asBtn.dataset.agent = state;
+      const status = t("as.status." + state);
+      asBtn.title = t("top.tabTip.assistant") + " · " + status;
+      if (!chip || !label || !action) return;
+      const visible = state === "busy" || state === "approval";
+      chip.classList.toggle("hidden", !visible);
+      chip.dataset.state = state;
+      if (!visible) return;
+      const description = state === "approval" ? t("worker.pending") : t("worker.busy");
+      const cta = state === "approval" ? t("worker.review") : t("worker.view");
+      if (label.textContent !== description) label.textContent = description;
+      if (action.textContent !== cta) action.textContent = cta;
+    }));
+    lifecycle.listen(window, "focus", () => { void workerStatus.refresh(); });
+    void workerStatus.read();
+    lifecycle.interval(() => {
+      // Workbench memakai pembaca yang sama dengan interval dua detik.
+      if (!document.body.classList.contains("mode-agent")) void workerStatus.read();
+    }, 4000);
   }
 
   // ── Resize workspace agent gabungan (drag gutter; dobel-klik = reset) ──

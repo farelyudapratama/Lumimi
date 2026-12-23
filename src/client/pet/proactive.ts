@@ -111,6 +111,7 @@ export const STREAM_IDLE_TIMEOUT_MS = 45_000;
 export async function fetchProactiveLine(
   apiFetch: ApiFetch,
   event: string,
+  style = "",
 ): Promise<string | null> {
   // Konteks memori (fail-soft).
   let memory = "";
@@ -137,7 +138,7 @@ export async function fetchProactiveLine(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         messages: [{ role: "user", content: eventTurn(event, memory || undefined) }],
-        system: PET_SYSTEM_PROMPT,
+        system: PET_SYSTEM_PROMPT + style,
       }),
       signal: ctrl.signal,
     });

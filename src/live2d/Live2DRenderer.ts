@@ -33,6 +33,7 @@ function ensureFramework() {
 }
 
 export class Live2DRenderer {
+  mocSha256 = "";
   private canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext | WebGLRenderingContext;
   private userModel: Live2DUserModel | null = null;
@@ -124,6 +125,13 @@ export class Live2DRenderer {
     // moc
     const mocFile = this.setting.getModelFileName();
     const mocBuf = await (await fetch(this.baseDir + mocFile)).arrayBuffer();
+    // Identitas paket gerak tetap sama saat folder diganti nama. WebCrypto
+    // bisa tidak tersedia di konteks HTTP eksternal; model tetap bisa dimuat.
+    this.mocSha256 = "";
+    if (globalThis.crypto?.subtle) {
+      const digest = await crypto.subtle.digest("SHA-256", mocBuf).catch(() => null);
+      if (digest) this.mocSha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    }
     const core = (globalThis as any).Live2DCubismCore;
     const mocVersion = core
       ? core.Version.csmGetMocVersion(mocBuf, mocBuf.byteLength)
@@ -169,7 +177,33 @@ export class Live2DRenderer {
     // idempotent tiap frame, jadi cukup terus menggambar; frame awal hitam
     // by design (drawMeshWebGL early-return sampai isShaderLoaded).
     const w = this.canvas.width, h = this.canvas.height;
-    this.userModel.createRenderer(w, h, 1);
+    // Jumlah render-texture mask mengikuti kebutuhan model, bukan selalu 1:
+    // dengan SATU buffer framework membagi maksimal 9 mask per channel × 4
+    // channel = 36 grup mask; model dengan lebih dari itu jatuh ke mode
+    // layout penuh (semua context menumpuk di buffer yang sama, saling
+    // menimpa) dan hasilnya wajah model jadi rusak — mis. rig dengan 口内
+    // ber-mask >36 grup. Dengan ≥2 buffer tiap sheet menampung 32 grup
+    // (maks 8 per channel, grid 3×3). Grup mask dihitung model-agnostik:
+    // kombinasi unik daftar indeks masker antar drawable.
+    const masksAll = this.userModel.getModel().getDrawableMasks();
+    const maskCounts = this.userModel.getModel().getDrawableMaskCounts();
+    const maskGroupKeys = new Set<string>();
+    for (let i = 0; i < maskCounts.length; i++) {
+      if (maskCounts[i] <= 0) continue;
+      maskGroupKeys.add(
+        Array.prototype.slice
+          .call(masksAll[i], 0, maskCounts[i])
+          .sort((a: number, b: number) => a - b)
+          .join(","),
+      );
+    }
+    // 32 = ClippingMaskMaxCountOnMultiRenderTexture (konstanta framework,
+    // tidak diekspor). Cap 4 sheet = batas aman 128 grup mask.
+    const maskBufferCount = Math.min(
+      4,
+      Math.max(1, Math.ceil(maskGroupKeys.size / 32)),
+    );
+    this.userModel.createRenderer(w, h, maskBufferCount);
     const renderer: any = this.userModel.getRenderer();
     renderer.setIsPremultipliedAlpha(true);
     renderer.startUp(this.gl);

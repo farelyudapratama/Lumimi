@@ -14,41 +14,96 @@ pergi dia tetap melakukan sesuatu: bergumam sendiri, menyapa saat kamu kembali. 
 
 ## Apa yang bikin Lumimi berbeda
 
-**Model Live2D apa pun jadi.** Punya file `.model3.json` Cubism 4 atau 5? Impor foldernya,
-Lumimi yang cari tahu kemampuan modelmu sendiri. Tidak ada penyetelan per model, tidak ada
-daftar nama yang didukung.
+**Impor model Live2D sendiri.** Pilih folder model Cubism 4 atau 5 yang
+berisi `.model3.json`, atau impor ZIP. Lumimi mendeteksi ekspresi dan gerak
+yang tersedia. Kemampuan karakter mengikuti aset dan parameter pada rig.
 
 **Aktingnya ikut isi obrolan.** Jawabannya bukan teks datar. Kalau dia bilang senang, badannya
 ikut senang; kalau malu, tatapannya kabur. Kamu bisa atur seberapa ekspresif dia per sendi.
 
-**Dia benar-benar bisa bertindak.** Selain jadi teman ngobrol, Lumimi punya mode asisten yang
-boleh membaca file, mencari kode, sampai menjalankan perintah di komputermu. Yang bersifat
-mengubah selalu minta izinmu dulu lewat kartu persetujuan, dan setiap langkah bisa dibatalkan.
+**Kerja bersama Assistant.** Ia bisa membaca file, mencari kode, dan
+menjalankan perintah di folder kerja. Panel meminta persetujuan untuk tool
+mutasi kecuali tindakan itu sudah diizinkan untuk sesi tersebut. Tab Review
+bisa memulihkan snapshot perubahan dari tool file yang didukung selama
+runtime masih hidup.
 
-**Suaranya lokal.** Dia bicara lewat mesin suara bawaan yang jalan di prosesmu sendiri, dan
-mendengar lewat pengenalan suara yang sama-sama lokal. Tidak ada butuh langganan cloud khusus
-buat bisa diajak ngobrol pakai suara.
+**Ngobrol pakai suara.** SuperTonic berjalan lokal setelah modelnya dipasang.
+Pilih **Mic** di Chat atau **Bicara** di Pet. **Uji mic** memperlihatkan
+tingkat suara tanpa mengirim rekaman. Chat menaruh hasilnya di kolom pesan
+agar bisa kamu sunting. Pet langsung mengirim teks setelah kamu berhenti
+bicara. Keduanya memakai Whisper lokal secara bawaan. Unduhan pertama
+memerlukan internet. Kamera memproses gambar di perangkatmu.
 
-**Kameramu tetap milikmu.** Deteksi mood dari webcam dihitung sepenuhnya di browser. Frame
-kamera dan suara mic tidak pernah dikirim ke mana pun.
+## Pilih mode
 
-## Tiga cara pakai
+- **Chat.** Ngobrol lewat teks atau suara, dengan ekspresi dan gerak di
+  panggung Live2D. Isyarat kehadiran dan mood bisa memicu reaksi saat idle.
+- **AI VTuber.** Balas chat Twitch atau YouTube Live sambil berakting. Ada
+  overlay OBS dan filter komentar penonton.
+- **Assistant.** Kirim tugas, periksa rencana, dan setujui tindakan tool dari
+  Workbench.
+- **Desktop Pet.** Karakter melayang di jendela transparan yang selalu di atas,
+  bereaksi terhadap kursor dan sentuhan, dan bisa diajak bicara dengan
+  konfigurasi suara yang sesuai.
 
-- **AI VTuber.** Sambungkan ke chat Twitch atau YouTube Live, dan Lumimi jadi pembawa acara
-  yang membaca komentar dan membalas sambil akting. Ada overlay untuk OBS.
-- **Asisten.** Panel kerja ala agentic: dia menyusun rencana, memakai tool, dan melaporkan
-  hasilnya. Kamu mengawasi dan menyetujui langkah yang berisiko.
-- **Desktop pet.** Jendela transparan yang selalu di atas. Dia cuma
-  duduk manis di pojok layar.
+## Agenda tanpa API
 
-Satu aplikasi, pindah peran cukup sekali klik, tanpa restart.
+Di **Chat**, ketik `Catat beli kopi`, `Ingetin gue minum 10 menit lagi`,
+atau `Fokus 25 menit`. Ketik `Agenda` untuk melihat daftar. Catatan dan
+pengingat ini disimpan di perangkat dan bisa dipakai sebelum model Live2D
+dipasang. Pengingat tampil selama Lumimi terbuka. Yang terlewat muncul
+saat aplikasi dibuka kembali. Buka agenda untuk menyunting tanggal,
+mengulang setiap hari kerja, menunda atau menandai selesai. Timer fokus
+menahan sapaan spontan.
+
+Di **Pengaturan → Percakapan → Chat dan Pet**, pilih **Agenda saja** untuk menghentikan
+panggilan model bahasa Companion, **AI lokal** untuk satu server
+OpenAI-compatible aktif di komputer ini, atau **Koneksi yang dipilih** untuk
+memakai aturan koneksi biasa. Ekspor ada di **Agenda → Data agenda**. Pengenalan
+suara, pembacaan teks, Assistant dan VTuber punya pengaturan masing-masing.
+
+Di Chat, buka **Memori** untuk menambah, mengoreksi atau menghapus ingatan.
+Jeda penyimpanan otomatis jika kamu ingin memilih sendiri apa yang disimpan.
+AI masih bisa memakai memori lama yang relevan. **Salin ke Agenda** membuka
+draf yang bisa kamu sunting sebelum menyimpannya.
+
+Pilih **Sapaan** untuk menjeda sapaan selama satu jam, mematikannya, atau
+menetapkan jam tenang harian. Pengingat tetap muncul selama jeda.
+
+Chat dan Pet berbagi percakapan sampai aplikasi ditutup. Bersihkan Chat
+mereset percakapan itu. Agenda dan memori tersimpan tetap ada.
+
+Buka **Agenda → Rutinitas dan ringkasan mingguan** untuk menjadwalkan
+kebiasaan pagi atau malam. Di pengaturan Chat dan Pet, kamu bisa mengatur
+target harian dan mengaktifkan saran rutinitas. Saran memakai riwayat
+penyelesaian tujuh hari terakhir di perangkat. Kamu yang memilih pengingat
+yang akan disimpan.
+
+Di Windows, **Siapkan AI lokal** memeriksa server Ollama atau llama.cpp
+yang sudah berjalan. **Integrasi Windows** menyediakan pilihan startup,
+pengingat di baki sistem dan pintasan global. Tekan **Ctrl + Alt + N**
+untuk mencatat tanpa membuka Chat atau **Ctrl + Alt + L** untuk mengetik
+di Chat. Saat mode baki aktif, menutup jendela membuat Lumimi tetap
+berjalan. Klik kanan ikon baki lalu pilih **Keluar dari Lumimi** untuk
+menghentikannya.
 
 ## Cara kerjanya
 
-Semua hidup di **satu file aplikasi**: panggung Live2D dan server otaknya dalam satu proses,
-tanpa instal runtime lain. Server itu menghubungkan tiga hal: model Live2D pilihanmu, provider
-AI yang kamu tentukan sendiri (OpenAI-compatible, Gemini, Anthropic, Groq), dan perangkat
-kamu: keyboard, mic, kamera. Koneksi keluar cuma ke tempat yang kamu izinkan.
+Aplikasi Windows menggabungkan shell Tauri, frontend Live2D ter-embed, dan
+backend Rust di `Lumimi.exe`. Chat memakai koneksi AI yang kamu konfigurasi.
+Pilih **Hubungkan AI → Tambah API**, isi detail layanan lalu **Simpan** dan
+**Uji koneksi**. Untuk mengubahnya, buka **Pengaturan → Percakapan**.
+Di pengaturan lanjutan koneksi kamu bisa memilih peran seperti Chat dan Asisten
+atau membiarkan daftarnya kosong untuk penggunaan umum.
+
+Di Chat, tekan **Shift + Enter** untuk membuat baris baru atau **Enter**
+untuk mengirim. Pilih **Bacakan teks saya** untuk mendengar tulisanmu
+tanpa meminta balasan AI. Perintah Agenda tetap berfungsi.
+
+Pilih **Karakter** di panggung untuk mengubah nama, kepribadian, atau latar,
+lalu klik **Simpan karakter**. Di **Pengaturan → Suara**, pilih **Coba suara**
+sebelum menyimpan. Semua karakter memakai mesin suara yang sama, tetapi
+masing-masing punya pengaturan nada, kecepatan, dan bahasa sendiri.
 
 ```mermaid
 flowchart LR
@@ -64,8 +119,9 @@ flowchart LR
     LUMI --> LIVE
 ```
 
-Pengaturan, model, sheet, dan motion-mu tersimpan di folder `data/` milikmu. Pindah
-komputer? Copy foldernya, selesai.
+Pengaturan, model, sheet, dan motion tersimpan di `data/`. Jika pindah mesin,
+salin juga `.agent-memory/` bila kamu memakai memori Assistant dan pulihkan
+model suara native yang sudah dipasang.
 
 ## Dapatkan Lumimi
 
@@ -74,13 +130,19 @@ sekali, lalu pakai atau bagikan hasilnya.
 
 ```bash
 bun install
-bun run build          # siapkan aset + bundle aplikasi
-bun run dist           # hasil: folder portable di dist/ + installer opsional
+bun run setup:core
+bun run setup:ort     # opsional: bawa DLL ONNX Runtime DirectML di folder rilis
+bun run dist
 ```
 
-`bun run dist` menghasilkan folder portable berisi satu `Lumimi.exe` plus installer
-per-user tanpa admin bila Inno Setup 6 terpasang. Aplikasi butuh WebView2, yang
-biasanya sudah ada di Windows 10/11.
+`bun run dist` menghasilkan `dist/Lumimi/` berisi `Lumimi.exe` dan aset
+`static/`. Jika Inno Setup 6 terpasang, skrip juga menghasilkan installer
+per-user `dist/Lumimi-Setup.exe`. Aplikasi memerlukan WebView2. Taruh folder
+portable di lokasi yang bisa ditulis karena data disimpan di samping
+executable. Build paket menyertakan dukungan SuperTonic: TTS memakai akselerasi
+GPU (DirectML) otomatis di Windows bila GPU mampu dan fallback ke CPU bila
+tidak; runtime GPU diunduh otomatis saat TTS pertama bila tidak dibundel.
+Whisper native memerlukan fitur Cargo `engine-stt` dan unduhan model terpisah.
 
 ## Jalankan dari source
 
@@ -97,11 +159,13 @@ lisensinya sendiri, tidak ikut di-commit).
 
 ## Privasi, garis besarnya
 
-- Semua koneksi default terikat ke loopback; tidak ada port yang terbuka ke jaringan.
-- Frame webcam tidak pernah di-upload; deteksinya jalan lokal.
-- Suara mic diproses lokal; layanan cloud cuma dipakai kalau kamu memilihnya sendiri.
-- API key-mu tersimpan lokal dan tidak pernah disajikan lewat HTTP.
-- Langkah asisten yang mengubah file atau menjalankan perintah selalu butuh persetujuan.
+- Server HTTP Lumimi bind ke loopback secara default.
+- Deteksi mood berjalan lokal dan menyimpan frame webcam di perangkat.
+- Audio mic dikirim ke endpoint cloud hanya jika kamu memilih provider STT
+  cloud. Teks chat dan konteks untuk menghasilkan balasan dikirim ke koneksi
+  AI yang dikonfigurasi.
+- API key disimpan di konfigurasi lokal. API pengaturan mengembalikan key
+  dalam bentuk tersamar.
 
 ## Lisensi
 

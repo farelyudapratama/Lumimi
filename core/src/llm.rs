@@ -421,7 +421,7 @@ pub async fn call_llm_tools(conn: &Value, messages: &[ChatMessage], client_syste
         ));
     }
 
-    let client = reqwest::Client::builder()
+    let client = client_builder(conn)
         .timeout(std::time::Duration::from_secs(timeout_s.max(1)))
         .build()
         .map_err(|e| LlmError::new(0, e.to_string()))?;
@@ -459,9 +459,7 @@ pub async fn call_llm_tools(conn: &Value, messages: &[ChatMessage], client_syste
                 body["tools"] = json!(tools);
                 body["tool_choice"] = json!("auto");
             }
-            let resp = client
-                .post(format!("{base}/chat/completions"))
-                .header("Authorization", format!("Bearer {api_key}"))
+            let resp = authenticate(client.post(format!("{base}/chat/completions")), &api_key)
                 .json(&body)
                 .send()
                 .await
@@ -666,7 +664,10 @@ pub async fn call_llm_stream(
     let provider = conn.get("provider").and_then(|v| v.as_str()).unwrap_or("openai-compatible").to_lowercase();
     if provider != "openai-compatible" && provider != "groq" && provider != "openai" {
         // provider tanpa jalur stream → satu delta.
-        let full = call_llm(conn, messages, client_system, &[]).await?;
+        let full = tokio::select! {
+            result = call_llm(conn, messages, client_system, &[]) => result?,
+            _ = crate::llm_sched::wait_cancel(cancel) => return Err(LlmError::new(499, "dibatalkan".into())),
+        };
         let _ = tx.send(full.clone());
         return Ok(full);
     }
@@ -701,17 +702,16 @@ pub async fn call_llm_stream(
     });
     // read_timeout = timeout SENYAP per-chunk (bukan total) — reasoning panjang
     // tak dibunuh, diam 60s dibunuh.
-    let client = reqwest::Client::builder()
+    let client = client_builder(conn)
         .read_timeout(std::time::Duration::from_secs(DEFAULT_TIMEOUT_S))
         .build()
         .map_err(|e| LlmError::new(0, e.to_string()))?;
-    let resp = client
-        .post(format!("{base}/chat/completions"))
-        .header("Authorization", format!("Bearer {api_key}"))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| LlmError::new(0, e.to_string()))?;
+    let request = authenticate(client.post(format!("{base}/chat/completions")), &api_key)
+        .json(&body).send();
+    let resp = tokio::select! {
+        result = request => result.map_err(|e| LlmError::new(0, e.to_string()))?,
+        _ = crate::llm_sched::wait_cancel(cancel) => return Err(LlmError::new(499, "dibatalkan".into())),
+    };
     let status = resp.status().as_u16();
     if status >= 400 {
         let t = resp.text().await.unwrap_or_default();
@@ -719,21 +719,27 @@ pub async fn call_llm_stream(
     }
 
     let mut stream = resp.bytes_stream();
-    let mut buf = String::new();
-    let mut raw = String::new();
+    // Pecah setelah byte newline agar karakter UTF-8 lintas chunk tetap utuh.
+    let mut buf = Vec::<u8>::new();
+    let mut raw = Vec::<u8>::new();
+    let mut sse = false;
+    let mut ended = false;
     let mut full = String::new();
     // Akumulator reasoning terpisah: dipakai HANYA bila content stream kosong
     // (model reasoning yang menaruh semua di reasoning_content) supaya balasan
     // tak hampa.
     let mut reasoning = String::new();
-    let handle_line = |line: &str, full: &mut String, reasoning: &mut String| {
+    let mut handle_line = |line: &str, full: &mut String, reasoning: &mut String| {
         let t = line.trim_start();
         if let Some(rest) = t.strip_prefix("data:") {
             let payload = rest.trim();
-            if payload.is_empty() || payload == "[DONE]" {
+            sse = true;
+            if payload == "[DONE]" { ended = true; }
+            if payload.is_empty() || ended {
                 return;
             }
             if let Ok(obj) = serde_json::from_str::<Value>(payload) {
+                ended = obj.pointer("/choices/0/finish_reason").is_some_and(Value::is_string);
                 let piece = obj
                     .pointer("/choices/0/delta/content")
                     .or_else(|| obj.pointer("/choices/0/message/content"))
@@ -765,18 +771,20 @@ pub async fn call_llm_stream(
             }
         };
         let bytes = chunk.map_err(|e| LlmError::new(0, e.to_string()))?;
-        let s = String::from_utf8_lossy(&bytes);
-        buf.push_str(&s);
-        raw.push_str(&s);
-        while let Some(idx) = buf.find('\n') {
-            let line: String = buf[..idx].trim_end_matches('\r').to_string();
-            buf = buf[idx + 1..].to_string();
-            handle_line(&line, &mut full, &mut reasoning);
+        buf.extend_from_slice(&bytes);
+        raw.extend_from_slice(&bytes);
+        while let Some(idx) = buf.iter().position(|&b| b == b'\n') {
+            handle_line(&String::from_utf8_lossy(&buf[..idx]), &mut full, &mut reasoning);
+            buf.drain(..=idx);
         }
     }
-    if !buf.trim().is_empty() {
-        handle_line(&buf.clone(), &mut full, &mut reasoning);
+    if !buf.is_empty() {
+        handle_line(&String::from_utf8_lossy(&buf), &mut full, &mut reasoning);
     }
+    if sse && !ended {
+        return Err(LlmError::new(0, "Aliran jawaban terputus".into()));
+    }
+    let raw = String::from_utf8_lossy(&raw);
     // relay aneh: minta stream, balas satu JSON utuh non-SSE.
     if full.trim().is_empty() {
         if let Ok(j) = crate::jsonx::extract_json(&raw) {
@@ -809,6 +817,52 @@ pub fn conn_has_role(conn: &Value, role: &str) -> bool {
     roles.is_empty() || roles.iter().any(|r| r == role)
 }
 
+/// Endpoint lokal memakai alamat IP loopback literal, tanpa proxy atau redirect.
+pub fn local_endpoint(c: &Value) -> bool {
+    if c["provider"] != "openai-compatible" { return false; }
+    let Some(url) = c["baseUrl"].as_str().and_then(|s| url::Url::parse(s).ok()) else {return false;};
+    matches!(url.scheme(), "http"|"https") && url.username().is_empty() && url.password().is_none()
+        && url.fragment().is_none() && url.query().is_none()
+        && match url.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            _ => false,
+        }
+}
+
+fn client_builder(conn:&Value)->reqwest::ClientBuilder {
+    let client=reqwest::Client::builder();
+    if local_endpoint(conn) {client.no_proxy().redirect(reqwest::redirect::Policy::none())} else {client}
+}
+
+fn authenticate(req:reqwest::RequestBuilder,key:&str)->reqwest::RequestBuilder {
+    if key.is_empty(){req}else{req.bearer_auth(key)}
+}
+
+pub fn companion_order(cfg:&Value, role:&str, conns:&[Value])->Vec<usize>{
+    match cfg["companion"]["ai"].as_str() {
+        Some("agenda") => Vec::new(),
+        Some("local") => {
+            let id=cfg["companion"]["localId"].as_str().unwrap_or("");
+            conns.iter().enumerate().filter_map(|(i,c)|
+                (enabled(c) && !id.is_empty() && c["id"]==id && local_endpoint(c)).then_some(i)
+            ).collect()
+        }
+        None | Some("configured") => request_order(role,conns,cfg["activeId"].as_str()),
+        _ => Vec::new(),
+    }
+}
+
+pub fn cooling(c:&Value)->bool{
+    c["rateLimitedUntil"].as_str().and_then(parse_iso_ms)
+        .is_some_and(|t|t>chrono::Utc::now().timestamp_millis() as u128)
+}
+
+pub async fn companion_llm(path:&Path,role:&str,messages:&[ChatMessage],system:&str)->Result<LlmOk,(u16,String)> {
+    let (_keep,mut cancel)=tokio::sync::watch::channel(false);
+    route_request(path,role,messages,system,&[],&mut cancel,true).await
+}
+
 fn enabled(conn: &Value) -> bool {
     conn.get("enabled").and_then(|v| v.as_bool()) == Some(true)
 }
@@ -835,11 +889,31 @@ pub fn order_for_role(role: &str, conns: &[Value]) -> Vec<usize> {
     out
 }
 
+/// Chat stream dan permintaan biasa harus menghormati sakelar koneksi
+/// yang sama, termasuk ketika semua kandidat eksplisit/wildcard kosong.
+pub fn request_order(role: &str, conns: &[Value], active_id: Option<&str>) -> Vec<usize> {
+    let mut order = order_for_role(role, conns);
+    if order.is_empty() {
+        order.extend((0..conns.len()).filter(|&i| enabled(&conns[i])));
+        if let Some(id) = active_id {
+            order.sort_by_key(|&i| conns[i].get("id").and_then(Value::as_str) != Some(id));
+        }
+    }
+    order
+}
+
 /// Rencana routing untuk satu role, untuk ditampilkan di UI. Urutan kandidat
 /// SAMA dengan `order_for_role` (sumber kebenaran runtime); alasan dihitung
 /// dari field yang sama dengan yang dicek saat panggilan nyata.
 pub fn routing_plan(role: &str, conns: &[Value], now_ms: u128) -> Value {
-    let order = order_for_role(role, conns);
+    plan(role,conns,now_ms,order_for_role(role,conns))
+}
+
+pub fn chat_plan(cfg:&Value,conns:&[Value],now_ms:u128)->Value {
+    plan("chat",conns,now_ms,companion_order(cfg,"chat",conns))
+}
+
+fn plan(role:&str,conns:&[Value],now_ms:u128,order:Vec<usize>)->Value {
     let mut rows: Vec<Value> = Vec::new();
     for (pos, &i) in order.iter().enumerate() {
         let c = &conns[i];
@@ -977,6 +1051,10 @@ pub async fn llm_for_role_cancelable(
     tools: &[Value],
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<LlmOk, (u16, String)> {
+    route_request(config_path,role,messages,client_system,tools,cancel,false).await
+}
+
+async fn route_request(config_path:&Path, role:&str, messages:&[ChatMessage], client_system:&str, tools:&[Value], cancel:&mut tokio::sync::watch::Receiver<bool>, companion:bool) -> Result<LlmOk,(u16,String)> {
     let cfg = config::load(config_path);
     let mut conns: Vec<Value> = cfg.get("connections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let active_id = cfg.get("activeId").and_then(|v| v.as_str()).map(String::from);
@@ -985,22 +1063,8 @@ pub async fn llm_for_role_cancelable(
         return Err((400, "Semua connection dinonaktifkan — aktifkan di panel ⚙️.".into()));
     }
 
-    // urutan: order_for_role bila ada; else active dulu lalu sisanya.
-    let mut order = order_for_role(role, &conns);
-    if order.is_empty() {
-        let mut o: Vec<usize> = Vec::new();
-        if let Some(aid) = &active_id {
-            if let Some(i) = conns.iter().position(|c| c.get("id").and_then(|v| v.as_str()) == Some(aid.as_str()) && enabled(c)) {
-                o.push(i);
-            }
-        }
-        for i in 0..conns.len() {
-            if enabled(&conns[i]) && !o.contains(&i) {
-                o.push(i);
-            }
-        }
-        order = o;
-    }
+    let order = if companion { companion_order(&cfg,role,&conns) } else { request_order(role, &conns, active_id.as_deref()) };
+    if order.is_empty() {return Err((400,"Tidak ada koneksi yang diizinkan".into()));}
 
     let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let mut reasons: Vec<String> = Vec::new();
@@ -1157,6 +1221,21 @@ fn iso_from_ms(ms: u128) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kebijakan_companion_berlaku_sebelum_fallback() {
+        let mut cfg=json!({"companion":{"ai":"local","localId":"a"}});
+        let mut c=vec![json!({"id":"b","enabled":true}),json!({"id":"a","enabled":true,"provider":"openai-compatible","baseUrl":"http://127.0.0.1:11434/v1"})];
+        for role in ["chat","memory","motion","behavior"] {
+            assert_eq!(companion_order(&cfg,role,&c),vec![1]);
+        }
+        for url in ["https://127.0.0.1.example.org","http://127.0.0.1@other.invalid","file:///tmp"] {
+            c[1]["baseUrl"]=json!(url);
+            assert!(companion_order(&cfg,"chat",&c).is_empty());
+        }
+        cfg["companion"]["ai"]=json!("agenda");
+        assert!(companion_order(&cfg,"chat",&c).is_empty());
+    }
 
     #[test]
     fn order_for_role_lewati_disabled_dan_role_eksplisit_didahulukan() {

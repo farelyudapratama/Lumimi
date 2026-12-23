@@ -36,7 +36,7 @@ ok('speak QUEUED mengembalikan status', /if \(r\.status === "QUEUED"\) return "Q
 section('runSpeech(): jangkar sekali-guard, hanya saat claim aktif');
 ok('fireAudioStart sekali-guard', /let audioStarted = false;[\s\S]*?const fireAudioStart = \(\) => \{[\s\S]*?if \(audioStarted\) return;/.test(appSrc));
 ok('fireAudioStart hormati preempt (isActive)', /const fireAudioStart[\s\S]*?if \(!isActive\(\)\) return;/.test(appSrc));
-ok('no-model tetap memicu audio-start (motion tidak hilang)', /if \(!state\.model\) \{[\s\S]*?fireAudioStart\(\);/.test(appSrc));
+ok('tanpa model, bacaan langsung tetap memakai audio dan kelas lain tetap memicu audio-start', /if \(!state\.model && job\.cls !== "direct"\) \{\s*fireAudioStart\(\);/.test(appSrc));
 
 section('titik akurat: playing/onstart, BUKAN reveal/fetch/speak');
 ok('remote: onplaying memicu start', /audio\.onplaying = \(\) => \{[\s\S]*?fireStart\(\);/.test(appSrc));

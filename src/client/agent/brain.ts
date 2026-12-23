@@ -27,6 +27,10 @@ import {
   deriveReplyActions,
 } from "./directive-parser";
 import { httpBase, transport } from "../transport";
+import { ambientStyle, connectPeer, greetingBlock, interruptPeer, maySuggest, petReply, postPeer, SessionLink, voiceStyle, type Source } from "./daily-session";
+import { affinityStyle, affinityTurn, currentAffinity } from "./affinity";
+import { options } from "../transport/daily";
+import { workerOccupied, workerStatus } from "./worker-status";
 import { t } from "../i18n/index";
 import { readSseStream } from "./panel/stream";
 import { dropApertureParamCtx, directorToIntents } from "../character/adapters";
@@ -114,9 +118,9 @@ export function resolveCharacterRuntime(agent: any): any | null {
 // shared/speech-timing (dipakai juga scheduler VTuber server); re-export
 // supaya impor lama (motion-runtime dsb.) tetap valid.
 export const estimateSpeechMs = estimateSpeechMsShared;
-function addChat(role: "user" | "agent", text: string): void {
+function addChat(role: "user" | "agent", text: string, reason?: string): void {
   try {
-    (window as any).__addChat?.(role, text);
+    window.__addChat?.(role, text, reason);
   } catch {}
 }
 /** Bubble streaming: dibuat sekali, lalu diisi per delta. Mengembalikan
@@ -237,7 +241,7 @@ export class AgentBrain {
         : [];
     if (!cat.length) return "";
     let s =
-      "\n=== GERAKAN BUATAN USER (Motion Studio) ===\nFormat: [MOTION:id] — PAKAI PERSIS id di bawah, jangan mengarang.\n";
+      "\n=== GERAKAN TERSEDIA (Motion Studio) ===\nFormat: [MOTION:id] — PAKAI PERSIS id di bawah, jangan mengarang.\n";
     for (const m of cat.slice(0, 24)) {
       s += `- ${m.id}: ${m.description || m.id}`;
       if (m.tags?.length) s += ` [tag: ${m.tags.join(", ")}]`;
@@ -246,14 +250,14 @@ export class AgentBrain {
       s += "\n";
     }
     s +=
-      "Gerakan ini dirancang user sendiri, jadi UTAMAKAN dipakai kalau maknanya pas.\n" +
+      "Utamakan gerakan yang maknanya sesuai dengan percakapan.\n" +
       "Jangan pakai kalau bertabrakan dengan emosi segmen itu. Boleh tambah\n" +
       "[INTENSITY:0.3-1.0] untuk mengatur seberapa kuat gerakannya.\n";
     return s;
   }
 
   private buildSystemPrompt(basePrompt = ""): string {
-    let sys = basePrompt || "";
+    let sys = (basePrompt || "") + voiceStyle();
     if (!this.capProfile) return sys;
     const cap = this.capProfile as any;
     const sheet = cap.sheet;
@@ -348,7 +352,8 @@ bila memang pas.
 
   private async animateTextViaDirector(
     text: string,
-    profile: CapabilityProfile | null
+    profile: CapabilityProfile | null,
+    relationship = "",
   ): Promise<ParsedSegment[]> {
     try {
       // Deskripsi per-parameter milik user, DIBATASI jumlahnya (24 entri ×
@@ -414,7 +419,7 @@ bila memang pas.
           paramNotes,
           // Persona + nama ikut ke director: pemilihan emosi/gesture harus
           // konsisten dengan kepribadian karakter, bukan logika generik.
-          persona: (profile?.userNote ?? "").trim().slice(0, 800),
+          persona: (relationship + (profile?.userNote ?? "").trim()).slice(0, 800),
           characterName: this.characterName(),
         }),
       });
@@ -445,13 +450,78 @@ bila memang pas.
     return segmentTextFallback(text);
   }
 
-  async think(userText: string): Promise<void> {
-    if (!l2d()?.isReady?.()) {
-      console.warn("[agent] model not ready");
+  private link?: SessionLink;
+  private epoch = 0;
+  private petRequest = "";
+  private maintenance?: AbortController;
+  private greeting?: AbortController;
+  private memoryRevision = 0;
+
+  connect() {
+    if (transport.isEmbedded()) {
+      this.link = new SessionLink();
+      void this.link.run("snapshot").then(snapshot => {
+        if (this.gen) return;
+        this.ctx.turns.push(...snapshot.turns);
+        this.ctx.summary = snapshot.summary;
+        this.ctx.advanceExtract(snapshot.turns.length);
+      }).catch(console.warn);
+    }
+    let policy = "";
+    const skipPending = () => {
+      this.memoryRevision++;
+      this.maintenance?.abort();
+      this.ctx.advanceExtract(this.ctx.pendingExtract().length);
+    };
+    window.addEventListener("daily:memory-revised", skipPending);
+    const stopGreeting = () => {
+      if (!greetingBlock()) return;
+      this.greeting?.abort();
+      if (window.__speech?.current()?.cls === "companion_proactive") l2d()?.stopSpeaking?.();
+    };
+    window.addEventListener("daily:focus", stopGreeting);
+    window.addEventListener("daily:settings",()=>{
+      stopGreeting();
+      if (options.pauseMemory) skipPending();
+      const nextPolicy=JSON.stringify([options.ai, options.localId]);
+      if (policy!==nextPolicy && options.ai!=="configured") this.stop();
+      policy=nextPolicy;
+    });
+    void connectPeer(msg => {
+      if (msg.type === "mic") l2d()?.stopSpeaking?.();
+      if (msg.type === "cancel" && this.petRequest === msg.id) this.stop();
+      if (msg.type === "pick" && msg.text) {
+        window.dispatchEvent(new CustomEvent("daily:pick",{detail:JSON.parse(msg.text)}));
+      }
+      if (msg.type === "ping") postPeer("ack", msg.id);
+      if (msg.type !== "input" || !msg.text) return;
+      addChat("user", msg.text);
+      const toggle = document.getElementById("toggle-brain") as HTMLInputElement | null;
+      if (toggle && !toggle.checked) {
+        postPeer("reply", msg.id, msg.text);
+        return;
+      }
+      void this.think(msg.text, false, "pet", msg.id);
+    });
+  }
+
+  async think(userText: string, retry = false, source: Source = "chat", requestId: string = crypto.randomUUID()): Promise<void> {
+    if (options.ai === "agenda") {
+      const status = t("daily.aiOff");
+      addChat("agent", status);
+      if (source === "pet") postPeer("error", requestId, status);
+      if (looksTaskish(userText)) window.__offerAssistant?.(userText);
       return;
     }
+    interruptPeer(requestId);
+    l2d()?.stopPackReaction?.();
+    if (source === "pet" && l2d()?.isSpeaking?.()) l2d()?.stopSpeaking?.();
+    this.petRequest = source === "pet" ? requestId : "";
+    let finished = false;
+    window.__chatRecovery?.();
     // Setiap permintaan user = generasi baru (§33).
     const myGen = ++this.gen;
+    const affinity = affinityTurn(userText, !options.pauseMemory);
     // MERGE (§6): pesan baru saat masih MIKIR tidak diabaikan — request lama
     // dibatalkan, kedua teks sudah ada di context sesi, satu fetch baru
     // menjawab keduanya (server stateless, balasan digenerate dari context
@@ -464,16 +534,24 @@ bila memang pas.
     // busy diset SINKRON sebelum await pertama — menutup race dua think yang
     // sama-sama lolos cek (dulu diset setelah await loadProfile).
     this.busy = true;
-    this.ctx.pushUser(userText);
+    if (!retry && !this.link) this.ctx.pushUser(userText);
     setThinking(true);
     // Fase mikir: alih pandang ke atas-samping (intent "think"); balik
     // menghadap user otomatis saat mulai bicara (lockAI) atau lewat timer.
     l2d()?.setGazeIntent?.("think", { hold: 7000 });
     const ctrl = (this.ctrl = new AbortController());
+    let errorKey = "brain.offline";
     // §32: satu mekanisme untuk cancellation (merge) + timeout.
     try {
-      // Loading the character sheet must never be able to abort the chat.
-      if (!this.capProfile)
+      if (this.link) {
+        const snapshot = await this.link.run("begin", { requestId, source, retry, text:userText });
+        if (myGen !== this.gen || ctrl.signal.aborted) return;
+        this.ctx.turns.splice(0, this.ctx.turns.length, ...snapshot.turns);
+        this.ctx.summary = snapshot.summary;
+      }
+      if (options.pauseMemory) this.ctx.advanceExtract(this.ctx.pendingExtract().length);
+      // Chat teks tetap berjalan tanpa model dan profil karakter.
+      if (!this.capProfile && l2d()?.isReady?.())
         try {
           await this.loadProfile();
         } catch (e) {
@@ -489,23 +567,27 @@ bila memang pas.
       // lambat/gantung bikin slot "thinking" menggantung >90 dtk tanpa
       // pelarian (ada yang menunggu 141+ dtk di QA live).
       const decision = await this.classifyIntent(userText, myGen, ctrl.signal);
-      if (this.gen !== myGen) return; // digulingkan selama klasifikasi
-      if (decision?.isTask) {
+      if (this.gen !== myGen || ctrl.signal.aborted) return; // digulingkan selama klasifikasi
+      if (decision?.isTask && options.ai === "local") window.__offerAssistant?.(userText);
+      if (decision?.isTask && options.ai === "configured") {
         // Slot thinking dilepas di finally; hand-off berjalan di alur
         // sendiri — agent bisa mengerjakan lama, chat tetap hidup (§36:
         // companion history & worker task state terisolasi).
-        void this.handoffToAgent(decision.task || userText, userText);
+        void this.handoffToAgent(decision.task || userText, userText, requestId, source);
         return;
       }
 
       // ── Context: memori relevan + potongan lama + jendela terakhir ──
+      const revision = this.memoryRevision;
       const mem = await this.retrieveMemory(userText, ctrl.signal);
-      if (this.gen !== myGen) return;
+      if (this.gen !== myGen || ctrl.signal.aborted) return;
       const { messages, olderUsed } = buildContextMessages(this.ctx.turns, userText);
       const system =
         this.buildSystemPrompt("") +
+        affinity.style +
+        (source === "pet" ? "\nBalas ringkas dalam 1–2 kalimat untuk Pet.\n" : "") +
         sessionSummaryBlock(this.ctx.summary, olderUsed) +
-        memoryBlock(mem) +
+        memoryBlock(revision === this.memoryRevision ? mem : []) +
         this.moodSuffix();
       // Streaming SSE: teks tampil per delta. Tanpa timer total — stream
       // dibatalkan hanya oleh merge (ctrl.abort) atau tombol Stop.
@@ -517,7 +599,7 @@ bila memang pas.
       });
       let streamed = "";
       let finalReply = "";
-      let finalError = "";
+      let completed = false;
       let bubble = null as ReturnType<typeof openStreamingChat> | null;
       try {
         await readSseStream(
@@ -529,10 +611,15 @@ bila memang pas.
               bubble ??= openStreamingChat("agent");
               bubble.update(stripDirectives(streamed));
             } else if (ev.type === "done") {
-            finalReply = typeof (ev as any).reply === "string" ? (ev as any).reply : "";
-            finalError = typeof (ev as any).error === "string" ? (ev as any).error : "";
-          }
-        },
+              finalReply = ev.reply ?? "";
+              completed = ev.ok && !ev.error;
+              if (completed && ev.used) window.dispatchEvent?.(new CustomEvent("daily:provider", {detail:ev.used}));
+              if (ev.noConnection) errorKey = "brain.disabled";
+              else if (ev.status === 401 || ev.status === 403) errorKey = "brain.auth";
+              else if (ev.status === 402) errorKey = "brain.credit";
+              else if (ev.status === 429) errorKey = "brain.quota";
+            }
+          },
           ctrl.signal,
         );
       } finally {
@@ -541,21 +628,33 @@ bila memang pas.
         const partial = stripDirectives((finalReply || streamed).trim());
         if (bubble) bubble.finish(partial);
       }
-      if (finalError) throw new Error(finalError);
+      if (!completed) throw new Error(errorKey);
       if (this.gen !== myGen || ctrl.signal.aborted) return; // reply telat / di-Stop → buang (§33)
       const reply = (finalReply || streamed).trim();
       if (reply) {
         const clean = stripDirectives(reply);
         // Giliran assistant ikut context sesi — dulu balasan TIDAK pernah
         // disimpan, jadi model tidak pernah tahu apa yang sudah diucapkannya.
+        if (this.link) {
+          await this.link.run("finish", { requestId, text:clean });
+          if (myGen !== this.gen || ctrl.signal.aborted) return;
+        }
+        finished = true;
         this.ctx.pushAssistant(clean);
+        if (clean.trim() && !options.pauseMemory && revision === this.memoryRevision) affinity.commit();
+        if (source === "pet") petReply(requestId, clean);
+        if (source === "pet" || !l2d()?.isReady?.()) {
+          if (!bubble) addChat("agent", clean);
+          this.afterReplyHousekeeping();
+          return;
+        }
         // Topologi ekspresi: Animation Director (role "motion"; nanti bisa
         // Jev/Laya) = SATU-SATUNYA pemilik ekspresi per segmen — emosi, gerak,
         // param mentah, durasi. Chat LLM cukup menulis teks; directive inline
         // lama (bila masih tertulis) di-strip & tak lagi memutus ekspresi,
         // jadi tak ada dua pengambil keputusan yang tumpang tindih.
-        const segments = await this.animateTextViaDirector(clean, this.capProfile);
-        if (this.gen !== myGen) return; // digulingkan saat director pass
+        const segments = await this.animateTextViaDirector(clean, this.capProfile, affinity.style);
+        if (this.gen !== myGen || ctrl.signal.aborted) return; // digulingkan saat director pass
         // Chat: respons PENUH masuk log sekali di depan — bukan per-segmen
         // saat TTS-nya mulai (dulu: TTS berhenti di tengah → chat kepotong).
         if (!bubble) addChat("agent", clean);
@@ -564,19 +663,23 @@ bila memang pas.
         this.afterReplyHousekeeping();
       } else {
         const msg = t("brain.confused");
-        this.ctx.pushAssistant(msg);
-        l2d()?.speak?.(msg, undefined, { cls: "companion" });
+        if (source === "pet") postPeer("error", requestId, msg);
         addChat("agent", msg);
       }
     } catch (err: any) {
       if (this.gen !== myGen || ctrl.signal.aborted) return; // merge/Stop = senyap, bukan error
       console.error("[agent]", err);
-      const msg = t("brain.offline");
-      this.ctx.pushAssistant(msg);
-      l2d()?.speak?.(msg, undefined, { cls: "companion" });
-      addChat("agent", msg);
+      // Gangguan koneksi hanya status UI. Jangan masukkan ke konteks atau TTS.
+      const msg = t(errorKey);
+      if (source === "pet") postPeer("error", requestId, msg);
+      if (window.__chatRecovery) {
+        window.__chatRecovery(msg, () => { void this.think(userText, true); }, userText);
+      } else addChat("agent", msg);
     } finally {
       if (this.gen === myGen) {
+        if (!finished) void this.link?.run("cancel", {requestId}).catch(console.warn);
+        if (ctrl.signal.aborted) interruptPeer("");
+        this.petRequest = "";
         // Hanya generasi TERBARU yang boleh me-reset state — finally flow
         // lama (sudah digulingkan) jadi no-op total.
         setThinking(false);
@@ -607,14 +710,16 @@ bila memang pas.
         }),
         signal,
       });
-      if (!resp.ok) return null;
+      if (!resp.ok) throw new Error(String(resp.status));
       const d = await resp.json();
-      if (this.gen !== myGen) return null; // digulingkan — buang keputusan
+      if (this.gen !== myGen || signal?.aborted) return null;
+      if (d.unavailable) window.__offerAssistant?.(userText); // digulingkan — buang keputusan
       return {
         isTask: !!d.isTask,
         task: typeof d.task === "string" ? d.task : "",
       };
     } catch (e: any) {
+      if (this.gen === myGen && !signal?.aborted) window.__offerAssistant?.(userText);
       console.warn("[agent] klasifikasi intent gagal — anggap chat:", e?.message ?? e);
       return null;
     }
@@ -645,7 +750,17 @@ bila memang pas.
   /** Kirim tugas ke Agent dengan konteks sesi + memori. Tidak memegang slot
    *  chat: worker bisa mengerjakan lama, companion tetap bisa diajak bicara.
    *  Hasil akhir diumumkan sebagai bicara companion (kelanjutan percakapan). */
-  private async handoffToAgent(task: string, originalText: string): Promise<void> {
+  private async handoffToAgent(task: string, originalText: string, requestId: string, source: Source): Promise<void> {
+    const epoch = this.epoch;
+    const report = (text: string) => {
+      if (epoch !== this.epoch) return;
+      this.ctx.pushAssistant(text);
+      void this.link?.run("report",{text,requestId}).catch(console.warn);
+      if (source === "pet") {
+        addChat("agent", text);
+        petReply(requestId, text);
+      } else void this.announce(text);
+    };
     const lang =
       typeof window !== "undefined" &&
       (window as any).__i18n &&
@@ -653,33 +768,25 @@ bila memang pas.
         ? (window as any).__i18n.getLang()
         : "id";
     const ack = handoffAcks(lang);
+    const decline = () => {
+      if (epoch !== this.epoch) return;
+      window.__restoreTaskDraft?.(originalText);
+      if (source === "pet") postPeer("error", requestId, ack.busy);
+      else void this.announce(ack.busy);
+    };
+    // Klaim sebelum await agar dua hand-off tidak melewati pemeriksaan bersama.
+    if (this.handoffBusy) { decline(); return; }
+    this.handoffBusy = true;
     try {
-      // Slot worker dicek dulu: Rust belum punya antrean parked, ask kedua
-      // saat busy akan saling menumpuk di history yang sama. Sementara itu
-      // companion menolak dengan sopan (bukan antrean diam-diam).
-      if (this.handoffBusy) {
-        this.announce(ack.busy);
+      const status = await workerStatus.read();
+      if (epoch !== this.epoch) return;
+      if (workerOccupied(status)) {
+        decline();
         return;
       }
-      let status: any = null;
-      try {
-        // Hand-off berjalan di luar slot ctrl think() — pakai timeout mandiri
-        // supaya status yang gantung tidak membekukan penyerahan tugas.
-        const r = await fetch(httpBase() + "/api/assistant/status", {
-          signal: AbortSignal.timeout(8_000),
-        });
-        status = await r.json();
-      } catch {
-        status = null;
-      }
-      if (status?.busy) {
-        this.announce(ack.busy);
-        return;
-      }
-      this.handoffBusy = true;
-      this.ctx.pushAssistant(ack.ok);
-      this.announce(ack.ok);
+      report(ack.ok);
       const mem = await this.retrieveMemory(task, AbortSignal.timeout(10_000));
+      if (epoch !== this.epoch) return;
       const text = composeHandoffText({
         task,
         summary: this.ctx.summary,
@@ -687,49 +794,52 @@ bila memang pas.
         recentTurns: this.ctx.turns.slice(-6),
         originalText,
       });
-      const resp = await fetch(httpBase() + "/api/assistant/ask", {
+      const request = fetch(httpBase() + "/api/assistant/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // session:"run" → server berlabuhkan tugas ini ke sesi run aplikasi
         // (SATU sesi agent baru per app dibuka) — percakapan chat/panggung
         // yang masuk agent selalu berlabuh ke sana, terpisah dari sesi manual
         // pilihan user di rail projek. Transcript-nya dipersist di server.
-        body: JSON.stringify({ text, session: "run" }),
+        body: JSON.stringify({ text, session: "run", requestId }),
       });
+      void workerStatus.refresh();
+      const resp = await request;
       const d = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(d.error || "HTTP " + resp.status);
+      if (epoch !== this.epoch) return;
+      if (!resp.ok) {
+        if (workerOccupied(await workerStatus.refresh())) { decline(); return; }
+        throw new Error(d.error || "HTTP " + resp.status);
+      }
       // Runtime sudah (re)bind ke sesi run → panel & rail perlu hydrate ulang
       // agar transkrip mengikuti ikatan baru (panel me-rebuild dari /history).
       window.dispatchEvent(new CustomEvent("agent:session-changed"));
       if (d.paused) {
         // Loop agent berhenti menunggu approval tool mutating.
-        this.ctx.pushAssistant(ack.paused);
-        this.announce(ack.paused);
+        report(ack.paused);
       } else if (d.reply) {
         const clean = stripDirectives(d.reply);
-        this.ctx.pushAssistant(clean);
-        // Diumumkan ringkas sebagai bicara; hasil penuh tetap ada di panel
-        // Assistant (transcript) — companion bukan tempat laporan panjang.
-        const spoken = clean.length > 500 ? clean.slice(0, 500).trim() + "…" : clean;
-        this.announce(spoken);
+        report(clean.length > 500 ? clean.slice(0, 500).trim() + "…" : clean);
         this.afterReplyHousekeeping();
-      } else {
-        this.ctx.pushAssistant(ack.failed);
-        this.announce(ack.failed);
-      }
+      } else report(ack.failed);
     } catch (e: any) {
+      if (epoch !== this.epoch) return;
+      window.__restoreTaskDraft?.(originalText);
       console.error("[agent] hand-off gagal:", e?.message ?? e);
-      this.announce(ack.failed);
+      report(ack.failed);
     } finally {
       this.handoffBusy = false;
+      void workerStatus.refresh();
     }
   }
 
   /** Ucapkan satu teks lewat jalur ekspresi normal (director → segments). */
   private async announce(text: string): Promise<void> {
+    const epoch = this.epoch;
+    if (!l2d()?.isReady?.()) { addChat("agent", text); return; }
     try {
       const segments = await this.animateTextViaDirector(text, this.capProfile);
-      this.playSegments(segments);
+      if (epoch === this.epoch) this.playSegments(segments);
     } catch (e: any) {
       console.warn("[agent] announce gagal:", e?.message);
     }
@@ -738,6 +848,7 @@ bila memang pas.
   // ── Pemeliharaan konteks post-reply (latar, tidak pernah menunda bicara) ──
 
   private afterReplyHousekeeping(): void {
+    if (options.pauseMemory) this.ctx.advanceExtract(this.ctx.pendingExtract().length);
     if (this.housekeepingTimer) clearTimeout(this.housekeepingTimer);
     this.housekeepingTimer = setTimeout(() => {
       this.housekeepingTimer = null;
@@ -746,7 +857,8 @@ bila memang pas.
   }
 
   private async runHousekeeping(): Promise<void> {
-    if (this.housekeepingBusy) return;
+    if (this.housekeepingBusy || options.ai === "agenda") return;
+    const { signal } = this.maintenance = new AbortController();
     this.housekeepingBusy = true;
     try {
       // 1) Kompresi konteks: giliran lama menumpuk → ringkas bertahap.
@@ -756,11 +868,13 @@ bila memang pas.
           const resp = await fetch(httpBase() + "/api/companion/summarize", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ summary: block.prior, turns: block.turns }),
+            signal, body: JSON.stringify({ summary: block.prior, turns: block.turns }),
           });
           if (resp.ok) {
             const d = await resp.json();
             if (typeof d.summary === "string" && d.summary.trim()) {
+              if (signal.aborted) return;
+              void this.link?.run("summary",{text:d.summary}).catch(console.warn);
               this.ctx.applyCompress(d.summary, block.turns.length);
               console.log(
                 "[agent] sesi dikompres:", block.turns.length, "giliran → ringkasan",
@@ -773,17 +887,23 @@ bila memang pas.
         }
       }
       // 2) Ekstraksi long-term memory tiap EXTRACT_EVERY giliran user.
+      if (signal.aborted) return;
       const extractBlock = this.ctx.pendingExtract();
+      if (options.pauseMemory) {
+        this.ctx.advanceExtract(extractBlock.length);
+        return;
+      }
       const userCount = extractBlock.filter((t) => t.role === "user").length;
       if (userCount >= EXTRACT_EVERY) {
         try {
           const resp = await fetch(httpBase() + "/api/companion/memory/extract", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ turns: extractBlock }),
+            signal, body: JSON.stringify({ turns: extractBlock }),
           });
           if (resp.ok) {
             const d = await resp.json();
+            if (signal.aborted) return;
             this.ctx.advanceExtract(extractBlock.length);
             if (d.added > 0)
               console.log("[agent] memori jangka panjang +", d.added, "entri");
@@ -800,6 +920,7 @@ bila memang pas.
   /** Hentikan giliran yang sedang berjalan (tombol Stop). Membatalkan
    *  request aktif; catch/finally di think() yang melepas slot. */
   stop(): void {
+    l2d()?.stopPackReaction?.();
     if (!this.busy) return;
     this.ctrl?.abort();
   }
@@ -811,10 +932,26 @@ bila memang pas.
   /** Reset sesi percakapan (tombol clear chat). Long-term memory TIDAK
    *  ikut terhapus — itu memori lintas sesi, bukan transcript. */
   clearSession(): void {
+    this.stop();
+    window.__chatRecovery?.();
+    this.epoch++;
+    this.gen++;
+    l2d()?.stopSpeaking?.();
+    this.busy = false;
+    setThinking(false);
+    interruptPeer("");
+    if (this.housekeepingTimer) clearTimeout(this.housekeepingTimer);
+    this.maintenance?.abort();
     this.ctx.reset();
+    if (this.link) void this.link.run("clear").catch(console.warn);
+    else if (typeof document !== "undefined" && document.getElementById("mode-chat")) {
+      void transport.postJson("/api/companion/memory",{op:"invalidate"}).catch(console.warn);
+    }
     console.log("[agent] sesi percakapan direset — long-term memory tetap ada");
   }
 
+  private ambientTurn = 0;
+  private previousReaction = "";
   async reactEvent(type: string): Promise<void> {
     // Proactive selalu tunduk (§18): tidak pernah merge dan tidak pernah
     // menggulingkan think yang sedang berjalan.
@@ -833,16 +970,19 @@ bila memang pas.
     // menunggu tetap menang lewat gen-guard (bukan merebut slot).
     this.busy = true;
     const ctrl = (this.ctrl = new AbortController());
+    this.greeting = ctrl;
     try {
       // §17: policy gate SEBELUM LLM/director/speech/side-effect. Semua event
       // proaktif (idle/user_left/user_returned/mood:*) bermuara di sini —
       // away/return dari setPresence pun ikut tertangkap.
       const gate = await this.proactiveAllowed();
-      if (this.gen !== myGen) return; // think datang saat gate menunggu
+      if (this.gen !== myGen || ctrl.signal.aborted) return; // input eksplisit atau Stop saat gate menunggu
       if (!gate.allowed) {
         console.log("[agent] proactive", type, "ditekan:", gate.reason);
         return;
       }
+      this.expressEventEmotion(type);
+      if (type === "user_returned") l2d()?.playPackReaction?.("return");
       setThinking(true);
       // Sama seperti chat(): saat "menyadari" event, pandangan melamun dulu.
       l2d()?.setGazeIntent?.("think", { hold: 7000 });
@@ -852,12 +992,15 @@ bila memang pas.
         } catch (e) {
           console.warn("[agent] profile unavailable", e);
         }
-      if (this.gen !== myGen) return; // digulingkan saat menunggu profile
+      if (this.gen !== myGen || ctrl.signal.aborted || greetingBlock()) return;
+      const relationship = affinityStyle(currentAffinity().value);
       const system =
         this.buildSystemPrompt("") +
+        relationship +
         `\n\n[EVENT: ${type}] ${EVENT_PROMPTS[type] || ""}${this.moodSuffix()}\nBalas SINGKAT dan natural (1-3 kalimat), seperti karakter merespons kejadian, BUKAN menjawab pertanyaan. Jangan pakai bahasa bahwa kamu adalah AI.`;
       // Synthetic user turn — TIDAK dipush ke history asli.
       const synthetic = `(${type})`;
+      const context = type === "idle" ? ambientStyle(new Date().getHours(), this.ambientTurn++) : "";
       const messages = this.history
         .slice(-6)
         .concat([{ role: "user", content: synthetic }]);
@@ -866,7 +1009,7 @@ bila memang pas.
       const resp = await fetch(httpBase() + "/api/chat-stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages, system }),
+        body: JSON.stringify({ messages, system: system + context }),
         signal: ctrl.signal,
       });
       let streamed = "";
@@ -891,16 +1034,20 @@ bila memang pas.
         const clean = stripDirectives(reply);
         // Sama seperti think(): director pemilik ekspresi tunggal (lihat catatan
         // di sana). Directive inline lama di-strip & diabaikan.
-        const segments = await this.animateTextViaDirector(clean, this.capProfile);
+        if (!(await this.proactiveAllowed()).allowed || this.gen !== myGen || ctrl.signal.aborted) return;
+        const segments = await this.animateTextViaDirector(clean, this.capProfile, relationship);
         if (this.gen !== myGen) return;
         // Kelas speech proactive (tier 1): tidak boleh memotong bicara user,
         // worker narration, atau VTuber (matriks policy Fase 2).
-        this.playSegments(segments, "companion_proactive");
+        if (ctrl.signal.aborted || !(await this.proactiveAllowed()).allowed) return;
+        if (this.gen !== myGen || ctrl.signal.aborted) return;
+        this.playSegments(segments, "companion_proactive", { reason: type });
       }
     } catch (err) {
-      if (this.gen !== myGen) return; // abort karena digulingkan = senyap
+      if (this.gen !== myGen || ctrl.signal.aborted) return;
       console.error("[agent] reactEvent", type, err);
     } finally {
+      if (this.greeting === ctrl) this.greeting = undefined;
       if (this.gen === myGen) {
         setThinking(false);
         this.busy = false;
@@ -918,6 +1065,7 @@ bila memang pas.
     cls: string = "companion",
     opts?: { /** true: chat sudah ditulis penuh di depan (jangan per-segmen). */
       chatFull?: boolean;
+      reason?: string;
     },
   ): void {
     const L = l2d();
@@ -945,11 +1093,21 @@ bila memang pas.
     };
 
     let i = 0;
+    let questionFinished = false;
+    const generation = this.gen;
+    const speaker = L.modelKey?.();
     const nextSegment = () => {
       if (preempted) return;
+      if (cls === "companion_proactive" && (generation !== this.gen || greetingBlock())) {
+        unlock();
+        return;
+      }
       if (i >= segments.length) {
         // All done — release lock
         unlock();
+        if (questionFinished && generation === this.gen && speaker === L.modelKey?.() &&
+            cls === "companion" && opts?.chatFull)
+          L.playPackReaction?.("question");
         console.log("[agent] all", segments.length, "segments done, AI lock released");
         return;
       }
@@ -988,7 +1146,7 @@ bila memang pas.
       // Chat log per-segment HANYA untuk panggilan tanpa chatFull (quip/
       // proactive pendek). Respons panjang ditulis penuh di depan — kalau
       // TTS berhenti di tengah, chat tetap utuh.
-      if (seg.text && !opts?.chatFull) addChat("agent", seg.text);
+      if (seg.text && !opts?.chatFull) addChat("agent", seg.text, segIdx === 0 ? opts?.reason : undefined);
       console.log(
         "[agent] segment", segIdx + 1, "/", segments.length,
         "text:", seg.text.slice(0, 40) + (seg.text.length > 40 ? "..." : ""),
@@ -1002,6 +1160,7 @@ bila memang pas.
       try {
         speakStatus = L.speak(seg.text, () => {
           if (preempted) return;
+          questionFinished = i === segments.length && /[?？]\s*$/u.test(seg.text);
           // Small pause between segments for natural rhythm
           setTimeout(nextSegment, 180);
         }, {
@@ -1385,7 +1544,6 @@ bila memang pas.
       this.awaySpeakTimer = setTimeout(() => {
         this.awaySpeakTimer = null;
         if (this.presenceState !== false) return; // sudah balik duluan
-        this.expressEventEmotion("user_left");
         this.reactEvent("user_left");
       }, delay);
       return;
@@ -1404,7 +1562,6 @@ bila memang pas.
       const ev = this.getEvents();
       if (!ev.returnSpeak) return;
       if (this.inQuietPeriod()) return;
-      this.expressEventEmotion("user_returned");
       this.reactEvent("user_returned");
     }
   }
@@ -1436,8 +1593,11 @@ bila memang pas.
   private expressEventEmotion(type: string): void {
     const L = l2d();
     if (!L) return;
-    const name = this.pickSupportedEmotion(EVENT_EMOTION_PREFS[type] || []);
+    const prefs = EVENT_EMOTION_PREFS[type] || [];
+    const name = this.pickSupportedEmotion(prefs.filter(p => p !== this.previousReaction))
+      ?? this.pickSupportedEmotion(prefs);
     if (!name) return;
+    this.previousReaction = name;
     try {
       const via = L.expressEmotion
         ? L.expressEmotion(name)
@@ -1481,7 +1641,6 @@ bila memang pas.
       return;
     }
     this.setUserMood(m, "camera");
-    this.expressEventEmotion("mood:" + m);
     this.reactEvent("mood:" + m);
   }
 
@@ -1540,12 +1699,20 @@ bila memang pas.
   // 2. Mode aktif ≠ stage → ditekan: VTuber punya event model sendiri (§18),
   //    Pet punya idle-chatter sendiri di jendelanya — proactive app utama
   //    akan bikin karakter bicara dobel.
-  // 3. Worker task sedang jalan (assistant.busy) → ditekan supaya tidak
-  //    mengganggu pekerjaan; runtime assistant hidup di server walau panel
-  //    ditutup, jadi state dibaca dari /api/mode, bukan dari UI.
-  // Fetch /api/mode gagal → fail-open + warning: gangguan transien tidak
-  // boleh mematikan perilaku hidup.
+  // 3. Status riil Worker dari pembaca bersama, termasuk saat menunggu izin.
+  // Jika satu sumber gagal, sumber lainnya tetap bisa menahan proaktivitas.
+  async allowIdleReaction(): Promise<boolean> {
+    const generation = this.gen;
+    const available = () => !this.busy && this.presenceState !== false && !greetingBlock();
+    if (!available()) return false;
+    const gate = await this.proactiveAllowed();
+    return gate.allowed && generation === this.gen && available();
+  }
+
   private async proactiveAllowed(): Promise<{ allowed: boolean; reason?: string }> {
+    if (typeof document !== "undefined" && document.activeElement?.id === "bubble-input" &&
+        (document.activeElement as HTMLInputElement).value.trim())
+      return { allowed: false, reason: "pengguna sedang mengetik" };
     const toggle =
       typeof document !== "undefined"
         ? document.getElementById("toggle-brain")
@@ -1557,11 +1724,11 @@ bila memang pas.
       const m = await transport.modeGet();
       if (m && m.active && m.active !== "stage")
         return { allowed: false, reason: "mode aktif " + m.active };
-      if (m && m.assistant && m.assistant.busy)
-        return { allowed: false, reason: "worker task sedang berjalan" };
     } catch (e: any) {
       console.warn("[agent] gate proactive: /api/mode tak terbaca — fail-open:", e?.message ?? e);
     }
+    if (this.handoffBusy || !await maySuggest("chat", "stage", !!l2d()?.isSpeaking?.()))
+      return { allowed: false, reason: "Assistant sedang bekerja atau menunggu izin" };
     return { allowed: true };
   }
 
@@ -1624,6 +1791,7 @@ bila memang pas.
 // exact window.__agent contract the legacy app.js already calls.
 if (typeof window !== "undefined") {
   const brain = new AgentBrain();
+  if (typeof document !== "undefined" && document.getElementById("mode-chat")) brain.connect();
   (window as any).__agent = {
     think: (t: string) => brain.think(t),
     reactEvent: (t: string) => brain.reactEvent(t),
@@ -1637,6 +1805,7 @@ if (typeof window !== "undefined") {
     // Tombol Stop: batalkan giliran aktif (stream/request), slot dilepas.
     stop: () => brain.stop(),
     isBusy: () => brain.isBusy(),
+    allowIdleReaction: () => brain.allowIdleReaction(),
     // Array HIDUP — app.js mengonsumsi referensi yang sama, bukan snapshot kosong.
     history: brain.history,
     guessEmotion,

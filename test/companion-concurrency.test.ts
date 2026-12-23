@@ -11,6 +11,8 @@
  */
 import { describe, test, expect, afterAll } from "bun:test";
 import { AgentBrain } from "../src/client/agent/brain";
+import { options } from "../src/client/transport/daily";
+import { currentAffinity, saveAffinity } from "../src/client/agent/affinity";
 
 /** Mock Response SSE untuk /api/chat-stream: satu delta lalu done. */
 function sseResponse(reply: string): any {
@@ -71,6 +73,9 @@ function makeHarness(
     mode?: { active: string; assistant?: { busy?: boolean } };
     /** /api/mode melempar → uji fail-open. */
     modeFails?: boolean;
+    worker?: { busy?: boolean; pendingApprovals?: unknown[] };
+    workerFails?: boolean;
+    workerDelay?: number;
     /** Jeda sebelum /api/mode dijawab → uji think menggulingkan gate. */
     modeDelay?: number;
     /** Keadaan toggle #toggle-brain (default: nyala). */
@@ -125,6 +130,11 @@ function makeHarness(
       return { ok: true, json: async () => ({ entries: [] }) };
     if (url.includes("/api/companion/intent"))
       return { ok: true, json: async () => ({ isTask: false, task: "" }) };
+    if (url.includes("/api/assistant/status")) {
+      if (opts.workerFails) throw new Error("status offline");
+      if (opts.workerDelay) await new Promise((r) => setTimeout(r, opts.workerDelay));
+      return { ok: true, json: async () => ({ running: true, ...opts.worker }) };
+    }
     if (url.includes("/api/mode")) {
       if (opts.modeFails) throw new Error("server restart");
       if (opts.modeDelay) await new Promise((r) => setTimeout(r, opts.modeDelay));
@@ -175,6 +185,34 @@ function makeHarness(
 
 const settle = () => new Promise((r) => setTimeout(r, 5));
 
+describe("Reaksi paket karakter", () => {
+  test("menunggu jawaban hanya setelah pertanyaan selesai, bukan saat dipotong", async () => {
+    const h = makeHarness();
+    const log: string[] = [];
+    g.window.__live2dAgent.playPackReaction = (kind: string) => log.push(kind);
+    const ask = () => (h.brain as any).playSegments(
+      [{ text: "Kamu bagaimana?", actions: {} }], "companion", { chatFull: true },
+    );
+    ask();
+    expect(log).toEqual([]);
+    h.speakLog[0].onDone?.();
+    await h.tick(210);
+    expect(log).toEqual(["question"]);
+    ask();
+    h.speakLog[1].opts.onPreempted();
+    h.speakLog[1].onDone?.();
+    await h.tick(210);
+    expect(log).toEqual(["question"]);
+  });
+
+  test("idle visual mengikuti gate mode, otak dan worker", async () => {
+    expect(await makeHarness({ mode: { active: "vtuber" } }).brain.allowIdleReaction()).toBe(false);
+    expect(await makeHarness({ brainOn: false }).brain.allowIdleReaction()).toBe(false);
+    expect(await makeHarness({ worker: { busy: true } }).brain.allowIdleReaction()).toBe(false);
+    expect(await makeHarness().brain.allowIdleReaction()).toBe(true);
+  });
+});
+
 /** Selesaikan seluruh chain segmen: panggil onDone tiap segmen sampai
  *  tidak ada segmen baru (jeda antar segmen 180ms). */
 async function drainChain(h: ReturnType<typeof makeHarness>) {
@@ -186,6 +224,113 @@ async function drainChain(h: ReturnType<typeof makeHarness>) {
     if (h.speakLog.length === before || i++ > 10) break;
   }
 }
+
+describe("Satu sesi Chat dan Pet", () => {
+  test("afinitas: hanya balasan sukses yang aktif mengubah skor karakter", async () => {
+    const h = makeHarness();
+    const data = new Map<string, string>();
+    let model = "a";
+    g.window.__live2dAgent.modelKey = () => model;
+    g.window.localStorage = {
+      getItem: (key: string) => data.get(key),
+      setItem: (key: string, value: string) => data.set(key, value),
+    };
+    const a = currentAffinity();
+    const config = { enabled: true, automatic: true, bold: true, score: 76 };
+    saveAffinity(a.key, config);
+    const pending = h.brain.think("aku sayang kamu");
+    await settle();
+    expect(JSON.parse(h.calls[0].init.body).system).toContain("menggoda dengan berani");
+    expect(currentAffinity().value.score).toBe(76);
+    const pet = h.brain.think("thanks", false, "pet", "pet-affinity");
+    await settle();
+    h.resolveChat(0, "Jawaban lama");
+    h.resolveChat(1, "Sama-sama.");
+    await Promise.all([pending, pet]);
+    expect(currentAffinity().value.score).toBe(79);
+    const next = h.brain.think("I love you", false, "pet", "pet-affinity-2");
+    await settle();
+    model = "b";
+    h.resolveChat(2, "Hai");
+    await next;
+    expect(currentAffinity().value.enabled).toBe(false);
+    model = "a";
+    expect(currentAffinity().value.score).toBe(79);
+    const manual = h.brain.think("I hate you", false, "pet", "pet-affinity-3");
+    await settle();
+    saveAffinity(a.key, { ...config, score: 50 });
+    h.resolveChat(3, "Oke");
+    await manual;
+    expect(currentAffinity().value.score).toBe(50);
+    h.brain.clearSession();
+  });
+
+  test("Pet menerima konteks Chat satu kali dan tidak memakai suara panggung", async () => {
+    const h = makeHarness();
+    g.window.__live2dAgent.isReady = () => false;
+    const first = h.brain.think("Pilihannya kopi atau teh");
+    await settle();
+    h.resolveChat(0,"Kamu pilih yang mana?");
+    await first;
+    g.window.__live2dAgent.isReady = () => true;
+    const second = h.brain.think("Yang kedua",false,"pet","pet-1");
+    await settle();
+    expect(JSON.parse(h.calls[1].init.body).messages.map((m:any)=>m.content)).toEqual([
+      "Pilihannya kopi atau teh", "Kamu pilih yang mana?", "Yang kedua"
+    ]);
+    h.resolveChat(1,"Teh.");
+    await second;
+    expect(h.brain.history.at(-1)?.content).toBe("Teh.");
+    expect(h.speakLog).toHaveLength(0);
+    h.brain.clearSession();
+  });
+
+  test("clear saat Pet menunggu menjaga referensi dan menolak jawaban lama",async()=>{
+    const h=makeHarness();
+    const history=h.brain.history;
+    const pending=h.brain.think("halo",false,"pet","pet-2");
+    await settle();
+    h.brain.clearSession();
+    h.resolveChat(0,"Jawaban lama");
+    await pending;
+    expect(h.brain.history).toBe(history);
+    expect(history).toHaveLength(0);
+    expect(h.brain.isBusy()).toBe(false);
+    expect(h.speakLog).toHaveLength(0);
+  });
+});
+
+describe("Chat saat model atau API belum siap", () => {
+  test("chat teks tanpa model dan retry tanpa duplikasi pesan", async () => {
+    const h = makeHarness();
+    g.window.__live2dAgent.isReady = () => false;
+    (h.brain as any).capProfile = null;
+    let message = "";
+    let retry: (() => void) | undefined;
+    g.window.__chatRecovery = (text = "", callback?: () => void) => {
+      message = text;
+      retry = callback;
+    };
+    const first = h.brain.think("halo");
+    await settle();
+    expect(h.capsDeferreds).toHaveLength(0);
+    h.calls[0].d.resolve(new Response('data: {"type":"done","ok":false,"status":429,"error":"limit"}\n\n'));
+    await first;
+    expect(message).toContain("429");
+    expect(h.speakLog).toHaveLength(0);
+    retry!();
+    await settle();
+    expect(message).toBe("");
+    const prompts = h.chatCalls().map(call => JSON.parse(call.init.body).messages);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toEqual(prompts[0]);
+    h.calls[1].d.resolve(new Response('data: {"type":"done","ok":true,"reply":"hai"}\n\n'));
+    await settle();
+    expect(h.chatLog).toEqual([{ role: "agent", text: "hai" }]);
+    expect(h.speakLog).toHaveLength(0);
+    expect(h.brain.isBusy()).toBe(false);
+  });
+});
 
 describe("§6 MERGE — pesan baru saat masih mikir", () => {
   test("request lama di-abort, dua teks masuk satu fetch, satu balasan", async () => {
@@ -325,6 +470,22 @@ describe("§34 epoch — profil model lama tidak menimpa model baru", () => {
 });
 
 describe("§17–18 policy gate proactive", () => {
+  test("jeda sapaan saat menunggu balasan mencegah ucapan terlambat", async () => {
+    const h = makeHarness();
+    const before = options.silentUntil;
+    try {
+      const pending = h.brain.reactEvent("idle");
+      await settle();
+      expect(h.chatCalls()).toHaveLength(1);
+      options.silentUntil = Date.now() + 60000;
+      h.resolveChat(0, "Masih di sana?");
+      await pending;
+      expect(h.speakLog).toHaveLength(0);
+      expect(h.brain.isBusy()).toBe(false);
+    } finally {
+      options.silentUntil = before;
+    }
+  });
   test("balasan proaktif streaming (SSE) → diputar sebagai speech proactive", async () => {
     const h = makeHarness();
     const p = h.brain.reactEvent("idle");
@@ -346,13 +507,32 @@ describe("§17–18 policy gate proactive", () => {
     expect((h.brain as any).busy).toBe(false);
   });
 
-  test("worker task berjalan (assistant.busy) → ditekan walau mode stage", async () => {
-    const h = makeHarness({ mode: { active: "stage", assistant: { busy: true } } });
-    await h.brain.reactEvent("idle");
+  for (const worker of [{ busy: true }, { busy: false, pendingApprovals: [{ id: "a" }] }]) {
+    test("status Worker menahan proaktif meski placeholder mode kosong " + JSON.stringify(worker), async () => {
+      const h = makeHarness({ worker });
+      await h.brain.reactEvent("idle");
+      expect(h.calls).toHaveLength(0);
+      expect(h.speakLog).toHaveLength(0);
+      expect(h.brain.isBusy()).toBe(false);
+    });
+  }
+
+  test("status gagal → fail-open, input user tetap menang saat status lambat", async () => {
+    const failed = makeHarness({ workerFails: true });
+    const first = failed.brain.reactEvent("idle");
     await settle();
-    expect(h.chatCalls().length).toBe(0);
-    expect(h.speakLog.length).toBe(0);
-    expect((h.brain as any).busy).toBe(false);
+    expect(failed.chatCalls()).toHaveLength(1);
+    failed.resolveChat(0, "hai");
+    await first;
+    const h = makeHarness({ workerDelay: 50 });
+    const idle = h.brain.reactEvent("idle");
+    await settle();
+    const input = h.brain.think("Halo");
+    await settle();
+    expect(h.chatCalls()).toHaveLength(1);
+    h.resolveChat(0, "halo");
+    await Promise.all([idle, input]);
+    expect(h.chatCalls()).toHaveLength(1);
   });
 
   test("Mode Otak mati → ditekan walau mode stage & worker idle (§18 Brain OFF)", async () => {

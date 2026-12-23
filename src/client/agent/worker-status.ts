@@ -1,0 +1,61 @@
+import { transport } from "../transport";
+import type { AssistantStatus } from "./panel/api";
+
+type Snapshot = AssistantStatus | null;
+type Listener = (status: Snapshot) => void;
+
+export function workerState(st: Snapshot) {
+  if (st?.pendingApprovals?.length) return "approval";
+  if (st?.busy) return "busy";
+  if (typeof st?.running !== "boolean") return "unknown";
+  return st.running ? "idle" : "off";
+}
+
+export function workerOccupied(st: Snapshot): boolean {
+  const state = workerState(st);
+  return state === "busy" || state === "approval";
+}
+
+/** Bagikan hanya pembacaan yang masih berlangsung. Sesudah aksi di server,
+ *  pemanggil lama ikut menunggu hasil terbaru meski respons datang terbalik. */
+export function createWorkerStatus(load: (signal: AbortSignal) => Promise<AssistantStatus>) {
+  const listeners = new Set<Listener>();
+  let latest: Promise<Snapshot>;
+  let active: AbortController | null = null;
+
+  async function fetchStatus(controller: AbortController): Promise<Snapshot> {
+    let status: Snapshot = null;
+    try {
+      const raw = await load(controller.signal);
+      if (workerState(raw) !== "unknown") status = raw;
+    } catch {
+      // Gangguan sementara tidak mengunci gate proaktif.
+    }
+    if (active !== controller) return latest;
+    active = null;
+    for (const listener of listeners) listener(status);
+    return status;
+  }
+
+  function refresh() {
+    active?.abort();
+    const controller = new AbortController();
+    active = controller;
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    latest = fetchStatus(controller).finally(() => clearTimeout(timeout));
+    return latest;
+  }
+
+  return {
+    read: () => active ? latest : refresh(),
+    refresh,
+    subscribe(listener: Listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+export const workerStatus = createWorkerStatus(signal =>
+  transport.getJson<AssistantStatus>("/api/assistant/status", { signal, cache: "no-store" }),
+);

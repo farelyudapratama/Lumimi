@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability utama Lumimi (origin lokal, halaman ter-embed): jendela main + pet boleh memakai API jendela native (drag, klik-tembus, destroy). Perintah aplikasi (invoke_handler) diizinkan untuk origin lokal tanpa capability tambahan.",
-  "windows": ["main", "pet"],
+  "windows": ["main", "pet", "capture"],
   "permissions": [
     "core:default",
     "core:window:allow-set-ignore-cursor-events",

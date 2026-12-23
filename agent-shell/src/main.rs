@@ -41,6 +41,9 @@ use std::time::{Duration, Instant};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod pet_native;
+mod daily;
+#[cfg(windows)]
+mod desktop;
 
 /// Perintah IPC — frontend ter-embed (origin lokal) memanggil logika core
 /// LANGSUNG dalam proses yang sama (tanpa HTTP). Tiap command adalah selubung
@@ -335,6 +338,11 @@ fn main() {
         // di jalur in-process — pet memakai daftar model dari server).
         .manage(None::<String>)
         .invoke_handler(tauri::generate_handler![
+            daily::companion_session,
+            daily::agenda_command,
+            daily::companion_settings,
+            #[cfg(windows)]
+            desktop::desktop_control,
             core_version,
             server_port,
             server_token,
@@ -345,6 +353,11 @@ fn main() {
             import_model_dialog
         ])
         .setup(move |app| {
+            let scheduler = app.handle().clone();
+            tauri::async_runtime::spawn(live2d_core::agenda::schedule(
+                live2d_core::paths::AppPaths::detect().data_dir,
+                move || { let _ = tauri::Emitter::emit(&scheduler, "agenda-changed", ()); }
+            ));
             // Daftarkan pembuka/penutup pet in-process ke core (server yang
             // sama memanggilnya saat /api/pet/launch|close — satu PID).
             {
@@ -373,12 +386,14 @@ fn main() {
             .title("Lumimi");
             // Jendela utama: aplikasi biasa — berdekorasi, bisa diresize,
             // dibuka langsung maximize (permintaan user 2026-10-01).
-            builder
+            let main = builder
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(700.0, 520.0)
                 .center()
                 .maximized(true)
                 .build()?;
+            #[cfg(windows)]
+            desktop::install(&main);
             if !ready {
                 // Server belum ada saat jendela dibuat → WebView menampilkan
                 // halaman error. Pantau port dan reload begitu server naik.
@@ -402,6 +417,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("gagal menjalankan shell")
         .run(|_app, event| {
+            #[cfg(windows)]
+            if let tauri::RunEvent::WindowEvent { ref label, event: tauri::WindowEvent::CloseRequested { ref api, .. }, .. } = event {
+                if label == "main" && desktop::hide_on_close(_app) {
+                    api.prevent_close();
+                }
+            }
             // Jendela pet in-process ditutup user (Esc/tombol) → sinkronkan
             // state core (padanan deteksi proses-mati jalur spawn).
             if let tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } = &event {

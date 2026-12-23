@@ -1,13 +1,31 @@
-/**
- * test/voice-input.test.ts — unit test bagian MURNI dari static/js/voice-input.js.
- *
- * Modul STT-nya sendiri browser-only (getUserMedia/MediaRecorder/transformers.js),
- * jadi tidak bisa dijalankan di bun — tapi tiga keputusan algoritmik yang paling
- * rawan salah diuji di sini sebagai fungsi murni: RMS voice-activity, resampler
- * 16 kHz, dan keputusan auto-stop.
- */
 import { describe, it, expect } from "bun:test";
-import { rms, resampleTo16k, shouldAutoStop } from "../static/js/voice-input.js";
+import { rms, resampleTo16k, shouldAutoStop, transcriptionRoute } from "../src/client/speech/transcription";
+import { dictation, micError } from "../src/client/speech/microphone";
+
+it("draf yang ditulis selama transkripsi selalu dipertahankan dan tidak ikut terkirim", () => {
+  expect(dictation("baris satu\n", "dua", true)).toEqual({ value: "baris satu\ndua", send: false });
+  expect(dictation("Catat", "kopi", true)).toEqual({ value: "Catat kopi", send: false });
+  expect(dictation("", "kopi", false).send).toBe(false);
+  expect(dictation("", "kopi", true).send).toBe(true);
+});
+
+it("izin ditolak, perangkat hilang dan perangkat sibuk memberi petunjuk berbeda", () => {
+  expect(micError("NotAllowedError")).toBe("mic.denied");
+  expect(micError("OverconstrainedError")).toBe("mic.missing");
+  expect(micError("NotReadableError")).toBe("mic.busy");
+});
+
+it("Chat dan Pet memakai pengenalan lokal hingga pengguna memilih penyedia cloud", () => {
+  for (const provider of ["", "auto", "local"]) {
+    expect(transcriptionRoute({ provider }, false)).toBe("browser");
+    expect(transcriptionRoute({ provider }, true)).toBe("local");
+  }
+  expect(transcriptionRoute({ provider: "browser" }, true)).toBe("browser");
+  expect(transcriptionRoute({ provider: "lain" }, true)).toBeNull();
+  expect(transcriptionRoute({ provider: "openai" }, true)).toBeNull();
+  expect(transcriptionRoute({ provider: "openai", apiKey: "masked", endpoint: "https://contoh.test/v1" }, true))
+    .toBe("openai:https%3A%2F%2Fcontoh.test%2Fv1");
+});
 
 describe("rms — voice activity", () => {
   it("silence total -> 0", () => {

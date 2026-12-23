@@ -135,12 +135,69 @@ export class Live2DView {
   private transform: FacadeTransform | null = null;
   private rafId: number | null = null;
   private initPromise: Promise<void> | null = null;
+  /** Jeda total render (jendela minimize/tersembunyi) — hemat CPU+GPU.
+   * Keinginan disimpan walau dipanggil sebelum init(); diterapkan saat siap. */
+  private paused = false;
+  /** Batas FPS ticker/loop; 0 = ikuti vsync. Diatur app.js (hemat daya). */
+  private maxFps = 0;
+  private rafLast = 0;
   /** Gate kedip — diputuskan app.js (blinkEnabled + frozen). */
   private blinkGate: (() => boolean) | null = null;
   /** Gate breath — diputuskan app.js (hasBreath + frozen + motion layer). */
   private breathGate: (() => boolean) | null = null;
   /** Gate gaze — diputuskan app.js (aiLock + frozen + motion layer). */
   private lookGate: (() => boolean) | null = null;
+
+  /** Jeda/lepas render loop — dipanggil app.js saat jendela minimize atau
+   * halaman tersembunyi. Aman sebelum init(): keinginan disimpan dan
+   * diterapkan saat ticker/loop siap. Jeda = 0 draw, 0 update model. */
+  setPaused(paused: boolean): void {
+    const want = !!paused;
+    if (this.paused === want) return;
+    this.paused = want;
+    const ticker = (this.pixiApp as any)?.ticker;
+    if (ticker && typeof ticker.stop === "function" && typeof ticker.start === "function") {
+      if (want) ticker.stop();
+      else ticker.start();
+      return;
+    }
+    // Fallback rAF minimal (build tanpa TickerPlugin)
+    if (want) {
+      if (this.rafId != null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    } else if (this.renderer && this.rafId == null) {
+      this.startFallbackRaf();
+    }
+  }
+
+  /** Batas FPS render (0 = ikuti vsync). app.js memakai 60 aktif / 30 idle. */
+  setMaxFps(fps: number): void {
+    const n = Number(fps);
+    const f = Number.isFinite(n) && n > 0 ? Math.min(240, Math.round(n)) : 0;
+    this.maxFps = f;
+    const ticker = (this.pixiApp as any)?.ticker;
+    if (ticker && "maxFPS" in ticker) ticker.maxFPS = f;
+  }
+
+  /** Loop rAF cadangan (tanpa ticker): menghormati paused + maxFps. */
+  private startFallbackRaf(): void {
+    if (this.paused || this.rafId != null) return;
+    const loop = (t: number) => {
+      this.rafId = null;
+      if (this.paused) return;
+      const gap = this.maxFps > 0 ? 1000 / this.maxFps : 0;
+      if (gap > 0 && this.rafLast && t - this.rafLast < gap - 1) {
+        this.rafId = requestAnimationFrame(loop);
+        return;
+      }
+      this.rafLast = t;
+      this.renderer?.draw();
+      this.rafId = requestAnimationFrame(loop);
+    };
+    this.rafId = requestAnimationFrame(loop);
+  }
 
   /** Pasang gate kedip; null = selalu kedip. */
   setBlinkGate(fn: (() => boolean) | null): void {
@@ -243,19 +300,20 @@ export class Live2DView {
           st._blendEq = true;
         }
       });
-      const draw = () => {
-        this.renderer?.draw();
-        this.rafId = requestAnimationFrame(draw);
-      };
       // riset: build ESM Pixi 8 minimal tanpa TickerPlugin — guard + rAF sendiri.
       // Prioritas ticker WAJIB di bawah render Pixi (LOW=-25): draw Cubism
       // harus SETELAH clear Pixi — bila tidak, render Pixi menghapus hasilnya
       // tiap frame (canvas tampak kosong). rAF fallback otomatis aman
       // karena selalu berjalan setelah ticker.
-      if (pixiApp?.ticker && typeof pixiApp.ticker.add === "function") {
-        pixiApp.ticker.add(() => this.renderer?.draw(), null, -50);
+      const ticker = pixiApp?.ticker;
+      if (ticker && typeof ticker.add === "function") {
+        // Keinginan hemat daya bisa datang sebelum init (tick pertama app.js):
+        // teruskan batas fps + status jeda ke ticker yang baru hidup.
+        if ("maxFPS" in ticker) (ticker as any).maxFPS = this.maxFps;
+        ticker.add(() => this.renderer?.draw(), null, -50);
+        if (this.paused) (ticker as any).stop?.();
       } else {
-        this.rafId = requestAnimationFrame(draw);
+        this.startFallbackRaf();
       }
     })();
     return this.initPromise;
@@ -376,6 +434,7 @@ export class Live2DView {
     for (const g of profile?.motions ?? []) motionDefs[g.group] = new Array(g.count).fill({});
 
     const facade = {
+      mocSha256: this.renderer.mocSha256,
       get x() { return t.x }, set x(v: number) { t.x = v },
       get y() { return t.y }, set y(v: number) { t.y = v },
       get rotation() { return t.rotation }, set rotation(v: number) { t.rotation = v },
@@ -476,6 +535,12 @@ export class Live2DView {
     if (this.transform) {
       this.transform.stageW = this.pixiApp!.screen.width;
       this.transform.stageH = this.pixiApp!.screen.height;
+    }
+    // Saat dijeda ticker berhenti — gambar sekali supaya canvas tidak basi.
+    if (this.paused) {
+      try {
+        this.renderer?.draw();
+      } catch (e) {}
     }
   }
 

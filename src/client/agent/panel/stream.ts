@@ -25,6 +25,9 @@ export type AsSseEvent =
       ok: boolean;
       reply?: string;
       error?: string;
+      status?: number | null;
+      used?: string;
+      noConnection?: boolean;
       /** §9: task di-park (slot dipegang task lain) — bukan task ini jalan. */
       parked?: boolean;
       taskId?: string;

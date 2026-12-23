@@ -9,7 +9,10 @@
 }
 .api-management { container-type: inline-size; min-width: 0; }
 .api-management [hidden], .api-editor [hidden] { display: none !important; }
-.api-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 2px 0 12px; }
+.api-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 2px 0 12px; }
+.api-header .api-actions { margin: 0; }
+.api-editor-body > .api-help { margin-bottom: 12px; }
+.api-connection-body .api-help { overflow-wrap: anywhere; }
 .api-heading { font: 650 16px/1.4 var(--font-display); }
 .api-help { font-size: 12px; line-height: 1.55; color: var(--api-secondary); }
 .api-header .api-help { margin-top: 3px; }

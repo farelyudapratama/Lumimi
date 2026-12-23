@@ -6,7 +6,7 @@
  * ada dua penulis satu parameter. Handles priority, blending, stretch, cleanup.
  */
 
-import { MotionRegistry } from "./motion-registry";
+import { MotionRegistry, type RegistryEntry } from "./motion-registry";
 import { evalTrack, assetDurationMs, evaluateAsset } from "./motion-dsl";
 import type { MotionAsset } from "../../shared/types";
 
@@ -26,7 +26,7 @@ export interface RuntimeBridge {
 }
 
 interface ActiveMotion {
-  asset: MotionAsset;
+  asset: RegistryEntry;
   opts: PlayOptions;
   plan: PlaybackPlan;
   startTime: number;
@@ -307,7 +307,10 @@ export class MotionRuntime {
       for (const id in ev.params) {
         if (owned.has(id)) continue;
         owned.add(id);
-        const from = Number.isFinite(l.paramBase[id]) ? l.paramBase[id] : ev.params[id];
+        // Trek paket berakhir di pose istirahat rig. Jangan memutar ulang
+        // kedip yang kebetulan tertangkap saat blend-in pada akhir klip.
+        const atRest = l.asset.fromPack && tMs > l.plan.fadeStartMs;
+        const from = !atRest && Number.isFinite(l.paramBase[id]) ? l.paramBase[id] : ev.params[id];
         params[id] = from + (ev.params[id] - from) * layerAmp;
       }
     }

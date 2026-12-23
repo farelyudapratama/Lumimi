@@ -33,6 +33,9 @@ w.__live2dView = {
   // Sumber audio tetap di app.js; framework menulis param mulut.
   setLipsyncProvider: (fn: (() => number | null) | null) =>
     view.setLipsyncProvider(fn),
+  // Hemat daya: jeda render saat jendela minimize/tersembunyi + batas fps.
+  setPaused: (p: boolean) => view.setPaused(p),
+  setMaxFps: (n: number) => view.setMaxFps(n),
 };
 
 if (w.__live2dRendererRequested) {

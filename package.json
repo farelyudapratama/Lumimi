@@ -1,6 +1,6 @@
 {
   "name": "lumimi",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "Lumimi: karakter Live2D yang dikendalikan AI (runtime Rust, logika TypeScript)",
   "scripts": {
@@ -14,7 +14,8 @@
     "dev:pet": "cd agent-shell && bunx @tauri-apps/cli build --debug",
     "dist": "bun run src/dist.ts",
     "agent": "bun run src/cli/agent.ts",
-    "setup:core": "bun run scripts/setup-core.mjs"
+    "setup:core": "bun run scripts/setup-core.mjs",
+    "setup:ort": "bun run scripts/setup-ort.mjs"
   },
   "engines": {
     "bun": ">=1.0"

@@ -21,6 +21,69 @@ use serde_json::{json, Value};
 use crate::jsonx;
 
 const MAX_ENTRIES: usize = 120;
+static STORE: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+fn guard() -> std::sync::MutexGuard<'static,u64> {
+    STORE.lock().unwrap_or_else(|e|e.into_inner())
+}
+
+pub fn invalidate() { *guard() += 1; }
+
+/// Editor menampilkan semua entri tanpa menambah hit atau mengubah urutan.
+pub fn manage(dir:&Path, cmd:&Value) -> Result<Value,String> {
+    let mut generation=guard();
+    let mut store=read_store(dir).map_err(|e| e.to_string())?;
+    let entries=store["entries"].as_array_mut().unwrap();
+    match cmd["op"].as_str().unwrap_or("") {
+        "list"=>return Ok(store),
+        "add" | "edit" => {
+            let text = cmd["text"].as_str().unwrap_or("").trim();
+            if !(3..=MAX_TEXT_CHARS).contains(&text.chars().count()) {
+                return Err("Panjang memori harus 3 sampai 400 karakter".into());
+            }
+            let now = now_ms();
+            if cmd["op"] == "add" {
+                if entries.iter().any(|e| e["text"] == text) {
+                    return Err("duplicate".into());
+                }
+                if entries.len() >= MAX_ENTRIES {
+                    return Err("full".into());
+                }
+                entries.push(json!({
+                    "id": entry_id(), "text": text, "tags": [], "source": "user",
+                    "origin": "manual", "ts": now, "updatedAt": now, "hits": 0, "lastHit": 0
+                }));
+            } else {
+                let id = cmd["id"].as_str().filter(|id| !id.is_empty()).ok_or("ID kosong")?;
+                let entry = entries.iter_mut().find(|e| e["id"] == id).ok_or("Memori tidak ditemukan")?;
+                if cmd.get("previous").is_some() && cmd["previous"] != entry["text"] {
+                    return Err("conflict".into());
+                }
+                if entry["source"] == "ai" {
+                    entry["origin"] = json!("conversation");
+                }
+                entry["text"] = json!(text);
+                entry["tags"] = json!([]);
+                entry["source"] = json!("user");
+                entry["updatedAt"] = json!(now);
+            }
+        }
+        "forget"=>{
+            if cmd["all"]==true {entries.clear();}
+            else if let Some(id)=cmd["id"].as_str().filter(|i|!i.is_empty()) {
+                if cmd.get("previous").is_some() && !entries.iter().any(|e| e["id"] == id && e["text"] == cmd["previous"]) {
+                    return Err("conflict".into());
+                }
+                entries.retain(|e|e["id"]!=id);
+            }
+            else {return Err("ID kosong".into());}
+        }
+        _=>return Err("Operasi tidak dikenal".into())
+    }
+    save(dir,&store).map_err(|e|e.to_string())?;
+    *generation+=1;
+    Ok(store)
+}
 const MAX_TEXT_CHARS: usize = 400;
 const MAX_TAGS: usize = 5;
 const MAX_TAG_CHARS: usize = 24;
@@ -83,14 +146,14 @@ fn normalize(f: &Value) -> Value {
             arr.iter()
                 .filter_map(|e| {
                     let (text, tags) = sanitize_entry(e)?;
-                    Some(json!({
-                        "id": e.get("id").and_then(|i| i.as_str()).unwrap_or(""),
-                        "text": text,
-                        "tags": tags,
-                        "ts": e.get("ts").and_then(|t| t.as_i64()).unwrap_or_else(now_ms),
-                        "hits": e.get("hits").and_then(|h| h.as_i64()).unwrap_or(0).max(0),
-                        "lastHit": e.get("lastHit").and_then(|h| h.as_i64()).unwrap_or(0),
-                    }))
+                    let mut item=e.clone();
+                    item["id"]=json!(e["id"].as_str().unwrap_or(""));
+                    item["text"]=json!(text);
+                    item["tags"]=json!(tags);
+                    item["ts"]=json!(e["ts"].as_i64().unwrap_or_else(now_ms));
+                    item["hits"]=json!(e["hits"].as_i64().unwrap_or(0).max(0));
+                    item["lastHit"]=json!(e["lastHit"].as_i64().unwrap_or(0));
+                    Some(item)
                 })
                 .collect()
         })
@@ -98,13 +161,22 @@ fn normalize(f: &Value) -> Value {
     json!({ "entries": entries })
 }
 
-fn load(data_dir: &Path) -> Value {
-    if let Ok(raw) = std::fs::read_to_string(store_path(data_dir)) {
-        if let Ok(j) = serde_json::from_str::<Value>(&raw) {
-            return normalize(&j);
+fn read_store(data_dir: &Path) -> std::io::Result<Value> {
+    match std::fs::read_to_string(store_path(data_dir)) {
+        Ok(raw) => {
+            let data: Value = serde_json::from_str(&raw)?;
+            if !data["entries"].is_array() {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            Ok(normalize(&data))
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({"entries": []})),
+        Err(e) => Err(e),
     }
-    json!({ "entries": [] })
+}
+
+fn load(data_dir: &Path) -> Value {
+    read_store(data_dir).unwrap_or_else(|_| json!({"entries": []}))
 }
 
 fn save(data_dir: &Path, store: &Value) -> std::io::Result<()> {
@@ -268,7 +340,27 @@ pub fn retrieve(data_dir: &Path, query: &str, limit: usize) -> Value {
 /// Penuh → buang entri terlemah (hits paling kecil, lastHit paling tua).
 /// Return {added, updated, total}.
 pub fn add_entries(data_dir: &Path, items: &[Value]) -> Value {
-    let mut f = load(data_dir);
+    add_checked(data_dir,items,None)
+}
+
+fn add_checked(data_dir:&Path, items:&[Value], expected:Option<u64>)->Value {
+    let mut generation=guard();
+    if expected.is_some_and(|n|n!=*generation) {
+        return json!({"added":0,"updated":0,"stale":true});
+    }
+    *generation+=1;
+    let Ok(mut f) = read_store(data_dir) else {
+        return json!({"added":0,"updated":0,"error":"read"});
+    };
+    let result = merge_entries(&mut f, items, expected.is_some());
+    if save(data_dir, &f).is_err() {
+        return json!({"added":0,"updated":0,"error":"save"});
+    }
+    result
+}
+
+fn merge_entries(f: &mut Value, items: &[Value], automatic: bool) -> Value {
+    let source = if automatic { "ai" } else { "user" };
     let mut added = 0usize;
     let mut updated = 0usize;
     let now = now_ms();
@@ -286,7 +378,12 @@ pub fn add_entries(data_dir: &Path, items: &[Value]) -> Value {
                 if let Some(old) = entries.iter_mut().find(|e| {
                     e.get("id").and_then(|i| i.as_str()) == Some(replaces.as_str())
                 }) {
+                    if automatic && old["source"] == "user" {
+                        continue;
+                    }
                     old["text"] = json!(text);
+                    old["source"]=json!(source);
+                    old["updatedAt"]=json!(now);
                     if !tags.is_empty() {
                         old["tags"] = json!(tags);
                     }
@@ -309,10 +406,15 @@ pub fn add_entries(data_dir: &Path, items: &[Value]) -> Value {
             });
             match dup {
                 Some(old) => {
+                    if automatic && old["source"] == "user" {
+                        continue;
+                    }
                     // Teks yang lebih panjang biasanya lebih informatif.
                     let old_len = old.get("text").and_then(|t| t.as_str()).map(|t| t.chars().count()).unwrap_or(0);
                     if text.chars().count() > old_len {
                         old["text"] = json!(text);
+                        old["source"]=json!(source);
+                        old["updatedAt"]=json!(now);
                     }
                     if let Some(t) = old.get_mut("ts") {
                         *t = json!(now);
@@ -321,6 +423,7 @@ pub fn add_entries(data_dir: &Path, items: &[Value]) -> Value {
                 None => {
                     entries.push(json!({
                         "id": entry_id(),
+                        "source":source, "updatedAt":now,
                         "text": text,
                         "tags": tags,
                         "ts": now,
@@ -334,7 +437,9 @@ pub fn add_entries(data_dir: &Path, items: &[Value]) -> Value {
         // Cap: buang terlemah sampai muat. Kekuatan = (hits, lastHit) — entri
         // yang jarang dipakai dan lama tak disentuh dikorbankan lebih dulu.
         while entries.len() > MAX_ENTRIES {
-            let weakest = entries.iter().enumerate().min_by_key(|(_, e)| {
+            let weakest = entries.iter().enumerate()
+                .filter(|(_, e)| !automatic || e["source"] != "user")
+                .min_by_key(|(_, e)| {
                 let hits = e.get("hits").and_then(|h| h.as_i64()).unwrap_or(0);
                 let last = e
                     .get("lastHit")
@@ -348,7 +453,6 @@ pub fn add_entries(data_dir: &Path, items: &[Value]) -> Value {
         }
     }
     let total = f["entries"].as_array().map(|a| a.len()).unwrap_or(0);
-    let _ = save(data_dir, &f);
     json!({ "added": added, "updated": updated, "total": total })
 }
 
@@ -375,6 +479,7 @@ pub fn entries_as_text(v: &Value) -> String {
 
 /// Catat akses (retrieve menghitung hits + lastHit untuk kebijakan eviksi).
 fn mark_hits(data_dir: &Path, ids: &[String]) {
+    let _guard=guard();
     if ids.is_empty() {
         return;
     }
@@ -398,6 +503,8 @@ fn mark_hits(data_dir: &Path, ids: &[String]) {
 
 /// Lupakan satu entri ({id}) atau semua ({all:true}). Return jumlah terhapus.
 pub fn forget(data_dir: &Path, id: &str, all: bool) -> usize {
+    let mut generation=guard();
+    *generation+=1;
     let mut f = load(data_dir);
     let mut removed = 0usize;
     {
@@ -479,7 +586,7 @@ KEMBALIKAN HANYA satu objek JSON valid, tanpa markdown, skema:\n\
         role: "user".into(),
         content: prompt,
     }];
-    match crate::llm::llm_for_role(config_path, "memory", &msgs, "").await {
+    match crate::llm::companion_llm(config_path, "memory", &msgs, "").await {
         Ok(ok) => {
             let parsed = jsonx::extract_json_object_loose(&ok.reply).unwrap_or(json!({}));
             let is_task = parsed.get("isTask").and_then(|b| b.as_bool()).unwrap_or(false);
@@ -495,7 +602,7 @@ KEMBALIKAN HANYA satu objek JSON valid, tanpa markdown, skema:\n\
                 "reason": parsed.get("reason").and_then(|r| r.as_str()).map(|r| take_chars(r, 200)).unwrap_or_default(),
             })
         }
-        Err((_, msg)) => json!({ "isTask": false, "task": "", "reason": take_chars(&msg, 200) }),
+        Err((_, msg)) => json!({ "isTask": false, "unavailable":true, "task": "", "reason": take_chars(&msg, 200) }),
     }
 }
 
@@ -524,7 +631,7 @@ tanpa pengantar, tanpa format markdown."
         role: "user".into(),
         content: prompt,
     }];
-    match crate::llm::llm_for_role(config_path, "memory", &msgs, "").await {
+    match crate::llm::companion_llm(config_path, "memory", &msgs, "").await {
         Ok(ok) => {
             let s = ok.reply.trim();
             if s.is_empty() {
@@ -541,6 +648,10 @@ tanpa pengantar, tanpa format markdown."
 /// giliran sejak ekstraksi terakhir. Langsung disimpan (dedupe di store).
 /// Fail-soft → entries kosong.
 pub async fn extract_and_store(config_path: &Path, data_dir: &Path, turns: &[Value]) -> Value {
+    let generation=*guard();
+    if crate::config::load(config_path)["companion"]["pauseMemory"]==true {
+        return json!({"entries":[],"added":0,"updated":0,"paused":true});
+    }
     let transcript = turn_lines(turns, 40, 600);
     if transcript.trim().is_empty() {
         return json!({ "entries": [], "added": 0 });
@@ -588,7 +699,7 @@ Bila tidak ada yang layak diingat, kembalikan []."
         role: "user".into(),
         content: prompt,
     }];
-    match crate::llm::llm_for_role(config_path, "memory", &msgs, "").await {
+    match crate::llm::companion_llm(config_path, "memory", &msgs, "").await {
         Ok(ok) => {
             let raw = jsonx::extract_json_array_loose(&ok.reply);
             let items: Vec<Value> = raw
@@ -602,7 +713,7 @@ Bila tidak ada yang layak diingat, kembalikan []."
                     Some(item)
                 })
                 .collect();
-            let res = add_entries(data_dir, &items);
+            let res = add_checked(data_dir, &items,Some(generation));
             json!({
                 "entries": items,
                 "added": res["added"].clone(),
@@ -625,6 +736,43 @@ mod tests {
         ));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn pilihan_pengguna_tahan_penggantian_dan_eviksi_otomatis() {
+        let dir = tmpdir("manual");
+        let cmd = json!({"op":"add", "text":"Saya suka teh tanpa gula"});
+        let mut store = manage(&dir, &cmd).unwrap();
+        assert!(manage(&dir, &cmd).is_err());
+        let id = store["entries"][0]["id"].clone();
+        merge_entries(&mut store, &[
+            json!({"text":"Saya suka kopi", "replacesId":id}),
+            json!({"text":"Saya suka teh tanpa gula setiap"}),
+        ], true);
+        assert_eq!(store["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(store["entries"][0]["text"], cmd["text"]);
+        assert!(manage(&dir, &json!({"op":"forget","id":id,"previous":"lama"})).is_err());
+        store["entries"] = json!(vec![store["entries"][0].clone(); MAX_ENTRIES]);
+        merge_entries(&mut store, &[json!({"text":"Kursus piano"})], true);
+        assert!(store["entries"].as_array().unwrap().iter().all(|e| e["source"] == "user"));
+        std::fs::write(store_path(&dir), "{").unwrap();
+        assert!(manage(&dir, &cmd).is_err());
+        assert_eq!(std::fs::read_to_string(store_path(&dir)).unwrap(), "{");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn edit_lama_mempertahankan_metadata_dan_menolak_ekstraksi_basi(){
+        let dir=tmpdir("edit");
+        save(&dir,&json!({"entries":[{"id":"a","text":"lama","tags":["uji"],"hits":5,"extra":9}]})).unwrap();
+        let rev=*guard();
+        let v=manage(&dir,&json!({"op":"edit","id":"a","text":"baru"})).unwrap();
+        assert_eq!(v["entries"][0]["extra"],9);
+        assert_eq!(v["entries"][0]["source"],"user");
+        assert_eq!(add_checked(&dir,&[json!({"text":"basi"})],Some(rev))["stale"],true);
+        assert!(manage(&dir,&json!({"op":"edit","id":"a","text":"ubah","previous":"lama"})).is_err());
+        manage(&dir,&json!({"op":"forget","all":true})).unwrap();
+        assert!(load(&dir)["entries"].as_array().unwrap().is_empty());
     }
 
     #[test]
