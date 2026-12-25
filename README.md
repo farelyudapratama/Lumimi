@@ -175,7 +175,9 @@ cargo run -p lumimi
 
 For a headless backend, use `bun run dev` or
 `cargo test -p live2d-core -p live2d-engine --locked` without WebKitGTK.
-The initial Pet fallback is a regular window. Linux installed launches save
+Pet uses native pointer sensing on a genuine X11 session and a normal window
+on Wayland. The experimental composited X11 overlay is opt-in via
+`LUMIMI_X11_OVERLAY=1`; click-through requires a live sensor. Linux installed launches save
 user data under `$XDG_DATA_HOME/lumimi` (default `~/.local/share/lumimi`)
 and read static assets separately. Set absolute `LUMIMI_APP_ROOT` /
 `LUMIMI_STATIC_DIR` to override, or `LUMIMI_LAYOUT=portable` to keep

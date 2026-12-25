@@ -52,7 +52,7 @@ def wait_window(title, present=True):
     raise AssertionError(f"window {title!r} present={present} never observed")
 
 
-def smoke(binary):
+def smoke(binary, expect_overlay=False):
     subprocess.check_call(["xwininfo", "-root"], stdout=subprocess.DEVNULL, timeout=5)
     with tempfile.TemporaryDirectory(prefix="lumimi-smoke-") as scratch:
         root = Path(scratch) / "portable with space"
@@ -61,7 +61,7 @@ def smoke(binary):
         shutil.copytree(REPO / "static", root / "static")
         port = free_port()
         base = f"http://127.0.0.1:{port}"
-        env = dict(os.environ, LUMIMI_LAYOUT="portable", HOST="127.0.0.1")
+        env = dict(os.environ, LUMIMI_LAYOUT="portable", HOST="127.0.0.1", LUMIMI_X11_OVERLAY="1" if expect_overlay else "0")
         log_path = Path(scratch) / "shell.log"
         with log_path.open("wb") as log:
             # Deliberately use a different cwd, no root/data in the repo.
@@ -94,8 +94,17 @@ def smoke(binary):
                     wait_window("Lumimi Pet")
                     state = request(base, "/api/pet/state")
                     require(state["running"] and state["shell"] == "tauri", f"Pet state {state}")
-                    require(not state["clickThroughSupported"], "fallback must not advertise click-through")
-                    require(not request(base, "/api/pet/clickthrough", {"on": True})["ok"], "fallback accepted click-through")
+                    if expect_overlay:
+                        deadline = time.monotonic() + 5
+                        while not state["clickThroughSupported"] and time.monotonic() < deadline:
+                            time.sleep(.2)
+                            state = request(base, "/api/pet/state")
+                        require(state["clickThroughSupported"], "X11 overlay sensor did not become ready")
+                        require(request(base, "/api/pet/clickthrough", {"on": True})["ok"], "healthy X11 capability rejected")
+                        require(request(base, "/api/pet/clickthrough", {"on": False})["ok"], "cannot restore X11 input")
+                    else:
+                        require(not state["clickThroughSupported"], "fallback must not advertise click-through")
+                        require(not request(base, "/api/pet/clickthrough", {"on": True})["ok"], "fallback accepted click-through")
                     require(request(base, "/api/pet/close", {})["ok"], "close failed")
                     require(not request(base, "/api/pet/state")["running"], "Pet left active")
                     wait_window("Lumimi Pet", present=False)
@@ -104,7 +113,7 @@ def smoke(binary):
                     require(request(base, "/api/mode", {"mode": mode})["active"] == mode, "mode switch failed")
                 require(process.poll() is None, "shell exited after Pet teardown")
                 wait_window("Lumimi")
-                print("PASS Linux shell + core, resources, safe fallback Pet launch/close (twice)")
+                print("PASS Linux shell + core, resources, Pet launch/close (twice), overlay requested:", expect_overlay)
             except Exception:
                 log.flush()
                 print(log_path.read_text(errors="replace")[-8000:])
@@ -125,4 +134,6 @@ def smoke(binary):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, required=True)
-    smoke(parser.parse_args().binary.resolve())
+    parser.add_argument("--expect-overlay", action="store_true")
+    args = parser.parse_args()
+    smoke(args.binary.resolve(), args.expect_overlay)

@@ -34,7 +34,7 @@ extern "system" {
 const VK_LBUTTON: i32 = 0x01;
 const SENSE_INTERVAL_MS: u64 = 40;
 
-pub const CLICK_THROUGH_SUPPORTED: bool = true;
+pub fn click_through_supported() -> bool { true }
 
 use std::sync::Mutex;
 use std::sync::OnceLock;

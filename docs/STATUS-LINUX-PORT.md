@@ -135,3 +135,26 @@ Xvfb, xauth, x11-utils dan DBus. Xvfb bukan bukti Wayland atau GPU nyata.
 - Gate workspace Linux: 305 unit lulus (295 core + 9 engine + 1 shell),
   0 gagal; 4 ignored (2 CDP browser, 2 ORT manual yang sudah diuji terpisah).
   Frontend gate final lulus. Gate GUI masih dibatasi AF_UNIX sandbox.
+
+## Fase 3 — Pet X11 dan fallback Wayland
+
+- Linux memakai koneksi X11 protocol (x11rb, dependency cfg Linux saja).
+  Raw display/window handle memastikan bukan Wayland; pointer global dan
+  tombol kiri disampel hanya ketika Pet X11 aktif. Koordinat client XID
+  langsung dipakai (fisik ke CSS), root untuk drag; tes scale 1/1.25/1.5/2
+  dan monitor negatif. Wayland/XWayland dan headless memakai fallback aman.
+- Overlay transparan/topmost X11 hanya opt-in LUMIMI_X11_OVERLAY=1 dan
+  compositor selection aktif. Capability click-through dinamis setelah
+  query pointer berhasil. Heartbeat + watchdog native dan frontend
+  memulihkan input saat sensor/IPC gagal. Default jendela biasa, main
+  tetap dapat menutup Pet. Windows tetap backend native Win32.
+- Insiden regresi saat compile paralel: timer test actor yang mengasumsikan
+  grasi + fallback selesai dalam 30ms gagal satu kali. Test positif kini
+  menunggu kondisi dengan deadline, bukan sleep tetap; runtime tidak diubah.
+- D-Bus/Xvfb masih EPERM AF_UNIX, oleh karena itu tidak mengklaim compositor
+  actual, click-through fisik, Wayland GUI, multi-monitor/DPI nyata atau
+  Windows native lulus. Smoke runner mempunyai mode --expect-overlay untuk
+  compositor X11; default gate menguji fallback.
+- Regresi lokal final: build/typecheck frontend, 801 unit TS dan 364 guard
+  lulus; workspace Rust 307 unit (295 core + 9 engine + 3 shell) lulus,
+  0 gagal, 4 ignored yang sudah dijelaskan.

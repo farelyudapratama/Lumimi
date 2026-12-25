@@ -175,7 +175,9 @@ cargo run -p lumimi
 
 Backend headless dapat memakai `bun run dev` atau
 `cargo test -p live2d-core -p live2d-engine --locked` tanpa WebKitGTK.
-Fallback awal Pet berupa jendela biasa. Launch instalasi Linux menyimpan
+Pet memakai sensor pointer native pada sesi asli X11 dan jendela biasa
+pada Wayland. Overlay X11 berkompositor masih eksperimental, opt-in via
+`LUMIMI_X11_OVERLAY=1`; klik-tembus membutuhkan sensor aktif. Launch instalasi Linux menyimpan
 data di `$XDG_DATA_HOME/lumimi` (default `~/.local/share/lumimi`) dengan
 aset static terpisah. Override absolut `LUMIMI_APP_ROOT` /
 `LUMIMI_STATIC_DIR`, atau `LUMIMI_LAYOUT=portable` untuk data di samping

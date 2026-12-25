@@ -42,7 +42,10 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(windows)]
 mod pet_native;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[path = "pet_linux.rs"]
+mod pet_native;
+#[cfg(not(any(windows, target_os = "linux")))]
 #[path = "pet_fallback.rs"]
 mod pet_native;
 mod daily;
@@ -190,10 +193,20 @@ fn build_pet_window(app: &tauri::AppHandle) -> tauri::Result<()> {
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true);
+    #[cfg(target_os = "linux")]
+    let overlay = pet_native::overlay_supported(app);
+    #[cfg(target_os = "linux")]
+    let builder = if overlay {
+        builder.position(40.0, 40.0).decorations(false).transparent(true)
+            .always_on_top(true).skip_taskbar(false)
+    } else { builder };
     let window = builder.build()?;
     #[cfg(windows)]
     let _ = window.set_focusable(false);
     let _ = window;
+    #[cfg(target_os = "linux")]
+    pet_native::ensure_sense_thread(app.clone(), overlay);
+    #[cfg(not(target_os = "linux"))]
     pet_native::ensure_sense_thread(app.clone());
     Ok(())
 }
@@ -385,7 +398,7 @@ fn main() {
                 let _ = live2d_core::pet::register_pet_host(live2d_core::pet::PetHost {
                     open: Arc::new(opener),
                     close: Arc::new(closer),
-                    click_through_supported: pet_native::CLICK_THROUGH_SUPPORTED,
+                    click_through_supported: Arc::new(pet_native::click_through_supported),
                 });
             }
             // Halaman dari aset ter-embed (frontendDist → binary) — origin
@@ -445,6 +458,8 @@ fn main() {
             // state core (padanan deteksi proses-mati jalur spawn).
             if let tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } = &event {
                 if label == "pet" {
+                    #[cfg(target_os = "linux")]
+                    pet_native::stop_sensor();
                     live2d_core::pet::notify_closed();
                 }
             }

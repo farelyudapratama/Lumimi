@@ -21,7 +21,7 @@ import { listenOptions, options } from "../transport/daily";
 import { handleAgenda, watchAgenda } from "../shell/agenda";
 import { transport } from "../transport";
 import { createSenses } from "./senses";
-import { expandAABB, physicalToClient, type AABB } from "./hit";
+import { expandAABB, nativeToClient, type AABB } from "./hit";
 import { createPunchController } from "./punch";
 import { createTouchDetector, type TouchEvent } from "./touch";
 import { initialSwingState, swingStep } from "./swing";
@@ -103,7 +103,8 @@ const state = {
   /** Posisi fisik kursor saat grab mulai (acuan pindah jendela). */
   dragPhys: null as { x: number; y: number } | null,
   /** Native stream hidup? (fallback DOM bila tidak). */
-  nativeSeen: 0,
+  nativeSeen: -Infinity,
+  nativeHeartbeat: false,
   // ── fase 2: otak ──
   /** Timestamp sampel sentuh terakhir (grab/boop/pat/klik tombol). */
   lastTouchT: 0,
@@ -160,10 +161,24 @@ async function setIgnoreCursor(on: boolean): Promise<void> {
   const win = petWin();
   if (!win) return;
   try {
+    // Sensor native mungkin hilang di sela polling. Tolak ON jika status
+    // capability atau heartbeat Linux telah kadaluarsa.
+    if (on && (!state.clickThroughSupported || !Number.isFinite(state.nativeSeen) ||
+        (state.nativeHeartbeat && performance.now() - state.nativeSeen > 1500))) {
+      state.clickThrough = false;
+      punch.openInput();
+      void transport.postJson("/api/pet/clickthrough", {on: false}).catch(() => {});
+      return;
+    }
     await win.setIgnoreCursorEvents(on);
     if (seq === ignoreSeq) ignoreNow = on;
   } catch {
-    // dev browser: tidak ada — biarkan
+    if (on) {
+      state.clickThrough = false;
+      state.clickThroughSupported = false;
+      void transport.postJson("/api/pet/clickthrough", {on: false}).catch(() => {});
+      try { await win.setIgnoreCursorEvents(false); } catch {}
+    }
   }
 }
 const punch = createPunchController({
@@ -295,13 +310,22 @@ async function listenNativeCursor(): Promise<void> {
   const listen = w.__TAURI__?.event?.listen;
   if (typeof listen !== "function") return;
   try {
-    await listen("pet://cursor", (e: { payload: { x: number; y: number; down: boolean } }) => {
+    await listen("pet://sensor-lost", () => {
+      state.clickThrough = false;
+      state.clickThroughSupported = false;
+      state.nativeSeen = -Infinity;
+      punch.openInput();
+      void setIgnoreCursor(false);
+      paintThrough(false);
+    });
+    await listen("pet://cursor", (e: { payload: { x: number; y: number; localX?: number; localY?: number; down: boolean; heartbeat?: boolean } }) => {
       void (async () => {
         state.nativeSeen = performance.now();
+        state.nativeHeartbeat = e.payload.heartbeat === true;
         const wo = await winOrigin();
         const p = e.payload;
         if (!wo) return;
-        const c = physicalToClient(p, wo.o, wo.s);
+        const c = nativeToClient(p, wo.o, wo.s);
         onSample(c.x, c.y, !!p.down, performance.now(), { x: p.x, y: p.y });
       })();
     });
@@ -407,6 +431,16 @@ function startClickThroughPoll(): void {
   };
   void refresh();
   setInterval(refresh, 1500);
+  setInterval(() => {
+    if (state.nativeHeartbeat && state.clickThrough && performance.now() - state.nativeSeen > 1500) {
+      state.clickThrough = false;
+      state.clickThroughSupported = false;
+      punch.openInput();
+      void setIgnoreCursor(false);
+      void transport.postJson("/api/pet/clickthrough", {on: false}).catch(() => {});
+      paintThrough(false);
+    }
+  }, 300);
 }
 
 /** Baseline ignore saat klik-tembus berubah: ON → menembus penuh (lubang

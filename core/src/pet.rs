@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 pub struct PetHost {
     pub open: Arc<dyn Fn() -> bool + Send + Sync>,
     pub close: Arc<dyn Fn() + Send + Sync>,
-    pub click_through_supported: bool,
+    pub click_through_supported: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 static PET_HOST: OnceLock<PetHost> = OnceLock::new();
@@ -88,7 +88,7 @@ fn taskkill(pid: u32) {
 
 /// Klik-tembus hanya aman bila host aktif punya sensor kursor global.
 fn click_through_supported(s: &PetState) -> bool {
-    supports_click_through(s.in_process, PET_HOST.get().is_some_and(|h| h.click_through_supported))
+    supports_click_through(s.in_process, PET_HOST.get().is_some_and(|h| (h.click_through_supported)()))
 }
 
 fn supports_click_through(in_process: bool, host_capability: bool) -> bool {
@@ -108,12 +108,19 @@ pub fn status() -> Value {
         s.click_through = false;
         s.shell = None;
     }
+    if !click_through_supported(&s) { s.click_through = false; }
     json!({
         "running": s.proc.is_some() || s.pid.is_some() || s.in_process,
         "clickThrough": s.click_through,
         "clickThroughSupported": click_through_supported(&s),
         "shell": s.shell,
     })
+}
+
+/// Sensor hilang: pulihkan flag, juga dipanggil native watchdog sebelum
+/// jendela menerima input kembali. Tidak menjalankan callback di bawah lock.
+pub fn notify_sensor_lost() {
+    state().lock().unwrap().click_through = false;
 }
 
 /// POST /api/pet/clickthrough {on} — set flag klik-tembus (dibaca shell/pet.html).
