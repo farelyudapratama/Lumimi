@@ -79,7 +79,11 @@ Inno Setup 6 terpasang, `dist/Lumimi-Setup.exe` (installer per-user, tanpa admin
 `bun run build:pet` (`bunx @tauri-apps/cli build`) hanya meng-compile exe-nya saja;
 `bun run dist` yang merakit paket lengkap. Linux host membuat
 `dist/linux-<arch>/Lumimi/` dan tar.gz; `bun run dist:linux:packages` juga
-membuat .deb. Artifact diverifikasi, tidak menimpa folder rilis berisi data user.
+membuat .deb; `dist:linux:rpm` dan `dist:linux:appimage` opsional, membutuhkan
+rpmbuild/appimagetool lokal. AppImage memakai library sistem (bukan bundle
+universal). Artifact diverifikasi, tidak menimpa folder rilis berisi data user.
+CI native Windows tetap independen; matriks distro/ARM64 dan workflow artefak
+Linux preview dijalankan manual, dengan review lisensi sebelum upload.
 
 Jebakan yang harus diingat:
 
@@ -96,8 +100,8 @@ Jebakan yang harus diingat:
   untuk uji; mode `auto` memilih GPU diskrit (DirectML), fallback CPU saat GPU gagal/tak ada.
 - **STT native tidak ikut default.** `dist` memanggil cargo tanpa `--features engine-stt`,
   jadi rilis dapat TTS SuperTonic tapi bukan STT Whisper native (STT mode `browser` tetap
-  jalan). Untuk mengikutkan STT native, tambah flag itu di `src/dist.ts` (mesin build butuh
-  cmake + LLVM/libclang).
+  jalan). Untuk mengikutkan STT native, gunakan `bun run dist --stt` (mesin build butuh
+  cmake + LLVM/libclang). Flag opsional pada host Windows maupun Linux.
 - **Versi produk selaras di semua manifest.** Saat menaikkan versi, ubah
   `package.json`, `agent-shell/tauri.conf.json`, `Cargo.toml` ketiga crate, dan
   fallback `APP_VERSION` di `installer.iss`. Skrip dist meneruskan versi dari

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cargoArtifact, glibcMinimum, hostTarget, safePrevious, validateBinary } from "../src/dist-package";
+import { cargoArtifact, cargoBuildArguments, glibcMinimum, hostTarget, safePrevious, validateBinary } from "../src/dist-package";
 
 describe("dist host isolation",()=>{
   it("Windows x64 tidak memilih paket Linux; Linux x64/arm64 punya output berbeda",()=>{
@@ -21,6 +22,11 @@ describe("dist host isolation",()=>{
     expect(()=>validateBinary(pe,hostTarget("win32","x64"))).not.toThrow();
     expect(()=>validateBinary(pe,hostTarget("linux","x64"))).toThrow();
   });
+  it("STT native opt-in, target tetap host build tanpa cross-compiler",()=>{
+    expect(cargoBuildArguments()).not.toContain("--features");
+    expect(cargoBuildArguments()).not.toContain("--target");
+    expect(cargoBuildArguments(true).slice(-2)).toEqual(["--features","engine-stt"]);
+  });
   it("Cargo artifact aktual bukan target/release hardcode",()=>{
     expect(cargoArtifact(JSON.stringify({reason:"compiler-artifact",target:{name:"Lumimi",kind:["bin"]},executable:"custom/DIR/Lumimi.exe"}))).toBe("custom/DIR/Lumimi.exe");
     expect(()=>cargoArtifact("{}")).toThrow();
@@ -28,6 +34,23 @@ describe("dist host isolation",()=>{
   it("versi glibc per komponen bukan sort string",()=>{
     expect(glibcMinimum("GLIBC_2.9 GLIBC_2.34 GLIBC_2.3")).toBe("2.34");
     expect(()=>glibcMinimum("GLIBCXX")).toThrow();
+  });
+  it("manifest menghalangi file nested tambahan dan edit aset (jangan hapus hasil kerja user)",()=>{
+    const p=mkdtempSync(join(tmpdir(),"lumimi-dist-nested-"));
+    try{
+      mkdirSync(join(p,"static"));
+      const payload="bundle";
+      const asset=join(p,"static/test.js");
+      writeFileSync(asset,payload);
+      writeFileSync(join(p,"RELEASE-MANIFEST.json"),JSON.stringify([
+        {path:"static/test.js",size:payload.length,sha256:createHash("sha256").update(payload).digest("hex")}
+      ]));
+      expect(()=>safePrevious(p)).not.toThrow();
+      const extra=join(p,"static/user-notes.txt");writeFileSync(extra,"notes");
+      expect(()=>safePrevious(p)).toThrow();
+      rmSync(extra);writeFileSync(asset,"BUNDLE");
+      expect(()=>safePrevious(p)).toThrow();
+    }finally{rmSync(p,{recursive:true,force:true});}
   });
   it("output portable lama dengan data/ atau engine model tidak boleh dihapus",()=>{
     const p=mkdtempSync(join(tmpdir(),"lumimi-dist-test-"));

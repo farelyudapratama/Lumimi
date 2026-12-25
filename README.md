@@ -188,23 +188,38 @@ Chromium, Chrome and Edge discovery uses executable paths (optional
 absolute `LUMIMI_BROWSER_EXECUTABLE`). See [the Linux roadmap](docs/PLAN-LINUX.md) and
 [verification status](docs/STATUS-LINUX-PORT.md).
 
-**Linux portable and Debian package (host-native):**
+**Linux packaging (host-native, opt-in by format):**
 
 ```bash
 bun run setup:core
 bun run setup:ort           # optional, package runtime + notices
 bun run dist                # dist/linux-<arch>/Lumimi and tar.gz + checksum
 bun run dist:linux:packages # additionally build .deb (dpkg-deb + readelf)
+bun run dist --stt          # optional native Whisper (cmake + LLVM/libclang)
+bun run dist:linux:rpm      # additionally build Fedora-style .rpm (rpmbuild)
+bun run dist:linux:appimage # additionally build AppImage (local appimagetool)
 ```
 
 The portable folder must be writable; installed packages keep data in the
 XDG root. The .deb installs the application launcher and system resources,
-not user data. It records the binary's minimum glibc version. Build on the
+not user data. It records the binary's minimum glibc version. RPM targets Fedora-style
+packages. AppImage is a thin, relocatable bundle: the host still needs compatible
+GTK3, WebKitGTK 4.1 and other runtime libraries; it is not a universal static
+binary. Set APPIMAGETOOL to a verified local executable (and optionally
+APPIMAGE_RUNTIME_FILE to a verified matching runtime for offline assembly).
+No format is automatically installed or published. Disable AppImage autostart
+before moving the image. Rebuilding refuses modified manifest-backed output
+and retains a backup of legacy output without a manifest. Build on the
 oldest target distribution you intend to support. A package built on a newer
 distribution is not guaranteed to run on older ones. Before distributing,
 check Live2D SDK licensing requirements. Autostart is opt-in; notification
 delivery is best-effort via notify-send (libnotify-bin) and a session D-Bus
 service. Tray and global shortcuts are disabled on Linux until validated.
+Linux x86-64 is locally tested in Debian 13; ARM64, Ubuntu 22.04/24.04,
+Fedora and Arch have dedicated preview CI jobs, not certified support yet.
+Manual matrix and artifact workflows are independent of Windows; the artifact
+workflow requires an explicit redistribution-license review. musl/Alpine,
+32-bit and Linux CUDA are not supported by this preview.
 
 
 ## Privacy, in short

@@ -1,6 +1,6 @@
 # Rencana dukungan Linux Lumimi (tanpa membebani build Windows)
 
-Status: **roadmap; implementasi fase 1 sedang diverifikasi** · 25 Desember 2026
+Status: **rencana baseline; fase 1–5 implementasi preview lokal, verifikasi native masih parsial** · 25 Desember 2026
 
 Lihat [STATUS-LINUX-PORT.md](STATUS-LINUX-PORT.md) untuk bukti build/test dan blocker, bukan tabel target di bawah.
 Baseline audit: `master` @ `4ac015a43c752ff22aac955d0348d125516d96a6` (v0.1.3).
@@ -206,7 +206,8 @@ Target CLI berikut adalah **kontrak usulan**; command lama Windows tetap:
 | `cargo test -p live2d-core -p live2d-engine --locked` | Core + engine saja | Headless tanpa GTK/WebKit |
 | `bun run setup:ort` | DLL DirectML Windows | Runtime .so CPU Linux |
 | `bun run dist` | dist/Lumimi/Lumimi.exe dan Inno Setup opsional | dist/linux-<arch>/Lumimi/Lumimi + static dan runtime opsional, arsip tar.gz executable mode terjaga |
-| `bun run dist:linux:packages` (baru, opsional) | Tidak diperlukan/dijalankan | Paket .deb lalu .rpm/AppImage sesuai kesiapan |
+| `bun run dist:linux:packages` | Tidak diperlukan/dijalankan | Paket .deb |
+| `bun run dist:linux:rpm` / `bun run dist:linux:appimage` | Tidak diperlukan/dijalankan | Format preview opsional, native host |
 
 Implementasi dispatch `print target -> validasi OS -> build frontend -> cargo
 build -p lumimi --release --locked -> packaging host`. Ekstrak helper common
@@ -221,7 +222,8 @@ menyusul untuk distro glibc yang kompatibel setelah uji FUSE/media dan ukuran.
 
 ### CI independen
 
-Rencanakan tiga workflow (belum dibuat):
+Desain baseline tiga workflow (implementasi: common/headless di ci-linux.yml,
+ci-windows.yml terpisah; ci-linux-matrix.yml dan release-linux-preview.yml manual):
 
 1. `ci-common.yml`: Bun lockfile, typecheck, frontend tests/guards; core/engine
    headless di Linux tanpa GTK; test offline fixture/mock setelah setup.

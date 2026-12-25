@@ -16,7 +16,9 @@
     "agent": "bun run src/cli/agent.ts",
     "setup:core": "bun run scripts/setup-core.mjs",
     "setup:ort": "bun run scripts/setup-ort.mjs",
-    "dist:linux:packages": "bun run src/dist.ts --deb"
+    "dist:linux:packages": "bun run src/dist.ts --deb",
+    "dist:linux:rpm": "bun run src/dist.ts --rpm",
+    "dist:linux:appimage": "bun run src/dist.ts --appimage"
   },
   "engines": {
     "bun": ">=1.0"

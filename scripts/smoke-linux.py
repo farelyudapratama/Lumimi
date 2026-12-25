@@ -17,13 +17,14 @@ import time
 import urllib.request
 
 REPO = Path(__file__).resolve().parent.parent
+HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def request(base, path, data=None):
     req = urllib.request.Request(base + path,
                                  data=None if data is None else json.dumps(data).encode(),
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=8) as response:
+    with HTTP.open(req, timeout=8) as response:
         return json.loads(response.read())
 
 
@@ -61,7 +62,13 @@ def smoke(binary, expect_overlay=False):
         shutil.copytree(REPO / "static", root / "static")
         port = free_port()
         base = f"http://127.0.0.1:{port}"
-        env = dict(os.environ, LUMIMI_LAYOUT="portable", HOST="127.0.0.1", LUMIMI_X11_OVERLAY="1" if expect_overlay else "0")
+        env = dict(os.environ, LUMIMI_LAYOUT="portable", HOST="127.0.0.1",
+                   XDG_SESSION_TYPE="x11", GDK_BACKEND="x11",
+                   LUMIMI_X11_OVERLAY="1" if expect_overlay else "0")
+        # Runner smoke X11 saja; jangan mengubah pilihan backend aplikasi produksi.
+        # Override root dari lingkungan developer tidak boleh menyentuh data nyata.
+        for key in ("LUMIMI_APP_ROOT", "LUMIMI_STATIC_DIR", "WAYLAND_DISPLAY", "APPIMAGE"):
+            env.pop(key, None)
         log_path = Path(scratch) / "shell.log"
         with log_path.open("wb") as log:
             # Deliberately use a different cwd, no root/data in the repo.
@@ -83,7 +90,7 @@ def smoke(binary, expect_overlay=False):
                 wait_window("Lumimi")
                 require(process.poll() is None, "GUI crashed after core startup")
                 require(request(base, "/api/mode")["active"] == "stage", "initial mode")
-                with urllib.request.urlopen(base + "/", timeout=5) as response:
+                with HTTP.open(base + "/", timeout=5) as response:
                     require(b"Lumimi" in response.read(), "static resources missing")
                 require(not request(base, "/api/pet/state")["running"], "initial pet active")
                 reject = request(base, "/api/pet/clickthrough", {"on": True})

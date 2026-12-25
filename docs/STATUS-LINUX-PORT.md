@@ -1,4 +1,4 @@
-# Status port Linux — gate fase 1
+# Status port Linux — gate fase 1–5
 
 Tanggal 25 Desember 2026. Baseline master `4ac015a`, branch kerja `port/linux`.
 **Status awal fase 1: fondasi berhasil di-build dan diuji headless; gate
@@ -87,7 +87,7 @@ dbus-run-session -- xvfb-run -a python3 scripts/smoke-linux.py --binary target/d
 CI Linux memakai Ubuntu 24.04 dengan development library GTK/WebKitGTK,
 Xvfb, xauth, x11-utils dan DBus. Xvfb bukan bukti Wayland atau GPU nyata.
 
-## Gate yang masih wajib sebelum fase 2
+## Gate native tertunda dari fase 1 (wajib sebelum rilis stabil)
 
 - Jalankan CI native Linux dan Windows dari branch ini (jangan merge master
   hanya untuk menjalankan test).
@@ -97,8 +97,8 @@ Xvfb, xauth, x11-utils dan DBus. Xvfb bukan bukti Wayland atau GPU nyata.
 - Windows harus lulus semua regresi dan build native. Uji manual overlay,
   DirectML, WebView2/mic serta tray pada mesin Windows sebelum rilis.
 - Catat failure runner/GUI, selesaikan regresi, ulang gate. Jangan menebak hasil
-  dari keberhasilan compile saja. Baru mulai root XDG, ORT Linux, discovery
-  browser dan tahap selanjutnya setelah baseline tervalidasi.
+  dari keberhasilan compile saja. User mengizinkan lanjut implementasi lokal
+  dengan batas native ini tetap tercatat; jangan promosi sebagai rilis stabil.
 
 ## Fase 2 — data, browser, audio native
 
@@ -187,4 +187,76 @@ Xvfb, xauth, x11-utils dan DBus. Xvfb bukan bukti Wayland atau GPU nyata.
 - Uji notifikasi menggunakan fixture proses gagal, timeout, executable
   hilang; uji autostart termasuk konflik dan symlink. D-Bus real, actual
   GUI, install/uninstall sistem pada distro bersih belum diuji. Artefak
-  release build terpisah masih berjalan saat pencatatan gate ini.
+  release build terpisah masih berjalan saat pencatatan gate ini;
+  selesai pada fase 5, lihat hasil di bawah.
+
+## Fase 5 — matriks distro/arch dan packaging preview
+
+- `dist:linux:rpm` membuat RPM native Fedora-style dengan dependency GTK3,
+  WebKitGTK 4.1 dan libsoup3; auto dependency scanner aktif, tidak ada
+  scriptlet install/uninstall. ORT tidak di-strip supaya hash tetap valid.
+  `dist:linux:appimage` memakai appimagetool lokal (opsional runtime file
+  yang sudah diverifikasi), XDG untuk data dan AppRun relocatable. Ini
+  AppImage tipis, bukan bundle semua library sistem. Deb menghitung minimum
+  glibc dari shell dan runtime ORT yang ikut paket. Autostart menyimpan
+  path AppImage luar, bukan mount temporer; nonaktifkan autostart sebelum
+  memindahkan AppImage karena entri asing/berubah tidak ditimpa.
+- Insiden audit tambahan: file nested di static/runtime yang ditambah atau
+  diedit di portable lama bisa lolos pemeriksaan top-level. Sekarang
+  manifest memeriksa daftar, hash dan file reguler sebelum overwrite;
+  output tanpa manifest dibackup satu kali (Windows juga), dan output
+  lama yang berubah selama publikasi dipertahankan.
+- Insiden dari inspeksi release: root staging deb dari mkdtemp awalnya
+  0700. Normalisasi metadata direktori 0755, file data 0644, launcher/ELF
+  0755 untuk seluruh installed tree; mode control .deb juga dibuat eksplisit.
+  Smoke dengan build umask 077 dan extraction umask 022 membedakan mode
+  paket dari policy extractor. Gate CI Linux sekarang menguji umask 077.
+- Matriks manual terpisah: Ubuntu 22.04 x64 dan 24.04 ARM64 native (X11
+  non-composited, composited dan nested Weston), Fedora 44/Arch/Debian 13
+  container native library build, RPM Fedora, deb Debian; job STT opsional.
+  Workflow rilis preview manual membangun tar/deb x64 dan ARM64 dengan
+  konfirmasi lisensi sebelum artefak diunggah. Tidak mengubah CI Windows,
+  tidak ada cross-build wajib, tidak ada push atau publikasi.
+- Gate default lokal: build frontend, typecheck, 808 unit TS dan 364 guard
+  lulus; workspace Rust 311 unit (295 core + 9 engine + 7 shell), 0 failed,
+  4 ignored (dua browser, dua ORT manual yang diuji di fase 2). YAML
+  workflow dan shell snippets Linux serta syntax smoke Python tervalidasi.
+  Workflow remote belum dijalankan. Build debug workspace dan smoke
+  standalone core final lulus (dua instance, konflik port, path XDG,
+  persistence, symlink/traversal, config rusak).
+- Build release native x86-64 berhasil (ELF PIE stripped sekitar 20 MiB,
+  semua dynamic library ditemukan melalui ldd pada Debian 13 ini).
+  GLIBC floor shell 2.39; ORT .so 2.27 dan 2.2.5. Artefak lokal ini
+  tidak menjanjikan kompatibilitas Ubuntu 22.04; build baseline distro
+  terpisah untuk target lama. `dist/linux-x86_64/` berisi portable,
+  tar.gz, deb, RPM, AppImage dan checksum SHA-256 masing-masing (di-ignore
+  Git, tidak dipublikasikan). Semua checksum diverifikasi, .deb dibuat
+  ulang setelah fix permission root.
+- Paket x86-64: smoke RPM dibuat dan diekstrak dengan rpmbuild/rpm2cpio
+  aktual; AppImage dibuat dengan tool dan runtime resmi (SHA-256 release
+  assets diverifikasi), diekstrak tanpa FUSE; tar/deb juga dibuat dan
+  diekstrak. Validasi checksum, executable bit, payload ELF, dependency
+  metadata, AppRun pada path spasi/Unicode, runtime ORT tetap identik,
+  scriptlet tidak ada dan data tidak masuk arsip. Smoke tar/deb dengan
+  build umask 077 juga lulus. Smoke RPM/AppImage dengan
+  path output spasi/Unicode dan build umask 077 juga lulus. RPM dibuat di lingkungan
+  Debian, bukan bukti instalasi/launch Fedora. AppImage FUSE mount nyata
+  belum diuji.
+- Native STT opsional: cmake/libclang dipasang dalam sysroot user,
+  engine feature `stt` berhasil compile dan 9 unit lulus. Core
+  `--features engine-stt` build berhasil dan 295 unit lulus (0 failed,
+  3 ignored seperti gate default). Tes ORT CPU Identity juga diulang
+  dan lulus. Model tiny resmi Whisper
+  (77.691.713 byte, SHA-256 LFS diverifikasi) dipakai untuk round-trip
+  `/api/tts` -> WAV mono 44.100 Hz -> `/api/stt` menghasilkan
+  "Halo ini uji suara lokal." (input: "Halo, ini uji suara lokal.").
+  Body audio invalid ditolak dan health core tetap OK. Tidak memakai
+  cloud, mic nyata belum diuji; model tidak ikut Git/distribusi. Flag
+  `bun run dist --stt` opsional di kedua OS, default tetap tanpa whisper.
+- Batas environment tetap berlaku: socket AF_UNIX EPERM, sehingga X11,
+  Weston, Wayland/GNOME/KDE, GPU/WebGL/model Live2D nyata, audio device
+  mic/playback, tray/shortcut/portal, CDP nyata dan Windows native belum
+  disertifikasi. ARM64 native, Fedora/Arch, install/upgrade/uninstall di
+  distro bersih memerlukan runner/perangkat nyata. musl/Alpine, 32-bit,
+  CUDA Linux dan integrasi compositor khusus belum didukung. Jangan
+  promosi preview ini menjadi rilis stabil sebelum gate native terkait.

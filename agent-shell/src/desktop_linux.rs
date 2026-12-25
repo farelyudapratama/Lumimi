@@ -34,15 +34,14 @@ fn quote_arg(s: &str) -> Option<String> {
 
 struct Startup { file: PathBuf, body: String }
 impl Startup {
-    fn new(base: &Path, paths: &live2d_core::paths::AppPaths, exe: &Path) -> Option<Self> {
+    fn new(base: &Path, paths: &live2d_core::paths::AppPaths, exe: &Path, appimage: bool) -> Option<Self> {
         let root = paths.root.to_str()?;
         let assets = paths.static_dir.to_str()?;
-        let args = [
-            "LUMIMI_LAYOUT=installed".to_string(),
-            format!("LUMIMI_APP_ROOT={root}"),
-            format!("LUMIMI_STATIC_DIR={assets}"),
-            exe.to_str()?.to_string(),
-        ].iter().map(|s| quote_arg(s)).collect::<Option<Vec<_>>>()?.join(" ");
+        let mut argv = vec!["LUMIMI_LAYOUT=installed".to_string(), format!("LUMIMI_APP_ROOT={root}")];
+        // AppImage AppRun menghitung resource mount baru sendiri.
+        if !appimage { argv.push(format!("LUMIMI_STATIC_DIR={assets}")); }
+        argv.push(exe.to_str()?.to_string());
+        let args = argv.iter().map(|s| quote_arg(s)).collect::<Option<Vec<_>>>()?.join(" ");
         let id = live2d_core::instance_token(paths);
         Some(Self {
             file: base.join("autostart").join(format!("{id}.desktop")),
@@ -75,8 +74,13 @@ impl Startup {
 }
 fn startup(window: &WebviewWindow) -> Option<Startup> {
     let base = config_home(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from), std::env::var_os("HOME").map(PathBuf::from))?;
-    let exe = std::env::current_exe().ok()?;
-    Startup::new(&base, window.state::<live2d_core::paths::AppPaths>().inner(), &exe)
+    let image = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let appimage = image.is_some();
+    let exe = if let Some(p) = image {
+        if !p.is_absolute() || !p.is_file() { return None; }
+        p
+    } else { std::env::current_exe().ok()? };
+    Startup::new(&base, window.state::<live2d_core::paths::AppPaths>().inner(), &exe, appimage)
 }
 fn preferences(window: &WebviewWindow) -> PathBuf {
     window.state::<live2d_core::paths::AppPaths>().data_dir.join("desktop.json")
@@ -216,10 +220,18 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(6));
     }
     #[test]
+    fn appimage_autostart_tidak_menyimpan_mount_temporer() {
+        let dir=tempfile::tempdir().unwrap();
+        let paths=live2d_core::paths::AppPaths::from_roots("/home/test/data", "/tmp/.mount_Lumimi/static");
+        let s=Startup::new(dir.path(), &paths, Path::new("/home/test/Lumimi.AppImage"), true).unwrap();
+        assert!(s.body.contains("Lumimi.AppImage") && s.body.contains("LUMIMI_APP_ROOT"));
+        assert!(!s.body.contains(".mount_Lumimi") && !s.body.contains("LUMIMI_STATIC_DIR"));
+    }
+    #[test]
     fn startup_hanya_entri_milik_instalasi_sendiri() {
         let dir = tempfile::tempdir().unwrap();
         let paths = live2d_core::paths::AppPaths::from_root(dir.path().join("app with space"));
-        let s = Startup::new(dir.path(), &paths, Path::new("/opt/Lumimi")).unwrap();
+        let s = Startup::new(dir.path(), &paths, Path::new("/opt/Lumimi"), false).unwrap();
         s.set(true).unwrap();
         assert!(s.owned());
         assert_eq!(std::fs::metadata(&s.file).unwrap().permissions().mode() & 0o777, 0o600);

@@ -25,6 +25,7 @@ parser.add_argument("--binary", type=Path, required=True)
 parser.add_argument("--model-dir", type=Path, required=True)
 parser.add_argument("--runtime-dir", type=Path, required=True)
 parser.add_argument("--bundled-runtime", action="store_true")
+parser.add_argument("--whisper-model", type=Path, help="Model ggml-tiny.bin resmi lokal; binary harus engine-stt")
 args = parser.parse_args()
 with tempfile.TemporaryDirectory(prefix="lumimi-tts-") as scratch:
     p = Path(scratch)
@@ -34,6 +35,12 @@ with tempfile.TemporaryDirectory(prefix="lumimi-tts-") as scratch:
     (p / "home").mkdir()
     (p / "engines/models").mkdir(parents=True)
     (p / "engines/models/supertonic3").symlink_to(args.model_dir.resolve(), target_is_directory=True)
+    if args.whisper_model:
+        (p / "engines/models/ggml-tiny.bin").symlink_to(args.whisper_model.resolve())
+        (p / "data").mkdir()
+        (p / "data/config.json").write_text(json.dumps({"stt": {
+            "provider": "local", "engineModel": "tiny", "language": "id"
+        }}))
     runtime = assets.parent / "engines/runtime" if args.bundled_runtime else p / "engines/runtime"
     runtime.mkdir(parents=True)
     for f in args.runtime_dir.glob("*.so"):
@@ -69,6 +76,24 @@ with tempfile.TemporaryDirectory(prefix="lumimi-tts-") as scratch:
                 assert w.getframerate() == 44100 and w.getnchannels() == 1 and w.getnframes() > 100
                 print("PASS WAV:", w.getframerate(), w.getnframes(), len(data))
             assert json.loads(call("/api/media/status")[1])["tts"]["supertonic"]["accel"]["active"] == "cpu"
+            if args.whisper_model:
+                stt = json.loads(call("/api/media/status")[1])["stt"]
+                assert stt["compiled"] and stt["available"], stt
+                def transcribe(wav):
+                    request = urllib.request.Request(f"http://127.0.0.1:{listen}/api/stt",
+                        wav, {"Content-Type": "audio/wav"})
+                    try:
+                        with http.open(request, timeout=120) as resp:
+                            return resp.status, json.loads(resp.read())
+                    except urllib.error.HTTPError as err:
+                        return err.code, json.loads(err.read())
+                status, result = transcribe(data)
+                assert status == 200 and result.get("text"), (status, result)
+                text = result["text"].lower()
+                assert any(word in text for word in ["halo", "uji", "suara", "lokal"]), result
+                print("PASS native Whisper round trip:", result["text"])
+                assert transcribe(b"invalid audio")[0] >= 400
+                assert call("/health")[0] == 200
             if args.bundled_runtime:
                 assert not (p / "engines/runtime").exists()
                 print("PASS read-only resource runtime reused without writable copy")

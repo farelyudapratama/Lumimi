@@ -44,4 +44,4 @@ jobs:
       - name: X11 virtual display smoke (not Wayland)
         run: dbus-run-session -- xvfb-run -a python3 scripts/smoke-linux.py --binary target/debug/Lumimi
       - name: Portable and deb package assembly smoke
-        run: bun scripts/smoke-packaging.ts target/debug/Lumimi
+        run: umask 077; bun scripts/smoke-packaging.ts target/debug/Lumimi

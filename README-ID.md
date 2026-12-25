@@ -188,13 +188,16 @@ Chrome, Edge dari executable; override absolut `LUMIMI_BROWSER_EXECUTABLE`. Liha
 [rencana Linux](docs/PLAN-LINUX.md) serta
 [status verifikasi](docs/STATUS-LINUX-PORT.md).
 
-**Portable dan paket Debian Linux (native host):**
+**Paket Linux (native host, format dipilih secara opsional):**
 
 ```bash
 bun run setup:core
 bun run setup:ort           # opsional, ikutkan runtime + notice
 bun run dist                # dist/linux-<arch>/Lumimi dan tar.gz + checksum
 bun run dist:linux:packages # sekaligus .deb (butuh dpkg-deb + readelf)
+bun run dist --stt          # optional native Whisper (cmake + LLVM/libclang)
+bun run dist:linux:rpm      # sekaligus .rpm gaya Fedora (rpmbuild)
+bun run dist:linux:appimage # sekaligus AppImage (appimagetool lokal)
 ```
 
 Folder portable harus writable; instalasi paket menyimpan data di root XDG.
@@ -204,6 +207,17 @@ ingin didukung. Build distro baru tidak dijamin berjalan pada distro lama.
 Sebelum membagikan paket, cek persyaratan lisensi SDK Live2D. Autostart
 opt-in, notifikasi best-effort lewat notify-send (libnotify-bin) dengan
 D-Bus sesi desktop. Tray dan global shortcuts belum diaktifkan di Linux.
+RPM menargetkan distro gaya Fedora. AppImage adalah paket relocatable yang
+tetap memakai GTK3, WebKitGTK 4.1 dan library runtime sistem yang kompatibel,
+bukan binary universal. Gunakan APPIMAGETOOL (dan APPIMAGE_RUNTIME_FILE
+opsional) dari tool/runtime resmi lokal yang sudah diverifikasi. Tidak ada
+format yang otomatis dipasang atau dipublikasikan. Nonaktifkan autostart
+sebelum memindahkan AppImage. Build menolak output yang isinya berubah dan
+membackup output lama yang belum memiliki manifest.
+Debian 13 x86-64 diuji lokal; Ubuntu, ARM64, Fedora dan Arch memiliki job
+matriks CI preview khusus, belum disertifikasi. Workflow artefak manual
+memerlukan review lisensi redistribusi; terpisah dari Windows.
+musl/Alpine, 32-bit dan CUDA Linux belum didukung.
 
 
 ## Privasi, garis besarnya

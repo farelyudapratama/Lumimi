@@ -25,14 +25,19 @@ export function validateBinary(bytes: Buffer, host: Host): void {
         bytes.readUInt16LE(p+4) !== 0x8664) throw new Error("PE bukan Windows x64");
   }
 }
-export function run(command: string, args: string[], cwd: string): string {
-  const result = spawnSync(command, args, {cwd, encoding:"utf8", maxBuffer: 64 * 1024 * 1024});
+export function run(command: string, args: string[], cwd: string, env = process.env): string {
+  const result = spawnSync(command, args, {cwd, env, encoding:"utf8", maxBuffer: 64 * 1024 * 1024});
   if (result.stderr) process.stderr.write(result.stderr);
   if (result.error || result.status !== 0) {
     if (result.stdout) process.stderr.write(result.stdout.slice(-8192));
     throw new Error(command + " gagal: " + (result.error?.message ?? result.status));
   }
   return result.stdout ?? "";
+}
+export function cargoBuildArguments(stt = false): string[] {
+  const args = ["build","--release","--locked","-p","lumimi","--message-format=json-render-diagnostics"];
+  if (stt) args.push("--features","engine-stt");
+  return args;
 }
 export function cargoArtifact(stdout: string): string {
   let executable = "";
@@ -64,16 +69,20 @@ export function verifyAssets(repo: string): string[] {
   }
   return files;
 }
-export function safePrevious(out: string): void {
+export function safePrevious(out: string): string[] | undefined {
   if (!existsSync(out)) return;
   if (!lstatSync(out).isDirectory()) throw new Error("output bukan direktori biasa");
   const allowed = new Set(["Lumimi","Lumimi.exe","static","engines","BACA-SAYA.txt",".lumimi-portable","THIRD-PARTY-NOTICES.txt","PIXI-LICENSE.txt","RELEASE-MANIFEST.json"]);
   for (const f of readdirSync(out)) if (!allowed.has(f)) throw new Error("Output berisi data/file tambahan; pindahkan lebih dulu: " + join(out,f));
+  // Output dari dist baru mempunyai manifest: file tambahan/edit di dalam
+  // static atau runtime juga harus dilindungi, bukan hanya data/ top-level.
+  const manifest = readdirSync(out).includes("RELEASE-MANIFEST.json") ? checkManifest(out) : undefined;
   const engines = join(out,"engines");
   if (existsSync(engines)) {
     if (!lstatSync(engines).isDirectory() || readdirSync(engines).some(x=>x !== "runtime"))
       throw new Error("Output berisi model/data engines; pindahkan lebih dulu");
   }
+  return manifest;
 }
 function publish(stage: string, out: string): void {
   safePrevious(out);
@@ -81,8 +90,22 @@ function publish(stage: string, out: string): void {
   const old = join(backup,"Lumimi");
   let keepBackup = false;
   try {
+    const legacy = existsSync(out) && !existsSync(join(out,"RELEASE-MANIFEST.json"));
     if (existsSync(out)) renameSync(out,old);
-    try { renameSync(stage,out); }
+    try {
+      renameSync(stage,out);
+      // Output sebelum manifest diperkenalkan tidak bisa dipastikan bebas
+      // perubahan user. Simpan backup satu kali (Windows maupun Linux).
+      if (legacy) {
+        keepBackup = true;
+        console.log("Output lama tanpa manifest disimpan di:",old);
+      } else if (existsSync(old)) {
+        // Aplikasi portable bisa menulis di sela check dan rename.
+        // Jangan hapus backup bila isi berubah pada saat publikasi.
+        try { safePrevious(old); }
+        catch { keepBackup = true; console.log("Output lama berubah; disimpan di:",old); }
+      }
+    }
     catch (e) {
       if (existsSync(old)) {
         try { renameSync(old,out); }
@@ -159,9 +182,13 @@ function createManifest(root: string) {
   });
   writeFileSync(join(root,"RELEASE-MANIFEST.json"),JSON.stringify(list,null,2)+"\n");
 }
-export function verifyPortable(root: string): string[] {
-  safePrevious(root);
-  const list=JSON.parse(readFileSync(join(root,"RELEASE-MANIFEST.json"),"utf8")) as ManifestEntry[];
+function checkManifest(root: string): string[] {
+  const file=join(root,"RELEASE-MANIFEST.json");
+  if(!lstatSync(file).isFile()) throw new Error("Manifest bukan file reguler");
+  const list=JSON.parse(readFileSync(file,"utf8")) as ManifestEntry[];
+  if(!Array.isArray(list) || list.some(f=>!f || typeof f.path!=="string" ||
+      typeof f.size!=="number" || !/^[a-f0-9]{64}$/.test(f.sha256)))
+    throw new Error("Manifest paket tidak valid");
   const paths=list.map(f=>f.path);
   const expected=[...paths,"RELEASE-MANIFEST.json"].sort();
   if(JSON.stringify(walk(root))!==JSON.stringify(expected)) throw new Error("Paket berisi file di luar manifest; jangan bagikan.");
@@ -172,6 +199,12 @@ export function verifyPortable(root: string): string[] {
     if(bytes.length!==f.size || HASH(bytes)!==f.sha256) throw new Error("Checksum paket tidak sesuai: "+f.path);
   }
   return expected;
+}
+export function verifyPortable(root: string): string[] {
+  const files=safePrevious(root);
+  // Manifest wajib untuk distribusi (legacy hanya dapat di-backup).
+  if(!files) throw new Error("Manifest paket tidak ditemukan");
+  return files;
 }
 export function archiveLinux(out: string, host: Host): string {
   if (host.platform !== "linux") throw new Error("arsip tar hanya untuk Linux");
@@ -193,18 +226,13 @@ export function glibcMinimum(readelf: string): string {
   if(!versions.length) throw new Error("versi GLIBC tidak ditemukan");
   return versions[0].join(".");
 }
-export function buildDeb(repo: string, portable: string, host: Host, version: string): string {
-  if (host.platform!=="linux" || !/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+~-]+)?$/.test(version)) throw new Error("target/versi deb tidak valid");
-  verifyPortable(portable);
-  const arch=host.arch==="x86_64"?"amd64":"arm64";
-  const glibc=glibcMinimum(run("readelf",["--version-info",join(portable,"Lumimi")],repo));
-  const dest=join(dirname(portable),`lumimi_${version}_${arch}.deb`);
-  const stage=mkdtempSync(join(dirname(portable),".deb-stage-"));
-  try {
-    for(const p of ["DEBIAN","usr/bin","usr/lib/lumimi","usr/share/lumimi","usr/share/applications","usr/share/icons/hicolor/128x128/apps","usr/share/doc/lumimi"]) mkdirSync(join(stage,p),{recursive:true});
+// Layout installed bersama deb/RPM/AppDir, tanpa data pengguna.
+export function stageInstalledTree(repo: string, portable: string, stage: string) {
+  const files=verifyPortable(portable);
+  for(const p of ["usr/bin","usr/lib/lumimi","usr/share/lumimi","usr/share/applications","usr/share/icons/hicolor/128x128/apps","usr/share/doc/lumimi"]) mkdirSync(join(stage,p),{recursive:true});
     cpSync(join(portable,"Lumimi"),join(stage,"usr/lib/lumimi/Lumimi"));
     chmodSync(join(stage,"usr/lib/lumimi/Lumimi"),0o755);
-    for(const f of verifyPortable(portable).filter(f=>f.startsWith("static/")||f.startsWith("engines/runtime/"))) {
+    for(const f of files.filter(f=>f.startsWith("static/")||f.startsWith("engines/runtime/"))) {
       const dest=join(stage,"usr/share/lumimi",f);
       mkdirSync(dirname(dest),{recursive:true});
       cpSync(join(portable,f),dest);
@@ -214,6 +242,111 @@ export function buildDeb(repo: string, portable: string, host: Host, version: st
     cpSync(join(repo,"agent-shell/icons/128x128.png"),join(stage,"usr/share/icons/hicolor/128x128/apps/lumimi.png"));
     writeFileSync(join(stage,"usr/bin/lumimi"),'#!/bin/sh\nexport LUMIMI_LAYOUT=installed\nexport LUMIMI_STATIC_DIR="${LUMIMI_STATIC_DIR:-/usr/share/lumimi/static}"\nexec /usr/lib/lumimi/Lumimi "$@"\n',{mode:0o755});
     writeFileSync(join(stage,"usr/share/applications/com.lumimi.app.desktop"),"[Desktop Entry]\nType=Application\nName=Lumimi\nExec=lumimi\nIcon=lumimi\nTerminal=false\nCategories=Utility;\n");
+    // System install payload must be readable by non-owner users even if
+    // developer has umask 077 or private checkout files. Never alter source.
+    const execs = new Set(["usr/bin/lumimi","usr/lib/lumimi/Lumimi"]);
+    const normalize = (rel = "") => {
+      const path=join(stage,rel);
+      if(lstatSync(path).isDirectory()) {
+        chmodSync(path,0o755);
+        for(const name of readdirSync(path)) normalize(rel ? rel+"/"+name : name);
+      } else chmodSync(path,execs.has(rel)?0o755:0o644);
+    };
+    normalize();
+}
+export function stageAppDir(repo: string, portable: string, stage: string) {
+  stageInstalledTree(repo,portable,stage);
+  cpSync(join(stage,"usr/share/applications/com.lumimi.app.desktop"),join(stage,"com.lumimi.app.desktop"));
+  cpSync(join(stage,"usr/share/icons/hicolor/128x128/apps/lumimi.png"),join(stage,"lumimi.png"));
+  cpSync(join(stage,"lumimi.png"),join(stage,".DirIcon"));
+  // AppImage ini memakai library sistem, bukan klaim bundle GTK/WebKit.
+  // Mount bisa berubah pada setiap launch; AppRun menghitung resource path.
+  writeFileSync(join(stage,"AppRun"),'#!/bin/sh\nset -eu\nROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexport LUMIMI_LAYOUT=installed\nexport LUMIMI_STATIC_DIR="${LUMIMI_STATIC_DIR:-$ROOT/usr/share/lumimi/static}"\nexec "$ROOT/usr/lib/lumimi/Lumimi" "$@"\n',{mode:0o755});
+  chmodSync(join(stage,"AppRun"),0o755);
+}
+export function buildRpm(repo: string, portable: string, host: Host, version: string): string {
+  if(host.platform!=="linux" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("RPM preview membutuhkan host Linux dan versi semver tanpa suffix");
+  const tmp=mkdtempSync(join(dirname(portable),".rpm-stage-"));
+  try {
+    const stage=join(tmp,"source");mkdirSync(stage);
+    stageInstalledTree(repo,portable,stage);
+    const top=join(tmp,"rpmbuild");for(const sub of ["BUILD","BUILDROOT","RPMS","SOURCES","SPECS","SRPMS"]) mkdirSync(join(top,sub),{recursive:true});
+    const spec=join(top,"SPECS/lumimi.spec");
+    // Jangan strip/repack runtime ORT karena loader memeriksa byte hash.
+    // Tidak ada script install/remove, dan dependency scanner tetap aktif.
+    writeFileSync(spec,`%global debug_package %{nil}
+%global __os_install_post %{nil}
+Name: lumimi
+Version: ${version}
+Release: 1
+Summary: Lumimi desktop companion (Linux preview)
+License: LicenseRef-Lumimi
+BuildArch: ${host.arch}
+Requires: webkit2gtk4.1, gtk3, libsoup3
+Recommends: libnotify
+%description
+Lumimi native desktop application. Persistent user data is stored in XDG.
+%install
+mkdir -p "%{buildroot}"
+cp -a "$LUMIMI_RPM_STAGE"/. "%{buildroot}/"
+%files
+/usr/bin/lumimi
+/usr/lib/lumimi/
+/usr/share/lumimi/
+/usr/share/applications/com.lumimi.app.desktop
+/usr/share/icons/hicolor/128x128/apps/lumimi.png
+/usr/share/doc/lumimi/
+`);
+    run("rpmbuild",["-bb","--define","_topdir "+top,spec],repo,{...process.env,LUMIMI_RPM_STAGE:stage});
+    const rpm=join(top,"RPMS",host.arch,`lumimi-${version}-1.${host.arch}.rpm`);
+    if(!existsSync(rpm)) throw new Error("RPM belum ditemukan");
+    const out=join(dirname(portable),`lumimi-${version}-1.${host.arch}.rpm`);
+    renameSync(rpm,out);
+    writeFileSync(out+".sha256",HASH(readFileSync(out))+"  "+out.split("/").pop()+"\n");
+    return out;
+  } finally {rmSync(tmp,{recursive:true,force:true});}
+}
+export function buildAppImage(repo: string, portable: string, host: Host): string {
+  if(host.platform!=="linux") throw new Error("AppImage Linux-only");
+  const tmp=mkdtempSync(join(dirname(portable),".appimage-stage-"));
+  const path=join(dirname(portable),`Lumimi-${host.arch}.AppImage`);
+  try{
+    const appdir=join(tmp,"Lumimi.AppDir");mkdirSync(appdir);
+    stageAppDir(repo,portable,appdir);
+    // Tool hanya dipakai bila sengaja disiapkan di host; tidak unduh
+    // executable tak terpin, tidak menonaktifkan sandbox, tidak paksa FUSE.
+    const tool=process.env.APPIMAGETOOL ?? Bun.which("appimagetool");
+    if(!tool) throw new Error("appimagetool belum tersedia; set APPIMAGETOOL ke tool resmi lokal");
+    const dest=join(tmp,"Lumimi.AppImage");
+    const args=["--no-appstream","--mksquashfs-opt=-processors","--mksquashfs-opt=2"];
+    const runtime=process.env.APPIMAGE_RUNTIME_FILE;
+    if(runtime) {
+      validateBinary(readFileSync(runtime),host);
+      args.push("--runtime-file",runtime);
+    }
+    run(tool,[...args,appdir,dest],repo,{...process.env,ARCH:host.arch});
+    validateBinary(readFileSync(dest),host);
+    chmodSync(dest,0o755);
+    renameSync(dest,path);
+    writeFileSync(path+".sha256",HASH(readFileSync(path))+"  "+path.split("/").pop()+"\n");
+    return path;
+  }finally{rmSync(tmp,{recursive:true,force:true});}
+}
+export function buildDeb(repo: string, portable: string, host: Host, version: string): string {
+  if (host.platform!=="linux" || !/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+~-]+)?$/.test(version)) throw new Error("target/versi deb tidak valid");
+  const files=verifyPortable(portable);
+  const arch=host.arch==="x86_64"?"amd64":"arm64";
+  // Bundled ORT .so may have a higher GLIBC floor than the shell itself.
+  const elfFiles=["Lumimi",...files.filter(f=>f.startsWith("engines/runtime/") && f.endsWith(".so"))];
+  const glibc=glibcMinimum(elfFiles.map(f=>run("readelf",["--version-info",join(portable,f)],repo)).join("\n"));
+  const dest=join(dirname(portable),`lumimi_${version}_${arch}.deb`);
+  const stage=mkdtempSync(join(dirname(portable),".deb-stage-"));
+  try {
+    // dpkg archives the staging root mode too; never ship ./ as 0700.
+    chmodSync(stage,0o755);
+    stageInstalledTree(repo,portable,stage);
+    mkdirSync(join(stage,"DEBIAN"),{recursive:true});
+    chmodSync(join(stage,"DEBIAN"),0o755);
     writeFileSync(join(stage,"DEBIAN/control"),`Package: lumimi
 Version: ${version}
 Architecture: ${arch}
@@ -225,6 +358,7 @@ Recommends: libnotify-bin, xdg-desktop-portal, gstreamer1.0-plugins-base, gstrea
 Description: Lumimi desktop companion (Linux preview)
  Local Tauri/WebKitGTK application. User data is kept outside the package.
 `);
+    chmodSync(join(stage,"DEBIAN/control"),0o644);
     // Tanpa maintainer script: uninstall/upgrade tidak menyentuh home user.
     run("dpkg-deb",["--root-owner-group","-Zgzip","-z6","--build",stage,dest+".tmp"],repo);
     renameSync(dest+".tmp",dest);
