@@ -37,6 +37,7 @@ def call(base, path, body=None, status=200, raw=False):
 
 def prepare(root, binary, broken=False):
     (root / "static").mkdir(parents=True)
+    (root / ".lumimi-portable").touch()
     (root / "data" / "model").mkdir(parents=True)
     shutil.copy2(binary, root / "live2d-core")
     (root / "static" / "index.html").write_text("<html>Lumimi smoke</html>", encoding="utf-8")
@@ -50,16 +51,19 @@ def prepare(root, binary, broken=False):
     (root / "static" / "escape.txt").symlink_to(root / "outside.txt")
 
 
-def spawn(root, listen_port, cwd, log):
+def spawn(root, listen_port, cwd, log, extra_env=None):
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-    env.update(HOST="127.0.0.1", PORT=str(listen_port))
+    for key in ("LUMIMI_LAYOUT", "LUMIMI_APP_ROOT", "LUMIMI_STATIC_DIR", "LUMIMI_BROWSER_EXECUTABLE"):
+        env.pop(key, None)
+    env.update(LUMIMI_LAYOUT="portable", HOST="127.0.0.1", PORT=str(listen_port))
+    env.update(extra_env or {})
     return subprocess.Popen([str(root / "live2d-core")], cwd=cwd, env=env, stdout=log, stderr=log)
 
 
 @contextmanager
-def serve(root, listen_port, cwd):
+def serve(root, listen_port, cwd, extra_env=None):
     with (root / "smoke.log").open("w+b") as log:
-        proc = spawn(root, listen_port, cwd, log)
+        proc = spawn(root, listen_port, cwd, log, extra_env)
         base = f"http://127.0.0.1:{listen_port}"
         try:
             deadline = time.monotonic() + 12
@@ -122,6 +126,30 @@ def smoke(binary):
                         collision.kill()
                         collision.wait()
             assert call(a, "/health")["status"] == "ok"
+        # Installed: assets di paket read-only, cwd acak; XDG writable
+        # berisi Unicode/spasi dan tidak mengubah data portable sebelumnya.
+        package = outer / "readonly package"
+        prepare(package, binary)
+        data = outer / "xdg data 桜"
+        env = {"LUMIMI_LAYOUT": "installed", "XDG_DATA_HOME": str(data),
+               "LUMIMI_BROWSER_EXECUTABLE": str(outer / "missing" / "chromium")}
+        (package / "static").chmod(0o555)
+        with serve(package, p1, outer, env) as base:
+            instance = call(base, "/api/version")["instance"]
+            assert b"Lumimi smoke" in call(base, "/", raw=True)
+            assert not call(base, "/api/browser/status")["available"]
+            assert call(base, "/api/media/status")["tts"]["supertonic"]["runtime"]["supported"]
+            call(base, "/api/config", {"action": "saveBrowser", "browser": {"engine": "chromium"}})
+            config = data / "lumimi/data/config.json"
+            assert json.loads(config.read_text())["browser"]["engine"] == "chromium"
+            assert config.stat().st_mode & 0o077 == 0
+            assert not (data / "lumimi/static").exists()
+        with serve(package, p1, two, env) as base:
+            assert call(base, "/api/version")["instance"] == instance
+            assert call(base, "/api/browser/status")["enginePref"] == "chromium"
+        assert  "fixture" in (package / "data/config.json").read_text()
+        (package / "static").chmod(0o755)
+        print("PASS installed XDG: separate assets/data, cwd change, permissions, missing browser, persistence")
         print("PASS standalone core: two instances, port conflict, malformed config, path traversal/symlink, mode isolation, no display")
 
 

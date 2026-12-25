@@ -308,7 +308,10 @@ fn main() {
     // Paths + token handshake dihitung SEKALI di sini: dipakai pick_port /
     // ensure_server (attach hanya ke server instalasi ini) dan disumbang ke
     // frontend lewat command `server_token` (verifikasi di transport/pet.html).
-    let paths = live2d_core::paths::AppPaths::detect();
+    let paths = live2d_core::paths::AppPaths::detect().unwrap_or_else(|e| {
+        eprintln!("[Lumimi] gagal menyiapkan direktori aplikasi: {e}");
+        std::process::exit(1);
+    });
     let token = live2d_core::instance_token(&paths);
     // Port: dari URL eksplisit bila ada, else shell memilih sendiri.
     // HALAMAN selalu dari aset ter-embed (WebviewUrl::App → origin lokal →

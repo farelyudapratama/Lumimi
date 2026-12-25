@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Smoke TTS CPU nyata. Aset model/runtime resmi harus tersedia lokal.
+Tidak mengunduh model, tidak memakai API cloud, tidak menulis data user."""
+import argparse
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import wave
+import socket
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--binary", type=Path, required=True)
+parser.add_argument("--model-dir", type=Path, required=True)
+parser.add_argument("--runtime-dir", type=Path, required=True)
+args = parser.parse_args()
+with tempfile.TemporaryDirectory(prefix="lumimi-tts-") as scratch:
+    p = Path(scratch)
+    (p / "static").mkdir()
+    (p / "static/index.html").write_text("fixture")
+    (p / "home").mkdir()
+    (p / "engines/models").mkdir(parents=True)
+    (p / "engines/models/supertonic3").symlink_to(args.model_dir.resolve(), target_is_directory=True)
+    (p / "engines/runtime").mkdir()
+    for f in args.runtime_dir.glob("*.so"):
+        shutil.copy2(f, p / "engines/runtime" / f.name)
+    listen = port()
+    env = dict(os.environ, LUMIMI_APP_ROOT=str(p), LUMIMI_STATIC_DIR=str(p / "static"),
+               LUMIMI_LAYOUT="installed", LUMIMI_TTS_ACCEL="cpu", HOME=str(p / "home"),
+               HOST="127.0.0.1", PORT=str(listen))
+    http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    def call(path, body=None, timeout=5):
+        req = urllib.request.Request(f"http://127.0.0.1:{listen}" + path,
+            None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"})
+        try:
+            with http.open(req, timeout=timeout) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+    with (p / "log").open("wb") as log:
+        proc = subprocess.Popen([str(args.binary.resolve())], env=env, stdout=log, stderr=log)
+        try:
+            for _ in range(100):
+                assert proc.poll() is None
+                try:
+                    if call("/health")[0] == 200:
+                        break
+                except OSError:
+                    time.sleep(.1)
+            assert json.loads(call("/api/media/status")[1])["tts"]["supertonic"]["available"]
+            status, data = call("/api/tts", {"text": "Halo, ini uji suara lokal.",
+                "tts": {"provider": "supertonic", "voice": "F1"}}, timeout=120)
+            assert status == 200, (status, data[:500])
+            with wave.open(io.BytesIO(data)) as w:
+                assert w.getframerate() == 44100 and w.getnchannels() == 1 and w.getnframes() > 100
+                print("PASS WAV:", w.getframerate(), w.getnframes(), len(data))
+            assert json.loads(call("/api/media/status")[1])["tts"]["supertonic"]["accel"]["active"] == "cpu"
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+            print((p / "log").read_text()[-3000:])

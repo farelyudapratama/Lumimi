@@ -115,8 +115,22 @@ pub fn write_json_atomic(target: &Path, value: &Value) -> std::io::Result<()> {
             .map(|d| d.as_millis())
             .unwrap_or(0)
     ));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, target)?;
+    // File JSON dapat berisi konfigurasi/token. File baru tidak boleh
+    // mewarisi umask longgar dan tidak mengikuti symlink temporer.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    use std::io::Write;
+    let mut file = options.open(&tmp)?;
+    let result = file.write_all(text.as_bytes()).and_then(|_| file.sync_all());
+    drop(file);
+    let result = result.and_then(|_| std::fs::rename(&tmp, target));
+    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    result?;
     Ok(())
 }
 

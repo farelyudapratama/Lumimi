@@ -1,82 +1,58 @@
-/**
- * setup-ort.mjs — unduh DLL ONNX Runtime DirectML (Microsoft) ke
- * engines/runtime/ supaya TTS SuperTonic bisa memakai GPU (DirectML) dan
- * fallback CPU di dalam proses yang sama.
-
- * Runtime ini juga diunduh otomatis oleh core saat TTS pertama bila belum
- * ada; script ini hanya mempercepat / menyiapkan paket offline (mis. untuk
- * `bun run dist` yang menyalin engines/runtime ke folder rilis).
-
- * Sumber resmi: paket NuGet Microsoft.ML.OnnxRuntime.DirectML 1.22.0
- * (API version 22, cocok dengan crate ort 2.0.0-rc.10).
- *
- * Jalur: bun run setup:ort
- */
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+// Setup ONNX Runtime host: manifest yang sama dengan core Rust.
+// NuGet 1.22.0 resmi, ekstraksi entri terbatas dan hash sebelum publikasi.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const VERSION = "1.22.0";
-const URL = `https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/${VERSION}/microsoft.ml.onnxruntime.directml.${VERSION}.nupkg`;
-const OUT_DIR = "engines/runtime";
-const FILES = [
-  ["runtimes/win-x64/native/onnxruntime.dll", "onnxruntime.dll", 1_000_000],
-  ["runtimes/win-x64/native/onnxruntime_providers_shared.dll", "onnxruntime_providers_shared.dll", 1_000],
-];
-
-function ok() {
-  return FILES.every(([, name, min]) => {
-    const p = join(OUT_DIR, name);
-    return existsSync(p) && statSync(p).size >= min;
-  });
-}
-
-if (ok()) {
-  console.log("✓ ONNX Runtime DirectML sudah ada di", OUT_DIR, "— skip (hapus dulu bila ingin unduh ulang)");
-  process.exit(0);
-}
-
-if (process.platform !== "win32") {
-  console.error(`✗ ONNX Runtime DirectML hanya untuk Windows (platform: ${process.platform})`);
+const repo = fileURLToPath(new URL("../", import.meta.url));
+const os = process.platform === "win32" ? "windows" : process.platform;
+const arch = {x64: "x86_64", arm64: "aarch64"}[process.arch];
+const all = JSON.parse(readFileSync(join(repo, "scripts/ort-runtime.json"), "utf8"));
+const a = all[`${os}-${arch}`];
+const out = resolve(repo, "engines/runtime");
+const verify = (p, f) => existsSync(p) && statSync(p).isFile() && statSync(p).size === f.size &&
+  createHash("sha256").update(readFileSync(p)).digest("hex") === f.sha256;
+if (!a) {
+  console.error("Runtime ONNX belum didukung:", os, arch);
   process.exit(1);
 }
-
-const tmp = join(tmpdir(), `lumimi-ort-${process.pid}`);
-rmSync(tmp, { recursive: true, force: true });
-mkdirSync(tmp, { recursive: true });
-const pkg = join(tmp, `ort-directml-${VERSION}.nupkg`);
-
+if (a.files.every(f => verify(join(out, f.name), f))) {
+  console.log("✓", a.description, "sudah terverifikasi", out);
+  process.exit(0);
+}
+mkdirSync(out, {recursive: true});
+const tmp = mkdtempSync(join(out, ".ort-"));
 try {
-  console.log(`→ Mengunduh ONNX Runtime DirectML ${VERSION}...`);
-  const res = await fetch(URL);
-  if (!res.ok) throw new Error(`HTTP ${res.status} untuk ${URL}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length < 1_000_000) throw new Error(`paket terlalu kecil (${buf.length} byte)`);
-  writeFileSync(pkg, buf);
-
-  mkdirSync(OUT_DIR, { recursive: true });
-  // PowerShell sudah tersedia di Windows; .NET ZIP bisa memilih entri spesifik
-  // tanpa mengekstrak seluruh paket (yang berisi build platform lain).
-  const ps = [
-    "Add-Type -AssemblyName System.IO.Compression.FileSystem",
-    `$zip = [System.IO.Compression.ZipFile]::OpenRead('${pkg.replace(/'/g, "''")}')`,
-    "try {",
-    ...FILES.map(([entry, name]) => {
-      const out = join(process.cwd(), OUT_DIR, name).replace(/'/g, "''");
-      return `  $e = $zip.Entries | Where-Object { $_.FullName -eq '${entry}' }; if (-not $e) { throw 'entri ${entry} tidak ada' }; [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, '${out}', $true)`;
-    }),
-    "} finally { $zip.Dispose() }",
-  ].join("\n");
-  execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: "inherit" });
-
-  if (!ok()) throw new Error("file hasil ekstrak tidak lengkap");
-  for (const [, name] of FILES) {
-    console.log(`✓ ${join(OUT_DIR, name)} (${(statSync(join(OUT_DIR, name)).size / 1024 / 1024).toFixed(2)} MB)`);
+  const localPackage = process.env.LUMIMI_ORT_PACKAGE;
+  const pkg = localPackage ? resolve(localPackage) : join(tmp, "runtime.zip");
+  console.log("→", a.description, localPackage ? "paket lokal" : a.url);
+  if (!localPackage) {
+    const res = await fetch(a.url, {signal: AbortSignal.timeout(600_000)});
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    if (res.headers.get("content-length") && Number(res.headers.get("content-length")) !== a.size) throw new Error("ukuran paket salah");
+    const buf = Buffer.from(await res.arrayBuffer());
+    writeFileSync(pkg, buf);
   }
+  if (!verify(pkg, a)) throw new Error("checksum/ukuran paket salah");
+  for (const f of a.files) {
+    const dest = join(tmp, f.name);
+    if (os === "windows") {
+      const quote = s => "'" + s.replaceAll("'", "''") + "'";
+      execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command",
+        `$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; $z=[IO.Compression.ZipFile]::OpenRead(${quote(pkg)}); try { $e=$z.GetEntry(${quote(f.entry)}); [IO.Compression.ZipFileExtensions]::ExtractToFile($e,${quote(dest)},$false) } finally { $z.Dispose() }`], {stdio:"inherit"});
+    } else {
+      // unzip -p hanya entri persis dari manifest, tanpa path keluaran arsip.
+      writeFileSync(dest, execFileSync("unzip", ["-p", pkg, f.entry], {maxBuffer: f.size + 1}));
+    }
+    if (!verify(dest, f)) throw new Error("checksum file salah: " + f.name);
+  }
+  for (const f of [...a.files].reverse()) renameSync(join(tmp, f.name), join(out, f.name));
+  console.log("✓", a.description, out);
 } catch (e) {
-  console.error("✗ Gagal menyiapkan ONNX Runtime DirectML:", e?.message || e);
+  console.error("✗", e.message);
   process.exitCode = 1;
 } finally {
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(tmp, {recursive: true, force: true});
 }

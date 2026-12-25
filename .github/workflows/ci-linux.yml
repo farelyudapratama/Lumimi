@@ -37,5 +37,9 @@ jobs:
         run: |
           cargo test --workspace --locked
           cargo build -p lumimi --locked
+      - name: Official CPU ONNX runtime smoke (synthetic graph)
+        run: |
+          bun run setup:ort
+          LUMIMI_TEST_ORT_LIBRARY="$PWD/engines/runtime/libonnxruntime.so" cargo test -p live2d-engine --test ort_smoke --locked -- --ignored
       - name: X11 virtual display smoke (not Wayland)
         run: dbus-run-session -- xvfb-run -a python3 scripts/smoke-linux.py --binary target/debug/Lumimi

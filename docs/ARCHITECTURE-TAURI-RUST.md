@@ -31,7 +31,9 @@ Paket portable menyertakan `static/` di samping executable. Axum memakai
 folder itu untuk klien HTTP seperti browser dev, halaman OBS, dan harness
 motion. [`AppPaths`](../core/src/paths.rs) menentukan root dan lokasi data
 yang dipakai core. Shell menyimpan satu AppPaths pada state Tauri untuk IPC
-dan backend agar cwd tidak dideteksi ulang per command. Model, sheet, motion, dan konfigurasi berada di
+dan backend agar cwd tidak dideteksi ulang per command. Linux installed memilih root XDG writable dan aset static read-only terpisah;
+portable dengan marker .lumimi-portable atau LUMIMI_LAYOUT=portable dan dev
+tetap berdampingan. Model, sheet, motion, dan konfigurasi berada di
 `data/`. Memori kerja Agent berada di `.agent-memory/` di root aplikasi.
 
 WebView2 menyediakan runtime jendela. Fitur browser Assistant dan harness

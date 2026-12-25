@@ -80,6 +80,7 @@ function mountBrowserPanel(root: HTMLElement): () => void {
     ["auto", "browser.engineAuto"],
     ["edge", "browser.engineEdge"],
     ["chrome", "browser.engineChrome"],
+    ["chromium", "browser.engineChromium"],
   ] as const) {
     const option = document.createElement("option");
     option.value = value;

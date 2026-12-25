@@ -1,8 +1,9 @@
 # Status port Linux — gate fase 1
 
 Tanggal 25 Desember 2026. Baseline master `4ac015a`, branch kerja `port/linux`.
-**Status: fondasi berhasil di-build dan diuji headless; gate desktop native
-belum lulus. Fase 2–5 belum dikerjakan.** Tidak ada tag/kenaikan versi rilis.
+**Status awal fase 1: fondasi berhasil di-build dan diuji headless; gate
+desktop native tertahan. User mengizinkan melanjutkan gate lokal dengan
+batas native dicatat, tanpa push.** Tidak ada tag/kenaikan versi rilis.
 
 ## Perubahan fase 1
 
@@ -98,3 +99,39 @@ Xvfb, xauth, x11-utils dan DBus. Xvfb bukan bukti Wayland atau GPU nyata.
 - Catat failure runner/GUI, selesaikan regresi, ulang gate. Jangan menebak hasil
   dari keberhasilan compile saja. Baru mulai root XDG, ORT Linux, discovery
   browser dan tahap selanjutnya setelah baseline tervalidasi.
+
+## Fase 2 — data, browser, audio native
+
+- AppPaths memilih Linux installed default XDG (data root pribadi), root dan
+  static override absolut, dev repo, serta portable eksplisit/marker.
+  Windows mempertahankan jalur lama. Root/data dibuat dan diuji writable;
+  config JSON baru atomik dan mode 0600 pada Unix.
+- Manifest runtime NuGet 1.22.0 resmi: Windows x64 DirectML, Linux x64 dan
+  ARM64 CPU. Hash SHA-256 ukuran paket dan file diverifikasi sebelum load;
+  ekstraksi whitelist, staging unik, library utama dipublikasikan terakhir.
+  Script menerima LUMIMI_ORT_PACKAGE untuk paket offline yang terverifikasi.
+  Status platform tidak mengklaim GPU Linux. Panic loader menjadi error.
+- Browser: Chromium/Chrome/Edge Linux melalui PATH absolut dan lokasi
+  sistem, override executable absolut; tidak ada --no-sandbox. Pref baru
+  Chromium additive; launcher gagal direap dan core tetap sehat.
+- Insiden: environment berganti dan toolchain user sebelumnya hilang,
+  dipulihkan Rust/Bun/dev headers tanpa perubahan OS host. Chromium wrapper
+  yang tersedia ternyata tidak memiliki binary /usr/lib/chromium/chromium.
+  Smoke nyata gagal membuka browser dengan status error, running=false,
+  health tetap OK; CDP nyata belum terverifikasi.
+- Uji frontend build/typecheck/799 unit/364 guard lulus. Core/engine:
+  295+9 unit lulus, 2 browser ignored; uji tambahan ORT opsional Linux
+  nyata lulus: graph Identity, ekstraksi paket resmi, korup same-size dan
+  re-ekstraksi memulihkan checksum. Setup script juga diuji fresh,
+  repair dan skip dengan paket lokal.
+- Smoke standalone XDG lulus (read-only static, Unicode/spasi, cwd berubah,
+  konfigurasi persisten mode 0600, browser hilang, dua instance dan port
+  conflict). TTS SuperTonic 3 model resmi dari Hugging Face (file ONNX
+  diverifikasi terhadap SHA-256 LFS), endpoint /api/tts menghasilkan PCM WAV
+  mono 44.100 Hz, 104448 frame, backend CPU. Tidak memakai LLM/cloud TTS.
+  Model/runtime tetap di luar commit.
+- Mic/playback perangkat, STT native feature, browser CDP nyata, Windows,
+  ARM64 native dan GUI compositor masih perlu runner/perangkat yang sesuai.
+- Gate workspace Linux: 305 unit lulus (295 core + 9 engine + 1 shell),
+  0 gagal; 4 ignored (2 CDP browser, 2 ORT manual yang sudah diuji terpisah).
+  Frontend gate final lulus. Gate GUI masih dibatasi AF_UNIX sandbox.

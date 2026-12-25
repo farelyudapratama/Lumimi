@@ -61,7 +61,7 @@ def smoke(binary):
         shutil.copytree(REPO / "static", root / "static")
         port = free_port()
         base = f"http://127.0.0.1:{port}"
-        env = dict(os.environ, HOST="127.0.0.1")
+        env = dict(os.environ, LUMIMI_LAYOUT="portable", HOST="127.0.0.1")
         log_path = Path(scratch) / "shell.log"
         with log_path.open("wb") as log:
             # Deliberately use a different cwd, no root/data in the repo.

@@ -35,6 +35,7 @@ pub mod motion_taxonomy;
 pub mod motion_validation;
 pub mod motion_vision;
 pub mod motions;
+mod ort_runtime;
 pub mod paths;
 pub mod pet;
 pub mod rescue;

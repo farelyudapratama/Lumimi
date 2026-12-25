@@ -70,7 +70,7 @@ ter-scan — jangan kembalikan ke `bun test` polos.
 
 ```bash
 bun run setup:core     # WAJIB sekali: unduh Cubism Core ke static/ (dist TIDAK mengunduhnya)
-bun run setup:ort      # disarankan: DLL ONNX Runtime DirectML ke engines/runtime/ (tanpa ini diunduh otomatis saat TTS pertama)
+bun run setup:ort      # disarankan: ONNX Runtime host ke engines/runtime/ (tanpa ini diunduh otomatis saat TTS pertama)
 bun run dist           # bundle frontend + cargo build --release -p lumimi + rakit dist/Lumimi/ + installer
 ```
 
@@ -87,7 +87,9 @@ Jebakan yang harus diingat:
 - **Runtime ONNX Runtime DirectML.** TTS memakai `ort` dengan `load-dynamic`: DLL
   `engines/runtime/onnxruntime.dll` + `onnxruntime_providers_shared.dll` (NuGet
   Microsoft.ML.OnnxRuntime.DirectML 1.22.0) tidak di-commit. `setup:ort` mengunduhnya;
-  core juga mengunduh otomatis saat TTS pertama bila belum ada. `dist` menyalinnya ke
+  Linux x64/ARM64 menggunakan CPU ONNX Runtime .so dari NuGet resmi. Manifest
+  bersama di scripts/ort-runtime.json (hash paket dan file).
+  Core juga mengunduh otomatis saat TTS pertama bila belum ada. `dist` menyalinnya ke
   rilis bila ada. `LUMIMI_TTS_ACCEL=cpu|gpu|auto` dan `LUMIMI_DML_DEVICE=<indeks DXGI>`
   untuk uji; mode `auto` memilih GPU diskrit (DirectML), fallback CPU saat GPU gagal/tak ada.
 - **STT native tidak ikut default.** `dist` memanggil cargo tanpa `--features engine-stt`,

@@ -175,8 +175,14 @@ cargo run -p lumimi
 
 Backend headless dapat memakai `bun run dev` atau
 `cargo test -p live2d-core -p live2d-engine --locked` tanpa WebKitGTK.
-Fallback awal Pet berupa jendela biasa; kursor global, klik-tembus, integrasi
-desktop, runtime suara native Linux dan packaging belum didukung. Lihat
+Fallback awal Pet berupa jendela biasa. Launch instalasi Linux menyimpan
+data di `$XDG_DATA_HOME/lumimi` (default `~/.local/share/lumimi`) dengan
+aset static terpisah. Override absolut `LUMIMI_APP_ROOT` /
+`LUMIMI_STATIC_DIR`, atau `LUMIMI_LAYOUT=portable` untuk data di samping
+binary; dev dari repo tetap memakai layout lama. `bun run setup:ort`
+(memerlukan unzip) menyiapkan ONNX Runtime CPU Linux x64/ARM64; inference
+ARM64 dan perangkat audio tetap perlu uji native. Browser: Chromium,
+Chrome, Edge dari executable; override absolut `LUMIMI_BROWSER_EXECUTABLE`. Lihat
 [rencana Linux](docs/PLAN-LINUX.md) serta
 [status verifikasi](docs/STATUS-LINUX-PORT.md).
 

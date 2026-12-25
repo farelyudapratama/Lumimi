@@ -175,9 +175,15 @@ cargo run -p lumimi
 
 For a headless backend, use `bun run dev` or
 `cargo test -p live2d-core -p live2d-engine --locked` without WebKitGTK.
-The initial Pet fallback is a regular window; global cursor, click-through,
-native desktop integration, Linux speech runtime and packaging are not yet
-supported. See [the Linux roadmap](docs/PLAN-LINUX.md) and
+The initial Pet fallback is a regular window. Linux installed launches save
+user data under `$XDG_DATA_HOME/lumimi` (default `~/.local/share/lumimi`)
+and read static assets separately. Set absolute `LUMIMI_APP_ROOT` /
+`LUMIMI_STATIC_DIR` to override, or `LUMIMI_LAYOUT=portable` to keep
+data alongside the executable; development from the repo keeps its layout.
+Use `bun run setup:ort` (requires unzip) for CPU ONNX Runtime on Linux
+x64/ARM64; actual ARM64 inference and audio devices still need native tests.
+Chromium, Chrome and Edge discovery uses executable paths (optional
+absolute `LUMIMI_BROWSER_EXECUTABLE`). See [the Linux roadmap](docs/PLAN-LINUX.md) and
 [verification status](docs/STATUS-LINUX-PORT.md).
 
 ## Privacy, in short

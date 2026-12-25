@@ -8,7 +8,10 @@
 #[tokio::main]
 async fn main() {
     let port: u16 = std::env::var("PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(8310);
-    let paths = live2d_core::paths::AppPaths::detect();
+    let paths = live2d_core::paths::AppPaths::detect().unwrap_or_else(|e| {
+        eprintln!("[Lumimi] gagal menyiapkan direktori aplikasi: {e}");
+        std::process::exit(1);
+    });
     eprintln!(
         "[live2d-core] server Rust in-process — root={} static={}",
         paths.root.display(),
