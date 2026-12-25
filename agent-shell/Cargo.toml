@@ -26,9 +26,16 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "fs", "ma
 # — menyalin folder langsung di disk, tanpa upload base64 lewat WebView.
 rfd = "0.15"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"
+x11rb = "0.13"
+
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tempfile = "3"
 
 [features]
 default = []

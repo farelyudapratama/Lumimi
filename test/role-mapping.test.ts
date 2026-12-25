@@ -309,10 +309,9 @@ describe("param scaling — skala referensi tidak bocor asumsi model", () => {
     expect(BLIND.write("eyeBallX", 999)).toBe(1);
   });
 
-  // ── J. Sheet nyata di disk: semua tulisan role mendarat di dalam range ──
-  test("sheet nyata: write(role, ±ref) selalu di dalam range & tidak mati", () => {
+  // ── J. Sheet disk: fixture sintetis selalu tersedia pada clone bersih.
+  const checkDiskSheets = (dir: string) => {
     const { readdirSync, existsSync } = require("node:fs") as typeof import("node:fs");
-    const dir = join(__dirname, "..", "data", "sheets");
     let checked = 0;
     if (existsSync(dir)) {
       for (const f of readdirSync(dir).filter((x) => x.endsWith(".json"))) {
@@ -341,8 +340,19 @@ describe("param scaling — skala referensi tidak bocor asumsi model", () => {
         }
       }
     }
-    expect(checked).toBeGreaterThan(0);
+    return checked;
+  };
+
+  test("sheet fixture: write(role, ±ref) selalu di dalam range & tidak mati", () => {
+    expect(checkDiskSheets(join(__dirname, "fixtures", "sheets"))).toBe(2);
   });
+  // Data berlisensi/lokal tidak boleh menjadi syarat CI. Pengembang dapat
+  // mengulang guard yang sama pada sheet nyata secara eksplisit.
+  if (process.env.LUMIMI_TEST_REAL_SHEETS === "1") {
+    test("sheet nyata: write(role, ±ref) selalu di dalam range & tidak mati", () => {
+      expect(checkDiskSheets(join(__dirname, "..", "data", "sheets"))).toBeGreaterThan(0);
+    });
+  }
 
   // ── Konstanta inti tetap bernilai historis ──
   test("REF_HALF=30 & DEGREE_ROLES utuh", () => {

@@ -3,7 +3,7 @@
  * Hit-area = AABB facade + pad; konversi kursor fisik → CSS px.
  */
 import { describe, expect, it } from "bun:test";
-import { aabbContains, expandAABB, physicalToClient } from "../src/client/pet/hit";
+import { aabbContains, expandAABB, physicalToClient, nativeToClient } from "../src/client/pet/hit";
 
 describe("pet hit — AABB & konversi kursor", () => {
   const b = { x: 100, y: 200, width: 300, height: 400 };
@@ -49,5 +49,18 @@ describe("pet hit — AABB & konversi kursor", () => {
     const before = physicalToClient({ x: 150, y: 250 }, { x: 50, y: 50 }, 1);
     const after = physicalToClient({ x: 250, y: 350 }, { x: 150, y: 150 }, 1);
     expect(after).toEqual(before);
+  });
+});
+
+
+describe("X11 client coords", () => {
+  it("mengabaikan offset dekorasi dan monitor negatif pada koordinat lokal", () => {
+    for (const scale of [1, 1.25, 1.5, 2]) {
+      expect(nativeToClient({x: -1920, y: -120, localX: 100 * scale, localY: -20 * scale},
+        {x: 999, y: 999}, scale)).toEqual({x: 100, y: -20});
+    }
+  });
+  it("Windows/root fallback ketika posisi lokal tidak lengkap", () => {
+    expect(nativeToClient({x: -100, y: 50, localX: NaN}, {x: -200, y: 10}, 2)).toEqual({x: 50, y: 20});
   });
 });

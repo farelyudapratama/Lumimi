@@ -1,0 +1,30 @@
+{
+  "roleIds": {
+    "angleX": "r_a",
+    "mouthOpenY": "r_b",
+    "eyeLOpen": "r_c",
+    "breath": "r_d"
+  },
+  "paramRange": {
+    "r_a": {
+      "min": -10,
+      "max": 40,
+      "def": 15
+    },
+    "r_b": {
+      "min": 0,
+      "max": 100,
+      "def": 20
+    },
+    "r_c": {
+      "min": 0,
+      "max": 100,
+      "def": 100
+    },
+    "r_d": {
+      "min": -5,
+      "max": 13,
+      "def": 2
+    }
+  }
+}

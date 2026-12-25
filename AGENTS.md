@@ -49,6 +49,7 @@ dan permission gate di `core/src/agent/`). Jangan tertukar: itu kode produk, buk
 ## Perintah & definisi "selesai"
 
 ```bash
+bun run desktop        # bundle dan jalankan shell native di OS host
 bun run build          # WAJIB sebelum run: static/js/bundle.js di-gitignore
 bun run test           # unit TS di test/ dan guard legacy
 bun run test:unit      # hanya unit test TS
@@ -70,30 +71,38 @@ ter-scan — jangan kembalikan ke `bun test` polos.
 
 ```bash
 bun run setup:core     # WAJIB sekali: unduh Cubism Core ke static/ (dist TIDAK mengunduhnya)
-bun run setup:ort      # disarankan: DLL ONNX Runtime DirectML ke engines/runtime/ (tanpa ini diunduh otomatis saat TTS pertama)
+bun run setup:ort      # disarankan: ONNX Runtime host ke engines/runtime/ (tanpa ini diunduh otomatis saat TTS pertama)
 bun run dist           # bundle frontend + cargo build --release -p lumimi + rakit dist/Lumimi/ + installer
 ```
 
-Hasil: `dist/Lumimi/` (portable: `Lumimi.exe` + `static/` + BACA-SAYA.txt) dan, bila
+Windows: hasil `dist/Lumimi/` (portable: `Lumimi.exe` + `static/` + BACA-SAYA.txt) dan, bila
 Inno Setup 6 terpasang, `dist/Lumimi-Setup.exe` (installer per-user, tanpa admin).
 `bun run build:pet` (`bunx @tauri-apps/cli build`) hanya meng-compile exe-nya saja;
-`bun run dist` yang merakit paket lengkap.
+`bun run dist` yang merakit paket lengkap. Linux host membuat
+`dist/linux-<arch>/Lumimi/` dan tar.gz; `bun run dist:linux:packages` juga
+membuat .deb; `dist:linux:rpm` dan `dist:linux:appimage` opsional, membutuhkan
+rpmbuild/appimagetool lokal. AppImage memakai library sistem (bukan bundle
+universal). Artifact diverifikasi, tidak menimpa folder rilis berisi data user.
+CI native Windows tetap independen; matriks distro/ARM64 dan workflow artefak
+Linux preview dijalankan manual, dengan review lisensi sebelum upload.
 
 Jebakan yang harus diingat:
 
 - **Core diunduh terpisah.** `bun run dist` cuma mem-bundle frontend, tidak memanggil
-  `setup:core`. Kalau `static/js/live2dcubismcore.min.js` belum ada, paket terkirim tanpa
-  Core dan panggung mati di mesin user. Jalankan `setup:core` (atau `bun run build`) dulu.
+  `setup:core`. Packaging menolak Core yang hilang atau tidak kompatibel. Jalankan
+  `setup:core` (atau `bun run build`) dulu.
 - **Runtime ONNX Runtime DirectML.** TTS memakai `ort` dengan `load-dynamic`: DLL
   `engines/runtime/onnxruntime.dll` + `onnxruntime_providers_shared.dll` (NuGet
   Microsoft.ML.OnnxRuntime.DirectML 1.22.0) tidak di-commit. `setup:ort` mengunduhnya;
-  core juga mengunduh otomatis saat TTS pertama bila belum ada. `dist` menyalinnya ke
+  Linux x64/ARM64 menggunakan CPU ONNX Runtime .so dari NuGet resmi. Manifest
+  bersama di scripts/ort-runtime.json (hash paket dan file).
+  Core juga mengunduh otomatis saat TTS pertama bila belum ada. `dist` menyalinnya ke
   rilis bila ada. `LUMIMI_TTS_ACCEL=cpu|gpu|auto` dan `LUMIMI_DML_DEVICE=<indeks DXGI>`
   untuk uji; mode `auto` memilih GPU diskrit (DirectML), fallback CPU saat GPU gagal/tak ada.
 - **STT native tidak ikut default.** `dist` memanggil cargo tanpa `--features engine-stt`,
   jadi rilis dapat TTS SuperTonic tapi bukan STT Whisper native (STT mode `browser` tetap
-  jalan). Untuk mengikutkan STT native, tambah flag itu di `src/dist.ts` (mesin build butuh
-  cmake + LLVM/libclang).
+  jalan). Untuk mengikutkan STT native, gunakan `bun run dist --stt` (mesin build butuh
+  cmake + LLVM/libclang). Flag opsional pada host Windows maupun Linux.
 - **Versi produk selaras di semua manifest.** Saat menaikkan versi, ubah
   `package.json`, `agent-shell/tauri.conf.json`, `Cargo.toml` ketiga crate, dan
   fallback `APP_VERSION` di `installer.iss`. Skrip dist meneruskan versi dari
@@ -103,9 +112,10 @@ Jebakan yang harus diingat:
 - **Trace rilis = tag + changelog.** Angka manifest saja bukan trace. Setiap rilis
   ditandai annotated tag `v<semver>` dan punya entri di [`CHANGELOG.md`](CHANGELOG.md);
   ketiganya (bump versi, entri changelog, tag) dibuat pada commit yang sama.
-- **Per-OS + writable.** Build untuk OS host (Windows-only sekarang). Folder portable harus
-  di lokasi yang bisa ditulis (bukan Program Files) karena `data/` ditulis di samping exe;
-  installer sudah memakai `%LOCALAPPDATA%\Programs\Lumimi` yang writable.
+- **Per-OS + writable.** Build untuk OS host; lihat README untuk dependensi
+  native. Paket Linux masih preview. Folder portable harus bisa ditulis karena
+  `data/` berada di samping executable. Installer Windows memakai
+  `%LOCALAPPDATA%\Programs\Lumimi`; instalasi Linux memakai root data XDG.
 
 ## Aturan inti (ringkasan; detail wajib di dokumen masing-masing)
 
@@ -139,7 +149,8 @@ Jebakan yang harus diingat:
 
 ## Aturan kerja
 
-- **Satu exe satu proses.** Produk = `Lumimi.exe`: Tauri + Rust core (library,
+- **Satu executable satu proses.** Produk = `Lumimi.exe` di Windows atau
+  `Lumimi` di Linux: Tauri + Rust core (library,
   in-process via `ensure_server`) + frontend ter-embed (`frontendDist`). Transport
   internal = IPC per-domain bertahap (aturan di `ARCHITECTURE-TAURI-RUST.md`
   §aturan-migrasi: selubung tipis atas `live2d_core` + helper bernama di

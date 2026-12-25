@@ -385,6 +385,7 @@
       launch.disabled = close.disabled = through.disabled = busy;
       $("#pet-guide").hidden = !running;
       $("#pet-through-guide").hidden = through.hidden;
+      $("#pet-guide").textContent = __t(native ? "pet.hint1" : "pet.hintFallback");
       const message = error || __t(running ? (throughOn ? "pet.throughActive" : "pet.windowOpen") :
         ready ? "pet.notOpen" : "start.petMissing");
       if (status.textContent !== message) status.textContent = message;
@@ -397,7 +398,7 @@
         if (!mounted || id !== revision) return;
         if (running !== !!st.pet?.running || throughOn !== !!st.pet?.clickThrough) error = "";
         running = !!st.pet?.running;
-        native = st.pet?.shell === "tauri";
+        native = st.pet?.clickThroughSupported === true;
         throughOn = running && native && !!st.pet.clickThrough;
         paint();
         return running;

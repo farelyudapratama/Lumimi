@@ -102,21 +102,16 @@ pub fn save_sheet(sheets_dir: &Path, data_dir: &Path, body: &Value) -> (u16, Str
 
 /// Tulis atomik tmp+rename (padanan writeJsonAtomic). Buat folder bila perlu.
 pub fn write_json_atomic(target: &Path, value: &Value) -> std::io::Result<()> {
-    if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    use std::io::Write;
+
+    let dir = target.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
     let text = serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".into());
-    let name = target.file_name().and_then(|s| s.to_str()).unwrap_or("out");
-    let tmp = target.with_file_name(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    ));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, target)?;
+    // Nama unik untuk penulis serentak; NamedTempFile memakai mode 0600 di Unix.
+    let mut file = tempfile::Builder::new().prefix(".lumimi-").tempfile_in(dir)?;
+    file.write_all(text.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(target).map_err(|error| error.error)?;
     Ok(())
 }
 

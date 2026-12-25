@@ -1,0 +1,51 @@
+name: Build Linux preview artifacts
+on:
+  workflow_dispatch:
+    inputs:
+      license_reviewed:
+        description: "I have reviewed the Live2D SDK and dependency redistribution terms for this product"
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  package:
+    if: inputs.license_reviewed
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev unzip binutils xvfb xauth dbus-x11 x11-utils
+      - run: |
+          bun install --frozen-lockfile
+          bun run build
+          bunx tsc --noEmit
+          bun run test
+          cargo test --workspace --locked
+          bun run setup:ort
+          LUMIMI_TEST_ORT_LIBRARY="$PWD/engines/runtime/libonnxruntime.so" cargo test -p live2d-engine --test ort_smoke --locked -- --ignored
+          bun run dist:linux:packages
+          dbus-run-session -- xvfb-run -a python3 scripts/smoke-linux.py --binary dist/linux-${{ matrix.arch }}/Lumimi/Lumimi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumimi-linux-preview-${{ matrix.arch }}
+          path: |
+            dist/linux-${{ matrix.arch }}/*.tar.gz
+            dist/linux-${{ matrix.arch }}/*.deb
+            dist/linux-${{ matrix.arch }}/*.sha256
+          if-no-files-found: error

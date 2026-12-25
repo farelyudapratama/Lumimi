@@ -27,6 +27,7 @@ export function modelGuide(available: number) {
 }
 
 function hardware(info: DesktopInfo) {
+  if (!info.ram) return t("desk.noHardware");
   return t("desk.hardware", {
     total: (info.ram / 2 ** 30).toFixed(1),
     available: (info.available / 2 ** 30).toFixed(1),
@@ -69,7 +70,7 @@ export function localWizard(onSaved: (config: any, id: string) => void) {
     if (!panel.open) return;
     try {
       const info = await desktopInfo();
-      advice.textContent = hardware(info) + " " + t(modelGuide(info.available));
+      advice.textContent = info.ram ? hardware(info) + " " + t(modelGuide(info.available)) : t("desk.noHardware");
     } catch {
       advice.textContent = t("desk.noHardware");
     }
@@ -173,7 +174,11 @@ export function desktopPanel() {
   const panel = element("details");
   const status = element("p");
   status.setAttribute("role", "status");
-  panel.append(element("summary", t("desk.windows")));
+  const summary = element("summary", t("desk.windows"));
+  const explain = element("p", t("desk.explain"));
+  panel.append(summary);
+  let linux = false;
+  let capability = {startup: true, tray: true, shortcuts: true, notifications: true};
   function toggle(key: string) {
     const input = element("input");
     input.type = "checkbox";
@@ -186,16 +191,34 @@ export function desktopPanel() {
     notify = toggle("desk.notify"),
     keys = toggle("desk.keys");
   const apply = (info: DesktopInfo) => {
+    if (info.supported === false) {
+      panel.hidden = true;
+      return;
+    }
+    linux = info.platform === "linux";
+    capability = info.capabilities ?? {startup: true, tray: true, shortcuts: true, notifications: true};
+    summary.textContent = t(linux ? "desk.linux" : "desk.windows");
+    explain.textContent = t(linux ? "desk.linuxExplain" : "desk.explain");
+    if (linux) {
+      startup.parentElement!.firstChild!.textContent = t("desk.linuxStartup");
+      notify.parentElement!.firstChild!.textContent = t("desk.linuxNotify");
+    }
     startup.checked = info.startup;
     tray.checked = info.prefs.tray;
     notify.checked = info.prefs.notifications;
     keys.checked = info.prefs.shortcuts;
-    for (const item of [startup, tray, keys, save]) item.disabled = false;
-    notify.disabled = !tray.checked;
+    for (const [item, available] of [[startup, capability.startup], [tray, capability.tray], [keys, capability.shortcuts], [notify, capability.notifications]] as const) {
+      item.disabled = !available;
+      item.parentElement!.hidden = !available;
+    }
+    save.disabled = false;
+    notify.disabled = !capability.notifications || (!linux && !tray.checked);
   };
   tray.onchange = () => {
-    notify.disabled = !tray.checked;
-    if (!tray.checked) notify.checked = false;
+    if (!linux) {
+      notify.disabled = !capability.notifications || !tray.checked;
+      if (!tray.checked) notify.checked = false;
+    }
   };
   const save = button(t("desk.save"), async () => {
     save.disabled = true;
@@ -212,7 +235,7 @@ export function desktopPanel() {
         String(e) === "shortcuts"
           ? "desk.conflict"
           : String(e) === "startup"
-            ? "desk.startupFail"
+            ? (linux ? "desk.linuxStartupFail" : "desk.startupFail")
             : "daily.failed",
       );
     } finally {
@@ -225,7 +248,7 @@ export function desktopPanel() {
       status.textContent = t("daily.failed");
     });
   panel.append(
-    element("p", t("desk.explain")),
+    explain,
     save,
     button(t("desk.note"), () => perform("capture")),
     button(t("desk.exit"), () => perform("exit")),

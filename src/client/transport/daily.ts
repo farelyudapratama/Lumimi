@@ -56,6 +56,9 @@ function settings<T>(cmd: Request) {
 }
 export type DesktopPrefs = { tray: boolean; shortcuts: boolean; notifications: boolean };
 export type DesktopInfo = {
+  supported?: boolean;
+  platform?: "linux" | "windows";
+  capabilities?: { startup: boolean; tray: boolean; shortcuts: boolean; notifications: boolean };
   prefs: DesktopPrefs;
   startup: boolean;
   ram: number;

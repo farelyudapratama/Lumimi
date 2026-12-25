@@ -408,9 +408,7 @@ mod tests {
     use super::*;
 
     fn tmp() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("l2dtool-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        tempfile::Builder::new().prefix("l2dtool-").tempdir().unwrap().keep()
     }
 
     #[test]

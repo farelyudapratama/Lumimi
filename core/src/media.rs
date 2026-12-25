@@ -31,109 +31,60 @@ fn tts_backend_cell() -> &'static Mutex<Option<live2d_engine::tts::BackendInfo>>
 /// Kunci agar unduhan runtime ONNX Runtime (bila belum ada) tidak dobel.
 static ORT_ENSURE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
-/// ONNX Runtime DirectML 1.22.0 — API version cocok dengan crate `ort`
-/// 2.0.0-rc.10; DLL diambil dari paket NuGet resmi Microsoft.
-const ORT_DML_VERSION: &str = "1.22.0";
-const ORT_DML_URL: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.22.0/microsoft.ml.onnxruntime.directml.1.22.0.nupkg";
-const ORT_RUNTIME_FILES: &[(&str, &str)] = &[
-    ("runtimes/win-x64/native/onnxruntime.dll", "onnxruntime.dll"),
-    (
-        "runtimes/win-x64/native/onnxruntime_providers_shared.dll",
-        "onnxruntime_providers_shared.dll",
-    ),
-];
-
 fn tts_runtime_dir(paths: &AppPaths) -> PathBuf {
     paths.root.join("engines").join("runtime")
 }
 
-fn runtime_file_ok(path: &Path, min_len: u64) -> bool {
-    std::fs::metadata(path)
-        .map(|m| m.is_file() && m.len() >= min_len)
-        .unwrap_or(false)
+// Paket installed dapat menyediakan runtime read-only di samping static/.
+// User runtime tetap menang, dan lazy download hanya ke lokasi writable.
+fn bundled_runtime_dir(paths: &AppPaths) -> Option<PathBuf> {
+    paths.static_dir.parent().map(|p| p.join("engines/runtime")).filter(|p| *p != tts_runtime_dir(paths))
 }
-
-/// Runtime ONNX Runtime (DLL DirectML + providers) sudah ada dan tampak utuh?
+fn runtime_available_dir(paths: &AppPaths, a: &crate::ort_runtime::Artifact) -> Option<PathBuf> {
+    std::iter::once(tts_runtime_dir(paths)).chain(bundled_runtime_dir(paths))
+        .find(|p| crate::ort_runtime::files_present(a, p))
+}
+/// Pemeriksaan ringan untuk polling UI; hash diverifikasi sebelum load.
 pub fn tts_runtime_available(paths: &AppPaths) -> bool {
-    let dir = tts_runtime_dir(paths);
-    runtime_file_ok(&dir.join("onnxruntime.dll"), 1_000_000)
-        && runtime_file_ok(&dir.join("onnxruntime_providers_shared.dll"), 1_000)
+    crate::ort_runtime::artifact().is_some_and(|a| runtime_available_dir(paths, &a).is_some())
 }
 
-/// Ekstrak dua DLL native dari nupkg DirectML ke folder runtime (atomik per file).
-fn extract_ort_runtime(pkg: &Path, dir: &Path) -> Result<(), String> {
-    let file = std::fs::File::open(pkg).map_err(|e| format!("buka paket runtime: {e}"))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("paket runtime tidak valid: {e}"))?;
-    for (entry, name) in ORT_RUNTIME_FILES {
-        let mut z = archive
-            .by_name(entry)
-            .map_err(|e| format!("entri {entry} tidak ada di paket runtime: {e}"))?;
-        let part = dir.join(format!("{name}.part"));
-        let dest = dir.join(name);
-        let mut out = std::fs::File::create(&part)
-            .map_err(|e| format!("buat {}: {e}", part.display()))?;
-        std::io::copy(&mut z, &mut out).map_err(|e| format!("ekstrak {entry}: {e}"))?;
-        drop(out);
-        std::fs::rename(&part, &dest)
-            .map_err(|e| format!("finalisasi {}: {e}", dest.display()))?;
-    }
-    Ok(())
-}
-
-/// Pastikan DLL ONNX Runtime DirectML tersedia; bila belum, unduh dari NuGet
-/// (sekali) lalu ekstrak. Mengembalikan path `onnxruntime.dll`.
 async fn ensure_ort_runtime(paths: &AppPaths) -> Result<PathBuf, String> {
+    use crate::ort_runtime::{artifact, extract, files_verified};
+    let a = artifact().ok_or("ONNX Runtime belum didukung pada OS/arsitektur ini")?;
     let dir = tts_runtime_dir(paths);
-    let dll = dir.join("onnxruntime.dll");
-    if tts_runtime_available(paths) {
-        return Ok(dll);
-    }
+    let library = dir.join(&a.files[0].name);
     let lock = ORT_ENSURE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
     let _guard = lock.lock().await;
-    if tts_runtime_available(paths) {
-        return Ok(dll);
+    if files_verified(&a, &dir) { return Ok(library); }
+    if let Some(p) = bundled_runtime_dir(paths).filter(|p| files_verified(&a, p)) {
+        return Ok(p.join(&a.files[0].name));
     }
     if let Ok(mut g) = downloads_cell().lock() {
-        g.insert(
-            "runtime".into(),
-            DownloadState {
-                status: "running".into(),
-                progress: 0,
-                total: 0,
-                file: "ONNX Runtime DirectML".into(),
-                error: String::new(),
-            },
-        );
+        g.insert("runtime".into(), DownloadState {
+            status: "running".into(), progress: 0, total: 0,
+            file: a.description.clone(), error: String::new(),
+        });
     }
     let result: Result<PathBuf, String> = async {
         let client = http_client(600)?;
-        let pkg = dir.join(format!(".ort-directml-{ORT_DML_VERSION}.nupkg"));
-        let _ = tokio::fs::remove_file(&pkg).await;
-        download_one(&client, ORT_DML_URL, &pkg, "runtime", "ONNX Runtime DirectML").await?;
-        let pkg2 = pkg.clone();
-        let dir2 = dir.clone();
-        tokio::task::spawn_blocking(move || extract_ort_runtime(&pkg2, &dir2))
-            .await
-            .map_err(|e| format!("task ekstrak runtime: {e}"))??;
-        let _ = tokio::fs::remove_file(&pkg).await;
-        if !tts_runtime_available(paths) {
-            return Err("runtime ONNX Runtime tidak lengkap setelah ekstrak".into());
-        }
-        Ok(dll.clone())
-    }
-    .await;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let tmp = tempfile::tempdir_in(&dir).map_err(|e| e.to_string())?;
+        let pkg = tmp.path().join("runtime.zip");
+        download_one(&client, &a.url, &pkg, "runtime", &a.description).await?;
+        let desc = a.description.clone();
+        let dest = dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let _tmp = tmp;
+            extract(&a, &pkg, &dest)
+        }).await.map_err(|e| format!("task ekstrak runtime {desc}: {e}"))??;
+        Ok(library.clone())
+    }.await;
     if let Ok(mut g) = downloads_cell().lock() {
         if let Some(st) = g.get_mut("runtime") {
             match &result {
-                Ok(_) => {
-                    st.status = "done".into();
-                    st.progress = st.total.max(1);
-                }
-                Err(e) => {
-                    st.status = "error".into();
-                    st.error = e.clone();
-                }
+                Ok(_) => { st.status = "done".into(); st.progress = st.total.max(1); }
+                Err(e) => { st.status = "error".into(); st.error = e.clone(); }
             }
         }
     }
@@ -255,10 +206,13 @@ pub fn media_status(paths: &AppPaths, config_path: &Path) -> serde_json::Value {
     let tts_dir = tts_model_dir(paths);
     let tts_ready = supertonic_dir_usable(&tts_dir);
     let runtime_available = tts_runtime_available(paths);
-    let runtime_path = tts_runtime_dir(paths).join("onnxruntime.dll");
+    let artifact = crate::ort_runtime::artifact();
+    let runtime_path = artifact.as_ref().map(|a| runtime_available_dir(paths, a).unwrap_or_else(|| tts_runtime_dir(paths)).join(&a.files[0].name));
     let runtime_json = serde_json::json!({
         "available": runtime_available,
-        "path": runtime_path.to_string_lossy(),
+        "path": runtime_path.map(|p| p.to_string_lossy().into_owned()),
+        "supported": artifact.is_some(),
+        "kind": artifact.map(|a| a.description),
     });
     let accel_json = match tts_backend_cell().lock().ok().and_then(|g| g.clone()) {
         Some(b) => serde_json::json!({

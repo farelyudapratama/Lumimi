@@ -478,7 +478,7 @@ pub fn save_browser(path: &Path, browser: &Value) -> std::io::Result<Value> {
     let mut next = prev.get("browser").and_then(|v| v.as_object()).cloned().unwrap_or_default();
     if let Some(e) = browser.get("engine").and_then(|v| v.as_str()) {
         let k = e.trim().to_lowercase();
-        if matches!(k.as_str(), "auto" | "edge" | "chrome") {
+        if matches!(k.as_str(), "auto" | "edge" | "chrome" | "chromium") {
             next.insert("engine".into(), json!(k));
         }
     }

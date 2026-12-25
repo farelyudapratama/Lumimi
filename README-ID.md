@@ -12,6 +12,8 @@ Lumimi menghidupkan model Live2D jadi teman yang bisa diajak bicara. Kamu ketik 
 dia menjawab dengan suara sambil menggerakkan badan, dan saat kamu
 pergi dia tetap melakukan sesuatu: bergumam sendiri, menyapa saat kamu kembali. Semua jalan di satu aplikasi kecil di mesinmu sendiri.
 
+[Instalasi Windows](#windows) · [Linux preview](#linux-preview) · [Jalankan dari source](#jalankan-dari-source)
+
 ## Apa yang bikin Lumimi berbeda
 
 **Impor model Live2D sendiri.** Pilih folder model Cubism 4 atau 5 yang
@@ -125,8 +127,12 @@ model suara native yang sudah dipasang.
 
 ## Dapatkan Lumimi
 
-Saat ini Lumimi tersedia untuk **Windows**. Cara termudah: bangun folder portable sendiri
-sekali, lalu pakai atau bagikan hasilnya.
+### Windows
+
+Jalankan `Lumimi-Setup.exe` untuk instalasi per pengguna, atau ekstrak
+paket portable Windows lalu buka `Lumimi.exe`. Untuk membangun paket
+sendiri, gunakan Windows dengan Rust (MSVC), Visual Studio C++ Build Tools
+dan Bun.
 
 ```bash
 bun install
@@ -143,10 +149,24 @@ executable. Build paket menyertakan dukungan SuperTonic: TTS memakai akselerasi
 GPU (DirectML) otomatis di Windows bila GPU mampu dan fallback ke CPU bila
 tidak; runtime GPU diunduh otomatis saat TTS pertama bila tidak dibundel.
 Whisper native memerlukan fitur Cargo `engine-stt` dan unduhan model terpisah.
+Jika `dist/Lumimi/` sudah berisi profilmu, gunakan checkout terpisah untuk
+merakit paket baru. Packaging menolak menimpa output yang berisi data pengguna.
+
+### Linux preview
+
+Pilih paket sesuai distro dan CPU (`x86_64` atau `aarch64`). Di Debian/Ubuntu,
+pasang `.deb` yang sesuai dengan `sudo apt install ./<nama-berkas>.deb`,
+lalu buka **Lumimi** dari menu aplikasi. Untuk `.tar.gz`, ekstrak ke lokasi
+yang bisa ditulis lalu jalankan `./Lumimi` dari dalam folder `Lumimi/`.
+Paket portable memerlukan GTK3 dan WebKitGTK 4.1 dari distro yang dipakai.
+Aplikasi yang sudah dipaketkan tidak memerlukan Rust atau Bun di kedua OS.
 
 ## Jalankan dari source
 
 Butuh [Bun](https://bun.sh) dan Rust toolchain.
+Untuk aplikasi native di Windows, jalankan `bun install --frozen-lockfile`
+lalu `bun run desktop`. Di Linux, pasang dependensi sistem di bawah sebelum
+menjalankan perintah yang sama.
 
 ```bash
 bun install
@@ -156,6 +176,68 @@ bun run dev            # buka http://127.0.0.1:8310 di browser
 
 Build pertama mengunduh Cubism Core resmi dari CDN Live2D (kode proprietary mereka, diatur
 lisensinya sendiri, tidak ikut di-commit).
+
+### Build dari source Linux (eksperimental)
+
+Dukungan Linux dikembangkan di workspace Rust yang sama. Shell native memakai
+WebKitGTK 4.1; developer Windows tidak perlu memasang toolchain/library Linux.
+Paket Linux masih preview, bukan rilis stabil.
+
+Pada Ubuntu/Debian yang menyediakan WebKitGTK 4.1:
+
+```bash
+sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev \
+  libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev
+bun install --frozen-lockfile
+bun run desktop
+```
+
+Backend headless dapat memakai `bun run dev` atau
+`cargo test -p live2d-core -p live2d-engine --locked` tanpa WebKitGTK.
+Pet memakai sensor pointer native pada sesi asli X11 dan jendela biasa
+pada Wayland. Overlay X11 berkompositor masih eksperimental, opt-in via
+`LUMIMI_X11_OVERLAY=1`; klik-tembus membutuhkan sensor aktif. Launch instalasi Linux menyimpan
+data di `$XDG_DATA_HOME/lumimi` (default `~/.local/share/lumimi`) dengan
+aset static terpisah. Override absolut `LUMIMI_APP_ROOT` /
+`LUMIMI_STATIC_DIR`, atau `LUMIMI_LAYOUT=portable` untuk data di samping
+binary; dev dari repo tetap memakai layout lama. `bun run setup:ort`
+(memerlukan unzip) menyiapkan ONNX Runtime CPU Linux x64/ARM64; inference
+ARM64 dan perangkat audio tetap perlu uji native. Browser: Chromium,
+Chrome, Edge dari executable; override absolut `LUMIMI_BROWSER_EXECUTABLE`. Lihat
+[rencana Linux](docs/PLAN-LINUX.md) serta
+[status verifikasi](docs/STATUS-LINUX-PORT.md).
+
+**Paket Linux (native host, format dipilih secara opsional):**
+
+```bash
+bun run setup:core
+bun run setup:ort           # opsional, ikutkan runtime + notice
+bun run dist                # dist/linux-<arch>/Lumimi dan tar.gz + checksum
+bun run dist:linux:packages # sekaligus .deb (butuh dpkg-deb + readelf)
+bun run dist --stt          # optional native Whisper (cmake + LLVM/libclang)
+bun run dist:linux:rpm      # sekaligus .rpm gaya Fedora (rpmbuild)
+bun run dist:linux:appimage # sekaligus AppImage (appimagetool lokal)
+```
+
+Folder portable harus writable; instalasi paket menyimpan data di root XDG.
+Paket .deb memasang launcher dan resource sistem, bukan data pengguna.
+Minimum glibc diambil dari binary aktual; build dari distro tertua yang
+ingin didukung. Build distro baru tidak dijamin berjalan pada distro lama.
+Sebelum membagikan paket, cek persyaratan lisensi SDK Live2D. Autostart
+opt-in, notifikasi best-effort lewat notify-send (libnotify-bin) dengan
+D-Bus sesi desktop. Tray dan global shortcuts belum diaktifkan di Linux.
+RPM menargetkan distro gaya Fedora. AppImage adalah paket relocatable yang
+tetap memakai GTK3, WebKitGTK 4.1 dan library runtime sistem yang kompatibel,
+bukan binary universal. Gunakan APPIMAGETOOL (dan APPIMAGE_RUNTIME_FILE
+opsional) dari tool/runtime resmi lokal yang sudah diverifikasi. Tidak ada
+format yang otomatis dipasang atau dipublikasikan. Nonaktifkan autostart
+sebelum memindahkan AppImage. Build menolak output yang isinya berubah dan
+membackup output lama yang belum memiliki manifest.
+Debian 13 x86-64 diuji lokal; Ubuntu, ARM64, Fedora dan Arch memiliki job
+matriks CI preview khusus, belum disertifikasi. Workflow artefak manual
+memerlukan review lisensi redistribusi; terpisah dari Windows.
+musl/Alpine, 32-bit dan CUDA Linux belum didukung.
+
 
 ## Privasi, garis besarnya
 

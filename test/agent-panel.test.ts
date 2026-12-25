@@ -832,13 +832,21 @@ function makeTestActor() {
 }
 
 const waitMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Timer bertingkat (grasi lalu fallback) bisa tertunda saat CI sedang
+// melakukan compile. Tunggu kondisi positif dengan deadline, bukan asumsi
+// scheduler selalu menyelesaikan dua timer dalam 30ms.
+async function waitUntil(predicate: () => boolean, timeout = 1000) {
+  const deadline = performance.now() + timeout;
+  while (!predicate() && performance.now() < deadline) await waitMs(5);
+  expect(predicate()).toBe(true);
+}
 
 /** Prasyarat alur respons (#1): tugas harus terklasifikasi dulu. ack bicara
  *  (quip kosong → template as.ack.*), lalu penanda dibersihkan supaya tes
  *  hanya mengukur event yang sedang diuji. */
-async function startKnownTask(actor: ReturnType<typeof makeActor>, tick: (ms: number) => void, type = "coding"): Promise<void> {
+async function startKnownTask(actor: ReturnType<typeof makeActor>, calls: {spoke: string[]}, tick: (ms: number) => void, type = "coding"): Promise<void> {
   actor.onActivity({ type: "task_classified", label: type });
-  await waitMs(25); // ack fallback bicara
+  await waitUntil(() => calls.spoke.length > 0); // ack fallback bicara
   tick(16000);      // lepas cooldown quip progres
 }
 
@@ -860,12 +868,12 @@ describe("actor — mapping per-event", () => {
     actor.onActivity({ type: "task_classified", label: "search" });
     expect(calls.acks).toEqual(["search"]);
     expect(calls.inputs).toEqual(["cari file konfigurasi di project"]);
-    await waitMs(25); // quip kosong → template ack per tipe
+    await waitUntil(() => calls.spoke.length === 1); // quip kosong → template ack per tipe
     expect(calls.spoke).toEqual(["as.ack.search"]);
     // Tipe tak dikenal → general (jangan pernah membicarakannya mentah).
     calls.spoke.length = 0;
     actor.onActivity({ type: "task_classified", label: "aneh-tipe" });
-    await waitMs(25);
+    await waitUntil(() => calls.spoke.length === 1);
     expect(calls.spoke).toEqual(["as.ack.general"]);
   });
 
@@ -874,18 +882,18 @@ describe("actor — mapping per-event", () => {
     actor.onActivity({ type: "task_classified", label: "coding" });
     await waitMs(25);
     actor.onActivity({ type: "tool_call_start", label: "read_file x" });
-    await waitMs(35); // grasi + fallback tool
+    await waitUntil(() => calls.quips.length === 2); // grasi + fallback tool
     expect(calls.quips.length).toBe(2); // ack + quip tool tanpa menunggu 15 dtk
   });
 
   it("verification gagal → kesal + quip LLM; lolos → senang tanpa komentar", async () => {
     const { actor, calls, tick } = makeTestActor();
-    await startKnownTask(actor, tick);
+    await startKnownTask(actor, calls, tick);
     calls.spoke.length = 0;
     actor.onActivity({ type: "verification_result", label: "gagal: build error" });
     expect(calls.emotion).toContain("kesal");
     expect(calls.spoke.length).toBe(0); // LLM dulu — belum ada yang bicara
-    await waitMs(30); // quip kosong → timer fallback menggugat template
+    await waitUntil(() => calls.spoke.length === 1); // quip kosong → fallback
     expect(calls.spoke).toEqual(["as.actor.error"]);
     tick(3000);
     calls.spoke.length = 0;
@@ -917,25 +925,25 @@ describe("actor — mapping per-event", () => {
 
   it("label event asli dikirim ke prompt quip — komentar spesifik, bukan generik", async () => {
     const { actor, calls, tick } = makeTestActor();
-    await startKnownTask(actor, tick);
+    await startKnownTask(actor, calls, tick);
     actor.onActivity({ type: "tool_call_start", label: "read_file package.json {}" });
-    await waitMs(15); // quip baru diminta setelah masa grasi
+    await waitUntil(() => calls.quips.length === 2); // setelah grasi
     expect(calls.quips[1]).toContain("read_file package.json");
   });
 
   it("plan_revised → gaze think + quip revised (fallback saat gagal)", async () => {
     const { actor, calls, tick } = makeTestActor();
-    await startKnownTask(actor, tick);
+    await startKnownTask(actor, calls, tick);
     calls.spoke.length = 0;
     actor.onActivity({ type: "plan_revised", label: "tambah item" });
     expect(calls.gaze).toContain("think");
     expect(calls.spoke.length).toBe(0);
-    await waitMs(30);
+    await waitUntil(() => calls.spoke.length === 1);
     expect(calls.spoke).toEqual(["as.actor.revised"]);
     tick(16000); // lepas cooldown quip
     calls.spoke.length = 0;
     actor.onActivity({ type: "plan_revised", label: "ubah arah" });
-    await waitMs(15);
+    await waitUntil(() => calls.quips.length === 3);
     expect(calls.quips.length).toBe(3); // ack + 2 quip revised
   });
 
@@ -953,11 +961,11 @@ describe("actor — mapping per-event", () => {
 
   it("subagent_completed → reaksi ringan; spawned → quip (fallback saat gagal)", async () => {
     const { actor, calls, tick } = makeTestActor();
-    await startKnownTask(actor, tick);
+    await startKnownTask(actor, calls, tick);
     calls.spoke.length = 0;
     actor.onActivity({ type: "subagent_spawned", label: "sub1: riset" });
     expect(calls.spoke.length).toBe(0);
-    await waitMs(30);
+    await waitUntil(() => calls.spoke.length === 1);
     expect(calls.spoke).toEqual(["as.actor.tool"]);
     tick(3000);
     actor.onActivity({ type: "subagent_completed", label: "sub1: 3 file" });
@@ -978,10 +986,10 @@ describe("actor — mapping per-event", () => {
 
   it("cooldown quip 15 dtk: dalam cooldown → DIAM (tanpa template, tanpa quip)", async () => {
     const { actor, calls, tick } = makeTestActor();
-    await startKnownTask(actor, tick);
+    await startKnownTask(actor, calls, tick);
     calls.spoke.length = 0;
     actor.onActivity({ type: "tool_call_start", label: "tugas" });
-    await waitMs(35); // grasi → quip tool diminta (kosong) → template bicara
+    await waitUntil(() => calls.spoke.length === 1); // grasi + fallback
     expect(calls.quips.length).toBe(2); // ack + quip tool
     expect(calls.spoke.length).toBe(1);
     calls.spoke.length = 0;
@@ -991,7 +999,7 @@ describe("actor — mapping per-event", () => {
     expect(calls.spoke.length).toBe(0); // dan BUKAN template juga
     tick(16000); // lepas cooldown
     actor.onActivity({ type: "tool_call_start", label: "read_file {}" });
-    await waitMs(15);
+    await waitUntil(() => calls.quips.length === 3);
     expect(calls.quips.length).toBe(3);
   });
 
@@ -1029,22 +1037,22 @@ describe("actor — mapping per-event", () => {
 
   it("fallback template berotasi (dasar → .v2 → .v3 → dasar) — tak ada kalimat identik beruntun", async () => {
     const { actor, calls, tick } = makeTestActor();
-    await startKnownTask(actor, tick);
+    await startKnownTask(actor, calls, tick);
     calls.spoke.length = 0;
     actor.onActivity({ type: "plan_revised", label: "gagal" });
-    await waitMs(30);
+    await waitUntil(() => calls.spoke.length === 1);
     expect(calls.spoke).toEqual(["as.actor.revised"]);
     tick(16000); // lepas cooldown quip
     actor.onActivity({ type: "plan_revised", label: "gagal lagi" });
-    await waitMs(30);
+    await waitUntil(() => calls.spoke.length === 2);
     expect(calls.spoke).toEqual(["as.actor.revised", "as.actor.revised.v2"]);
     tick(16000);
     actor.onActivity({ type: "plan_revised", label: "gagal terus" });
-    await waitMs(30);
+    await waitUntil(() => calls.spoke.length === 3);
     expect(calls.spoke).toEqual(["as.actor.revised", "as.actor.revised.v2", "as.actor.revised.v3"]);
     tick(16000);
     actor.onActivity({ type: "plan_revised", label: "gagal melulu" });
-    await waitMs(30);
+    await waitUntil(() => calls.spoke.length === 4);
     expect(calls.spoke[3]).toBe("as.actor.revised"); // siklus kembali ke dasar
   });
 });

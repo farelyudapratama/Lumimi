@@ -29,6 +29,8 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "fs", "time", "process", "sync"] }
 base64 = "0.22"
+tempfile = "3"
+sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

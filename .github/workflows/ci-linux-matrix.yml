@@ -1,0 +1,107 @@
+name: Linux compatibility matrix (preview)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev xvfb xauth x11-utils xcompmgr dbus-x11 weston desktop-file-utils unzip binutils
+      - run: |
+          bun install --frozen-lockfile
+          bun run build
+          bunx tsc --noEmit
+          bun run test
+          cargo test --workspace --locked
+          cargo build --workspace --locked
+          python3 scripts/smoke-core.py --binary target/debug/live2d-core
+      - run: |
+          bun run setup:ort
+          LUMIMI_TEST_ORT_LIBRARY="$PWD/engines/runtime/libonnxruntime.so" cargo test -p live2d-engine --test ort_smoke --locked -- --ignored
+          umask 077; bun scripts/smoke-packaging.ts target/debug/Lumimi
+      - name: X11 non-composited fallback
+        run: dbus-run-session -- xvfb-run -a python3 scripts/smoke-linux.py --binary target/debug/Lumimi
+      - name: X11 composited preview
+        run: |
+          dbus-run-session -- xvfb-run -a sh -ec '
+            xcompmgr &
+            compositor=$!
+            trap "kill $compositor 2>/dev/null || true" EXIT
+            sleep 2
+            python3 scripts/smoke-linux.py --binary target/debug/Lumimi --expect-overlay
+          '
+      - name: Nested Wayland (not GNOME/KDE)
+        run: dbus-run-session -- python3 scripts/smoke-wayland.py --binary target/debug/Lumimi
+  rolling-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: fedora
+            image: fedora:44
+          - distro: arch
+            image: archlinux:base-devel
+          - distro: debian
+            image: debian:13
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 50
+    steps:
+      - name: Native distro prerequisites
+        shell: bash
+        run: |
+          case "${{ matrix.distro }}" in
+            fedora)
+              dnf install -y gcc gcc-c++ make pkgconf-pkg-config webkit2gtk4.1-devel gtk3-devel librsvg2-devel openssl-devel dbus-devel git curl file unzip tar gzip python3 rpm-build cpio binutils
+              ;;
+            arch)
+              pacman -Syu --noconfirm --needed base-devel git curl file webkit2gtk-4.1 gtk3 openssl librsvg dbus unzip tar gzip python binutils
+              ;;
+            debian)
+              apt-get update
+              apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev git curl ca-certificates file unzip tar gzip python3 binutils desktop-file-utils
+              ;;
+          esac
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - name: Compile and offline tests (not GUI; container may be root)
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          bunx tsc --noEmit
+          bun run test
+          cargo test --workspace --locked
+          cargo build --workspace --locked
+          python3 scripts/smoke-core.py --binary target/debug/live2d-core
+      - name: Fedora RPM preview
+        if: matrix.distro == 'fedora'
+        run: |
+          bun run setup:ort
+          umask 077; bun scripts/smoke-packaging.ts target/debug/Lumimi --rpm
+      - name: Debian package preview
+        if: matrix.distro == 'debian'
+        run: umask 077; bun scripts/smoke-packaging.ts target/debug/Lumimi
+  stt-optional:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y cmake clang libclang-dev
+      - run: cargo test -p live2d-engine --features stt --locked
+      - run: cargo test -p live2d-core --features engine-stt --locked

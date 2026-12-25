@@ -1,11 +1,11 @@
 /** Tipe wire browser yang dipakai server CDP dan client. */
-export type BrowserEnginePref = "auto" | "edge" | "chrome";
+export type BrowserEnginePref = "auto" | "edge" | "chrome" | "chromium";
 
 export type BrowserState = {
   available: boolean;
   running: boolean;
   connected: boolean;
-  engine: "edge" | "chrome" | null;
+  engine: "edge" | "chrome" | "chromium" | null;
   enginePref: BrowserEnginePref;
   /** Kind captcha terdeteksi di halaman aktif (advisory; null/absen = tidak ada). */
   captcha?: string | null;

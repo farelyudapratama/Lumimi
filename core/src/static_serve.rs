@@ -46,14 +46,30 @@ fn normalize_lexical(p: &Path) -> Option<PathBuf> {
 
 /// Gabung `rel` di bawah `base` dan pastikan hasilnya tetap di dalam `base`.
 /// Kedua sisi dinormalisasi lexical supaya "./static" vs "static/…" konsisten.
-fn resolve_under(base: &Path, rel: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_under(base: &Path, rel: &str) -> Option<PathBuf> {
     let out = normalize_lexical(&base.join(rel))?;
     let base_norm = normalize_lexical(base)?;
-    if out == base_norm || out.starts_with(&base_norm) {
-        Some(out)
-    } else {
-        None
+    if out != base_norm && !out.starts_with(&base_norm) {
+        return None;
     }
+    // Linux (juga junction Windows): lexical prefix tidak membatasi symlink.
+    // Sajikan path kanonik yang sudah divalidasi, bukan tautan ke luar akar.
+    match std::fs::canonicalize(&out) {
+        Ok(actual) => {
+            let root = std::fs::canonicalize(base).ok()?;
+            actual.starts_with(&root).then_some(actual)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(out),
+        Err(_) => None,
+    }
+}
+
+/// Cegah alias symlink terhadap file config pada akar data.
+fn sensitive_target(paths: &AppPaths, file: &Path) -> bool {
+    SENSITIVE.iter().any(|name| {
+        std::fs::canonicalize(paths.data_dir.join(name))
+            .is_ok_and(|secret| secret == file)
+    })
 }
 
 /// Resolusi path request statis. `req_path` = pathname URL (mis. "/js/app.js").
@@ -71,13 +87,15 @@ pub fn safe_join(paths: &AppPaths, req_path: &str) -> Resolved {
     let low = rel.replace('\\', "/");
     if low.starts_with("model/") {
         return match resolve_under(&paths.data_dir, &rel) {
-            Some(f) => file_or_missing(f),
+            Some(f) if !sensitive_target(paths, &f) => file_or_missing(f),
+            Some(_) => Resolved::Forbidden,
             None => Resolved::Forbidden,
         };
     }
 
     // config.json / .bak sensitif.
-    if SENSITIVE.contains(&low.as_str()) {
+    let raw_name = low.split(':').next().unwrap_or("").trim_end_matches(['.', ' ']);
+    if SENSITIVE.iter().any(|name| name.eq_ignore_ascii_case(raw_name)) {
         return Resolved::Forbidden;
     }
 
@@ -86,13 +104,15 @@ pub fn safe_join(paths: &AppPaths, req_path: &str) -> Resolved {
         None => return Resolved::Forbidden,
     };
     if is_file(&full) {
-        return Resolved::File(full);
+        return if sensitive_target(paths, &full) { Resolved::Forbidden } else { Resolved::File(full) };
     }
     // DATA fallback untuk path polos yang tak ada di STATIC.
-    if let Some(alt) = resolve_under(&paths.data_dir, &rel) {
-        if is_file(&alt) {
-            return Resolved::File(alt);
+    match resolve_under(&paths.data_dir, &rel) {
+        Some(alt) if is_file(&alt) => {
+            return if sensitive_target(paths, &alt) { Resolved::Forbidden } else { Resolved::File(alt) };
         }
+        None => return Resolved::Forbidden,
+        _ => {}
     }
     // ada resolve tapi file tak ada → NotFound (boleh SPA fallback).
     if full.exists() {
@@ -196,6 +216,34 @@ mod tests {
     fn tolak_config_sensitif() {
         assert_eq!(safe_join(&paths(), "/config.json"), Resolved::Forbidden);
         assert_eq!(safe_join(&paths(), "config.json.bak"), Resolved::Forbidden);
+        assert_eq!(safe_join(&paths(), "/CONFIG.JSON"), Resolved::Forbidden);
+        assert_eq!(safe_join(&paths(), "/config.json."), Resolved::Forbidden);
+        assert_eq!(safe_join(&paths(), "/config.json::$DATA"), Resolved::Forbidden);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_keluar_dan_alias_config_ditolak() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!(
+            "lumimi-static-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let p = AppPaths::from_root(&root);
+        std::fs::create_dir_all(&p.static_dir).unwrap();
+        std::fs::create_dir_all(&p.model_dir).unwrap();
+        std::fs::write(root.join("outside.txt"), "fixture outside").unwrap();
+        std::fs::write(p.data_dir.join("config.json"), "fixture secret").unwrap();
+        std::fs::write(p.static_dir.join("normal.js"), "fixture normal").unwrap();
+        symlink(root.join("outside.txt"), p.static_dir.join("escape.txt")).unwrap();
+        symlink(p.data_dir.join("config.json"), p.data_dir.join("alias.json")).unwrap();
+        symlink(p.data_dir.join("config.json"), p.model_dir.join("alias.txt")).unwrap();
+        symlink(p.static_dir.join("normal.js"), p.static_dir.join("in-root.js")).unwrap();
+        assert_eq!(safe_join(&p, "/escape.txt"), Resolved::Forbidden);
+        assert_eq!(safe_join(&p, "/alias.json"), Resolved::Forbidden);
+        assert_eq!(safe_join(&p, "/model/alias.txt"), Resolved::Forbidden);
+        assert!(matches!(safe_join(&p, "/in-root.js"), Resolved::File(_)));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

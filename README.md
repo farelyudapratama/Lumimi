@@ -13,6 +13,8 @@ she answers out loud while moving her body, and when you walk away she keeps
 doing things: mumbling to herself, greeting you when you're back. Everything
 runs in one small app on your own machine.
 
+[Windows setup](#windows) · [Linux preview](#linux-preview) · [Run from source](#run-from-source)
+
 ## What makes Lumimi different
 
 **Import your own Live2D model.** Choose a Cubism 4 or 5 model folder
@@ -124,8 +126,11 @@ restore any native speech models you installed.
 
 ## Get Lumimi
 
-Lumimi is currently available for **Windows**. The easiest way: build the
-portable folder yourself once, then use or share the result.
+### Windows
+
+Run `Lumimi-Setup.exe` for a per-user install, or extract the Windows
+portable package and open `Lumimi.exe`. To build the package yourself, use
+Windows with Rust (MSVC), Visual Studio C++ Build Tools and Bun.
 
 ```bash
 bun install
@@ -143,10 +148,24 @@ acceleration (DirectML) automatically on Windows when a capable GPU is present
 and falls back to CPU otherwise; the GPU runtime is downloaded automatically on
 first TTS use if it is not bundled. Native Whisper requires the `engine-stt`
 Cargo feature and a separate model download.
+If `dist/Lumimi/` already contains your profile, use a separate checkout to
+rebuild the package. Packaging refuses to replace output containing user data.
+
+### Linux preview
+
+Choose a package for your distribution and CPU (`x86_64` or `aarch64`). On
+Debian/Ubuntu, install the matching `.deb` with `sudo apt install ./<filename>.deb`
+and open **Lumimi** from the application menu. For the `.tar.gz`, extract it
+into a writable folder and run `./Lumimi` from the extracted `Lumimi/` folder.
+Portable users need GTK3 and WebKitGTK 4.1 available on their distribution.
+Neither platform's packaged app needs Rust or Bun to run.
 
 ## Run from source
 
 Requires [Bun](https://bun.sh) and the Rust toolchain.
+For the native app on Windows, run `bun install --frozen-lockfile` followed by
+`bun run desktop`. For Linux, install the system dependencies listed below first
+and use the same commands.
 
 ```bash
 bun install
@@ -156,6 +175,70 @@ bun run dev            # open http://127.0.0.1:8310 in a browser
 
 The first build downloads the official Cubism Core from the Live2D CDN (their
 proprietary code, under its own license, never committed).
+
+### Experimental Linux source build
+
+Linux support is being developed on the same Rust workspace. The native shell
+builds against WebKitGTK 4.1; Windows development does not require Linux
+toolchains or libraries. Linux packages are previews, not stable releases.
+
+On Ubuntu/Debian with WebKitGTK 4.1:
+
+```bash
+sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev \
+  libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libdbus-1-dev
+bun install --frozen-lockfile
+bun run desktop
+```
+
+For a headless backend, use `bun run dev` or
+`cargo test -p live2d-core -p live2d-engine --locked` without WebKitGTK.
+Pet uses native pointer sensing on a genuine X11 session and a normal window
+on Wayland. The experimental composited X11 overlay is opt-in via
+`LUMIMI_X11_OVERLAY=1`; click-through requires a live sensor. Linux installed launches save
+user data under `$XDG_DATA_HOME/lumimi` (default `~/.local/share/lumimi`)
+and read static assets separately. Set absolute `LUMIMI_APP_ROOT` /
+`LUMIMI_STATIC_DIR` to override, or `LUMIMI_LAYOUT=portable` to keep
+data alongside the executable; development from the repo keeps its layout.
+Use `bun run setup:ort` (requires unzip) for CPU ONNX Runtime on Linux
+x64/ARM64; actual ARM64 inference and audio devices still need native tests.
+Chromium, Chrome and Edge discovery uses executable paths (optional
+absolute `LUMIMI_BROWSER_EXECUTABLE`). See [the Linux roadmap](docs/PLAN-LINUX.md) and
+[verification status](docs/STATUS-LINUX-PORT.md).
+
+**Linux packaging (host-native, opt-in by format):**
+
+```bash
+bun run setup:core
+bun run setup:ort           # optional, package runtime + notices
+bun run dist                # dist/linux-<arch>/Lumimi and tar.gz + checksum
+bun run dist:linux:packages # additionally build .deb (dpkg-deb + readelf)
+bun run dist --stt          # optional native Whisper (cmake + LLVM/libclang)
+bun run dist:linux:rpm      # additionally build Fedora-style .rpm (rpmbuild)
+bun run dist:linux:appimage # additionally build AppImage (local appimagetool)
+```
+
+The portable folder must be writable; installed packages keep data in the
+XDG root. The .deb installs the application launcher and system resources,
+not user data. It records the binary's minimum glibc version. RPM targets Fedora-style
+packages. AppImage is a thin, relocatable bundle: the host still needs compatible
+GTK3, WebKitGTK 4.1 and other runtime libraries; it is not a universal static
+binary. Set APPIMAGETOOL to a verified local executable (and optionally
+APPIMAGE_RUNTIME_FILE to a verified matching runtime for offline assembly).
+No format is automatically installed or published. Disable AppImage autostart
+before moving the image. Rebuilding refuses modified manifest-backed output
+and retains a backup of legacy output without a manifest. Build on the
+oldest target distribution you intend to support. A package built on a newer
+distribution is not guaranteed to run on older ones. Before distributing,
+check Live2D SDK licensing requirements. Autostart is opt-in; notification
+delivery is best-effort via notify-send (libnotify-bin) and a session D-Bus
+service. Tray and global shortcuts are disabled on Linux until validated.
+Linux x86-64 is locally tested in Debian 13; ARM64, Ubuntu 22.04/24.04,
+Fedora and Arch have dedicated preview CI jobs, not certified support yet.
+Manual matrix and artifact workflows are independent of Windows; the artifact
+workflow requires an explicit redistribution-license review. musl/Alpine,
+32-bit and Linux CUDA are not supported by this preview.
+
 
 ## Privacy, in short
 

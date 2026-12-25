@@ -22,6 +22,7 @@ use policy::{inspect_browser_url, OriginGrants, UrlDecision};
 use snapshot::{format_inspect, normalize_ax_tree, RefErr, SnapshotStore};
 
 // ── Discovery (Windows Edge/Chrome) ─────────────────────────────────────────
+#[cfg(windows)]
 fn edge_candidates() -> Vec<String> {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let mut c = Vec::new();
@@ -33,6 +34,7 @@ fn edge_candidates() -> Vec<String> {
     c
 }
 
+#[cfg(windows)]
 fn chrome_candidates() -> Vec<String> {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let mut c = Vec::new();
@@ -47,6 +49,7 @@ fn chrome_candidates() -> Vec<String> {
 /// Deteksi browser default Windows (ProgId di registry, dibaca via reg.exe —
 /// tanpa dep baru). Some("chrome"/"edge") bila default-nya Chromium yang bisa
 /// dikendalikan CDP; None bila lain (Firefox/dst) atau reg gagal (non-Windows).
+#[cfg(windows)]
 fn windows_default_chromium() -> Option<&'static str> {
     let out = std::process::Command::new("reg")
         .args(["query", r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "/v", "Progid"])
@@ -65,6 +68,7 @@ fn windows_default_chromium() -> Option<&'static str> {
 /// Kandidat exe sesuai pref ("auto"|"edge"|"chrome"). "auto" menaruh browser
 /// default Windows di depan bila Edge/Chrome, selain itu urutan lama
 /// Edge → Chrome (Edge praktis selalu ada di Windows).
+#[cfg(windows)]
 fn chromium_candidates(pref: &str) -> Vec<String> {
     let (edge, chrome) = (edge_candidates(), chrome_candidates());
     match pref {
@@ -83,8 +87,52 @@ fn chromium_candidates(pref: &str) -> Vec<String> {
     }
 }
 
+#[cfg(not(windows))]
+fn chromium_candidates(pref: &str) -> Vec<String> {
+    let names: &[&str] = match pref {
+        "edge" => &["microsoft-edge-stable", "microsoft-edge"],
+        "chrome" => &["google-chrome-stable", "google-chrome"],
+        "chromium" => &["chromium", "chromium-browser"],
+        _ => &["chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "microsoft-edge-stable", "microsoft-edge"],
+    };
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+#[cfg(unix)]
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.is_absolute() && path.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+}
+
+#[cfg(unix)]
+fn resolve_unix(pref: &str, override_path: Option<PathBuf>, dirs: &[PathBuf]) -> Option<String> {
+    // Override eksplisit tidak pernah dieksekusi sebagai command shell; tolak
+    // Firefox dan nama engine yang tidak dikenal. Override salah tidak fallback
+    // diam-diam ke browser lain.
+    if let Some(p) = override_path {
+        let value = p.to_str()?.to_string();
+        let kind = engine_of(&Some(value.clone()))?;
+        return (executable(&p) && (pref == "auto" || pref == kind)).then_some(value);
+    }
+    chromium_candidates(pref).iter()
+        .flat_map(|n| dirs.iter().filter(|d| d.is_absolute()).map(move |d| d.join(n)))
+        .find(|p| executable(p)).and_then(|p| p.into_os_string().into_string().ok())
+}
+
 pub fn find_chromium(pref: &str) -> Option<String> {
-    chromium_candidates(pref).into_iter().find(|f| Path::new(f).exists())
+    #[cfg(windows)]
+    {
+        if pref == "chromium" { return None; }
+        chromium_candidates(pref).into_iter().find(|f| Path::new(f).is_file())
+    }
+    #[cfg(unix)]
+    {
+        let dirs = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default();
+        let dirs = dirs.into_iter().chain(["/usr/bin", "/usr/local/bin", "/opt/google/chrome", "/opt/microsoft/msedge", "/snap/bin"].into_iter().map(PathBuf::from)).collect::<Vec<_>>();
+        resolve_unix(pref, std::env::var_os("LUMIMI_BROWSER_EXECUTABLE").map(PathBuf::from), &dirs)
+    }
+    #[cfg(not(any(windows, unix)))]
+    None
 }
 
 fn config_path(root: &Path) -> PathBuf {
@@ -101,7 +149,7 @@ fn engine_pref_from_config(root: &Path) -> String {
         .unwrap_or("auto")
         .trim()
         .to_lowercase();
-    if matches!(e.as_str(), "auto" | "edge" | "chrome") { e } else { "auto".to_string() }
+    if matches!(e.as_str(), "auto" | "edge" | "chrome" | "chromium") { e } else { "auto".to_string() }
 }
 
 // ── Deteksi captcha (advisory: berhenti + serahkan ke user, BUKAN dipecahkan) ──
@@ -188,10 +236,12 @@ pub fn detect_login(url: &str, title: &str, has_password_field: bool) -> Option<
 }
 
 fn engine_of(exe: &Option<String>) -> Option<&'static str> {
-    let name = exe.as_deref()?.to_lowercase();
-    if name.contains("edge") {
+    let name = exe.as_deref()?.rsplit(['/', '\\']).next()?.to_lowercase();
+    if matches!(name.as_str(), "msedge.exe" | "msedge" | "microsoft-edge" | "microsoft-edge-stable") {
         Some("edge")
-    } else if name.contains("chrome") {
+    } else if matches!(name.as_str(), "chromium" | "chromium-browser") {
+        Some("chromium")
+    } else if matches!(name.as_str(), "chrome.exe" | "chrome" | "google-chrome" | "google-chrome-stable") {
         Some("chrome")
     } else {
         None
@@ -231,6 +281,7 @@ fn mgr() -> &'static Mutex<BrowserManager> {
 
 const SPAWN_ARGS: &[&str] = &[
     "--remote-debugging-port=0",
+    "--remote-debugging-address=127.0.0.1",
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-session-crashed-bubble",
@@ -290,6 +341,7 @@ impl BrowserManager {
     fn reset(&mut self, error: Option<String>) {
         if let Some(mut p) = self.process.take() {
             let _ = p.kill();
+            let _ = p.wait();
         }
         self.client = None;
         self.devtools_port = None;
@@ -324,7 +376,10 @@ impl BrowserManager {
         // membedakannya dari tutup-SENGAJA (close/set_engine, launched=false)
         // adalah flag `launched`. Tutup sengaja tidak dibuka ulang.
         let reaped = self.reap_if_dead();
-        let orphaned = !reaped && self.launched && self.client.is_none();
+        // WebSocket dapat putus tanpa proses Chromium ikut mati. Jangan
+        // membiarkan client tertutup menggantung tool atau menyisakan proses
+        // lama pada percobaan launch berikutnya.
+        let orphaned = !reaped && self.launched && !self.connected();
         if (reaped || orphaned) && self.launched {
             let root = self
                 .root
@@ -339,8 +394,21 @@ impl BrowserManager {
     }
 
     async fn launch(&mut self, root: &Path) -> Result<(), String> {
+        // Hanya proses milik manager ini yang dihentikan/reap. Khusus CDP
+        // disconnected tapi proses masih hidup, jangan overwrite Child dan
+        // meninggalkan browser/profil lama. Preserve grants dan engine pref.
+        self.reset(None);
+        let result = self.launch_inner(root).await;
+        if let Err(error) = &result {
+            self.reset(Some(error.clone()));
+            self.launched = false;
+        }
+        result
+    }
+
+    async fn launch_inner(&mut self, root: &Path) -> Result<(), String> {
         self.resolve_executable(root);
-        let exe = self.executable.clone().ok_or("Edge/Chrome tidak ditemukan")?;
+        let exe = self.executable.clone().ok_or("Browser Chromium kompatibel tidak ditemukan")?;
         let profile = root.join("data").join("browser").join("profile");
         std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
@@ -356,10 +424,13 @@ impl BrowserManager {
         self.launched = true;
 
         // Tunggu DevToolsActivePort (baris 1 = port).
-        let port = self.wait_devtools_port(&profile).await?;
+        let port = match self.wait_devtools_port(&profile).await {
+            Ok(p) => p,
+            Err(e) => { self.reset(Some(e.clone())); self.launched = false; return Err(e); }
+        };
         self.devtools_port = Some(port);
         let list_url = format!("http://127.0.0.1:{port}/json/list");
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder().no_proxy().build().map_err(|e| e.to_string())?;
         let targets: Vec<Value> = match client.get(&list_url).timeout(std::time::Duration::from_secs(5)).send().await {
             Ok(r) => r.json().await.map_err(|e| format!("daftar target CDP gagal: {e}"))?,
             Err(e) => {
@@ -768,8 +839,8 @@ pub async fn status(root: &Path) -> Value {
 /// browser yang sedang jalan agar buka berikutnya memakai engine baru.
 pub async fn set_engine(root: &Path, pref: &str) -> Result<Value, String> {
     let p = pref.trim().to_lowercase();
-    if !matches!(p.as_str(), "auto" | "edge" | "chrome") {
-        return Err("engine harus auto, edge, atau chrome".into());
+    if !matches!(p.as_str(), "auto" | "edge" | "chrome" | "chromium") {
+        return Err("engine harus auto, edge, chrome, atau chromium".into());
     }
     crate::config::save_browser(&config_path(root), &json!({ "engine": p }))
         .map_err(|e| format!("gagal menyimpan: {e}"))?;
@@ -1219,9 +1290,33 @@ mod tests {
         let auto = chromium_candidates("auto");
         assert!(auto.iter().any(|p| p.to_lowercase().contains("edge")));
         assert!(auto.iter().any(|p| p.to_lowercase().contains("chrome")));
+        #[cfg(windows)]
         assert_eq!(auto.len(), edge.len() + chrome.len());
+        #[cfg(not(windows))]
+        assert_eq!(auto.len(), edge.len() + chrome.len() + chromium_candidates("chromium").len());
         // pref tidak dikenal diperlakukan seperti auto.
         assert_eq!(chromium_candidates("aneh"), auto);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linux_discovery_executable_dan_override() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let chrome = tmp.path().join("google-chrome");
+        let chromium = tmp.path().join("chromium");
+        std::fs::write(&chrome, "fixture").unwrap();
+        std::fs::write(&chromium, "fixture").unwrap();
+        std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let dirs = vec![tmp.path().to_path_buf()];
+        assert_eq!(resolve_unix("auto", None, &dirs).as_deref(), chrome.to_str());
+        assert!(resolve_unix("chromium", None, &dirs).is_none());
+        std::fs::set_permissions(&chromium, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(resolve_unix("auto", None, &dirs).as_deref(), chromium.to_str());
+        assert!(resolve_unix("edge", Some(chrome.clone()), &dirs).is_none());
+        assert!(resolve_unix("auto", Some("chromium".into()), &dirs).is_none());
+        assert_eq!(resolve_unix("auto", Some(chrome.clone()), &dirs).as_deref(), chrome.to_str());
+        assert!(resolve_unix("auto", None, &[".".into()]).is_none());
     }
 
     #[test]
@@ -1386,6 +1481,30 @@ mod tests {
             "harusnya sampai tahap spawn — malah: {err}"
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn launch_reaps_live_managed_child_before_failed_reconnect() {
+        let root = tempfile::tempdir().unwrap();
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let mut manager = BrowserManager::default();
+        manager.process = Some(child);
+        manager.launched = true;
+        manager.executable = Some(
+            root.path().join("missing-chromium").to_string_lossy().into_owned(),
+        );
+        assert!(manager.launch(root.path()).await.is_err());
+        assert!(manager.process.is_none());
+        assert!(!manager.launched);
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "the previous managed process must be killed and reaped"
+        );
     }
 
     /// Jalur agent nyata: browser_open lewat agent_exec HARUS bisa membuka

@@ -413,14 +413,22 @@ Indonesia atau Inggris, atau mendeteksi otomatis.
 
 ## Desktop Pet
 
+**Preview Linux:** shell memakai jendela biasa berdekorasi. X11 native
+bisa memasok sensor pointer; Wayland memakai input dari jendela. Overlay
+X11 memerlukan compositor dan opt-in `LUMIMI_X11_OVERLAY=1`.
+`GET /api/pet/state` menyertakan `clickThroughSupported`; klik-tembus hanya
+tersedia jika host in-process aktif mendukungnya. Core menolak ON jika
+kemampuan itu tidak tersedia; UI menyembunyikan tombol dan memulihkan input
+jika status tak diketahui. Overlay X11 belum dinyatakan lulus pengujian native.
+
 Web murni tidak bisa menembus desktop; pet berjalan di jendela aplikasi
 terpisah. SATU PROSES: pet adalah window Tauri KEDUA ("pet") dalam
-`Lumimi.exe` yang sama — dibuka/tutup lewat `/api/pet/launch|close`
+proses Lumimi yang sama — dibuka/tutup lewat `/api/pet/launch|close`
 (server in-process memanggil balik bridge `register_pet_host` dari shell;
 tutup-oleh-user disinkronkan via `notify_closed`). Tak ada proses kedua,
 tak ada mode CLI `pet` lagi.
 
-1. **Window pet in-process** — WebView2 transparan melayang di desktop,
+1. **Window pet in-process di Windows** — WebView2 transparan melayang di desktop,
    always-on-top native, tanpa frame, tanpa taskbar, **tak mencuri fokus**
    (`set_focusable(false)` — backend WS_EX_NOACTIVATE; menyentuh pet tidak
    memindah fokus keyboard; Esc nonaktif tanpa fokus, tombol Tutup tetap
@@ -435,13 +443,14 @@ tak ada mode CLI `pet` lagi.
       di mana kursor berada; punch controller (`src/client/pet/punch.ts`)
       membolongkan klik dengan histeresis (enter 4 px / exit 24 px).
 2. **Fallback** jika host shell tidak tersedia atau gagal membuka Pet.
-   Core mencoba menjalankan `Lumimi.exe` dengan argumen lama `pet`.
+   Di Windows, core mencoba menjalankan `Lumimi.exe` dengan argumen lama `pet`.
    Jika executable tidak ditemukan atau spawn gagal, core mencoba
    Chrome/Edge `--app` (opaque, always-on-top best effort, tanpa klik-tembus).
    Catatan jujur: argumen `pet` diabaikan shell (`parse_args` di
    `agent-shell/src/main.rs`) — exe yang di-spawn membuka jendela UTAMA
    kedua (`index.html`), BUKAN overlay pet transparan. Jadi fallback ini
-   dev-only, bukan jalur produksi.
+   dev-only, bukan jalur produksi. Di Linux, core standalone dapat memakai
+   browser Chromium `--app`; shell native yang gagal membuka Pet melaporkan error.
 3. **Logika pet = TS** (`src/client/pet/` → entry build ke-5 `js/pet.js`;
    `pet.html` tinggal markup). Modul murni teruji bun test:
     - `senses.ts` — kinematika kursor (EMA) + waktu-idle;

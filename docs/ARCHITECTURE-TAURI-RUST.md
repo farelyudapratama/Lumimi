@@ -1,9 +1,11 @@
 # Arsitektur Tauri dan Rust Core
 
-Lumimi dikemas sebagai satu executable aplikasi Windows, `Lumimi.exe`. Shell
-Tauri meng-host backend Rust di proses yang sama dan memuat frontend ter-embed
-di WebView2. Bun menjalankan bundling dan test saat pengembangan. Server
-mandiri `live2d-core` memakai backend yang sama untuk pengembangan di browser.
+Lumimi dikemas sebagai satu executable per OS: `Lumimi.exe` dengan WebView2
+di Windows, atau `Lumimi` dengan WebKitGTK di Linux preview. Shell Tauri
+meng-host backend Rust di proses yang sama dan memuat frontend ter-embed.
+Bun menjalankan bundling dan test saat pengembangan. Server mandiri
+`live2d-core` memakai backend yang sama untuk pengembangan di browser.
+Lihat [rencana Linux](PLAN-LINUX.md) dan [status verifikasi](STATUS-LINUX-PORT.md).
 
 ## 1. Tanggung jawab komponen
 
@@ -27,11 +29,14 @@ tersedia dari origin lokal Tauri.
 Paket portable menyertakan `static/` di samping executable. Axum memakai
 folder itu untuk klien HTTP seperti browser dev, halaman OBS, dan harness
 motion. [`AppPaths`](../core/src/paths.rs) menentukan root dan lokasi data
-yang dipakai core. Model, sheet, motion, dan konfigurasi berada di
+yang dipakai core. Shell menyimpan satu AppPaths pada state Tauri untuk IPC
+dan backend agar cwd tidak dideteksi ulang per command. Linux installed memilih root XDG writable dan aset static read-only terpisah;
+portable dengan marker .lumimi-portable atau LUMIMI_LAYOUT=portable dan dev
+tetap berdampingan. Model, sheet, motion, dan konfigurasi berada di
 `data/`. Memori kerja Agent berada di `.agent-memory/` di root aplikasi.
 
-WebView2 menyediakan runtime jendela. Fitur browser Assistant dan harness
-visual motion dapat memakai browser Chromium terpisah sesuai kebutuhan.
+Fitur browser Assistant dan harness visual motion dapat memakai browser
+Chromium terpisah sesuai kebutuhan.
 Untuk peluncuran Pet dari shell, core memanggil callback yang didaftarkan oleh
 `register_pet_host`. Jalur fallback Pet dari core standalone dijelaskan di
 [MODES.md](MODES.md#desktop-pet).

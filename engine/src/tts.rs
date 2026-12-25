@@ -39,10 +39,14 @@ pub fn init_runtime(dll_path: &Path) -> Result<(), String> {
                     dll_path.display()
                 ));
             }
-            ort::init_from(dll_path.to_string_lossy().into_owned())
-                .commit()
-                .map(|_| ())
-                .map_err(|e| format!("gagal memuat {}: {e}", dll_path.display()))
+            // ort load-dynamic dapat panic bila dependensi .so/DLL atau API
+            // tidak cocok. Jangan meracuni mutex TTS atau mematikan chat.
+            std::panic::catch_unwind(|| {
+                ort::init_from(dll_path.to_string_lossy().into_owned()).commit()
+            })
+            .map_err(|_| format!("runtime tidak dapat dimuat dari {} (cek dependensi/arsitektur; restart setelah diperbaiki)", dll_path.display()))?
+            .map(|_| ())
+            .map_err(|e| format!("gagal memuat {}: {e}", dll_path.display()))
         })
         .clone()
 }

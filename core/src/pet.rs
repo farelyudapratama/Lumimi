@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 pub struct PetHost {
     pub open: Arc<dyn Fn() -> bool + Send + Sync>,
     pub close: Arc<dyn Fn() + Send + Sync>,
+    pub click_through_supported: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 static PET_HOST: OnceLock<PetHost> = OnceLock::new();
@@ -65,6 +66,7 @@ fn state() -> &'static Mutex<PetState> {
     S.get_or_init(|| Mutex::new(PetState::default()))
 }
 
+#[cfg(windows)]
 fn shell_candidates(root: &Path) -> Vec<std::path::PathBuf> {
     // Workspace Cargo: target terpusat di root (bukan agent-shell/target).
     vec![
@@ -74,12 +76,23 @@ fn shell_candidates(root: &Path) -> Vec<std::path::PathBuf> {
     ]
 }
 
+#[cfg(windows)]
 fn find_shell_exe(root: &Path) -> Option<std::path::PathBuf> {
     shell_candidates(root).into_iter().find(|c| c.exists())
 }
 
+#[cfg(windows)]
 fn taskkill(pid: u32) {
     let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+}
+
+/// Klik-tembus hanya aman bila host aktif punya sensor kursor global.
+fn click_through_supported(s: &PetState) -> bool {
+    supports_click_through(s.in_process, PET_HOST.get().is_some_and(|h| (h.click_through_supported)()))
+}
+
+fn supports_click_through(in_process: bool, host_capability: bool) -> bool {
+    in_process && host_capability
 }
 
 /// GET /api/pet/state — status jendela pet.
@@ -95,16 +108,28 @@ pub fn status() -> Value {
         s.click_through = false;
         s.shell = None;
     }
+    if !click_through_supported(&s) { s.click_through = false; }
     json!({
         "running": s.proc.is_some() || s.pid.is_some() || s.in_process,
         "clickThrough": s.click_through,
+        "clickThroughSupported": click_through_supported(&s),
         "shell": s.shell,
     })
+}
+
+/// Sensor hilang: pulihkan flag, juga dipanggil native watchdog sebelum
+/// jendela menerima input kembali. Tidak menjalankan callback di bawah lock.
+pub fn notify_sensor_lost() {
+    state().lock().unwrap().click_through = false;
 }
 
 /// POST /api/pet/clickthrough {on} — set flag klik-tembus (dibaca shell/pet.html).
 pub fn set_click_through(on: bool) -> Value {
     let mut s = state().lock().unwrap();
+    if on && !click_through_supported(&s) {
+        s.click_through = false;
+        return json!({ "ok": false, "clickThrough": false, "error": "click-through unsupported" });
+    }
     s.click_through = on;
     json!({ "ok": true, "clickThrough": on })
 }
@@ -126,11 +151,15 @@ pub fn close() -> Value {
     if let Some(mut p) = s.proc.take() {
         let _ = p.kill();
     }
-    if let Some(h) = s.helper_pid.take() {
-        taskkill(h);
+    #[cfg(windows)]
+    {
+        if let Some(h) = s.helper_pid.take() { taskkill(h); }
+        if let Some(pid) = s.pid.take() { taskkill(pid); }
     }
-    if let Some(pid) = s.pid.take() {
-        taskkill(pid);
+    #[cfg(not(windows))]
+    {
+        s.helper_pid = None;
+        s.pid = None;
     }
     s.click_through = false;
     s.shell = None;
@@ -140,6 +169,8 @@ pub fn close() -> Value {
 /// POST /api/pet/launch — luncurkan jendela pet (port = server). {ok, how} / {ok:false, error}.
 /// Bentuk respons & state IDENTIK di semua jalur; hanya transport yang beda.
 pub fn launch(root: &Path, port: u16) -> Value {
+    #[cfg(not(windows))]
+    let _ = root;
     close();
     // Jalur 1 (produksi): window in-process via host terdaftar.
     if let Some(host) = PET_HOST.get() {
@@ -150,11 +181,15 @@ pub fn launch(root: &Path, port: u16) -> Value {
             s.shell = Some("tauri");
             return json!({ "ok": true, "how": "tauri-window (in-process, satu PID)" });
         }
+        #[cfg(windows)]
         eprintln!("[pet] window in-process gagal dibuka — jatuh ke fallback spawn");
+        #[cfg(not(windows))]
+        return json!({ "ok": false, "error": "Jendela Pet gagal dibuka oleh shell" });
     }
     let url = format!("http://127.0.0.1:{port}/pet.html");
 
     // Jalur 2: spawn Lumimi.exe "pet" (dev core tanpa shell).
+    #[cfg(windows)]
     if let Some(shell) = find_shell_exe(root) {
         match std::process::Command::new(&shell).args(["pet", &url]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
             Ok(child) => {
@@ -162,7 +197,7 @@ pub fn launch(root: &Path, port: u16) -> Value {
                 s.pid = Some(child.id());
                 s.proc = Some(child);
                 s.shell = Some("tauri");
-                return json!({ "ok": true, "how": "tauri-shell (transparan + klik-tembus)" });
+                return json!({ "ok": true, "how": "tauri-shell (fallback dev)" });
             }
             Err(e) => {
                 eprintln!("[pet] shell Tauri gagal dijalankan: {e}");
@@ -220,14 +255,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn click_through_dan_status_awal() {
-        // status awal: tidak running.
+    fn capability_membutuhkan_host_aktif_dan_sensor() {
+        assert!(!supports_click_through(false, false));
+        assert!(!supports_click_through(false, true));
+        assert!(!supports_click_through(true, false));
+        assert!(supports_click_through(true, true));
+    }
+
+    #[test]
+    fn click_through_ditolak_tanpa_host() {
+        // Tanpa host yang mendukung, request ON tidak boleh membuat jendela kebal klik.
         let st = status();
         assert_eq!(st["running"], false);
         let r = set_click_through(true);
-        assert_eq!(r["clickThrough"], true);
-        assert_eq!(status()["clickThrough"], true);
-        // reset supaya test lain bersih
-        set_click_through(false);
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["clickThrough"], false);
+        assert_eq!(status()["clickThroughSupported"], false);
+        assert_eq!(status()["clickThrough"], false);
+        assert_eq!(set_click_through(false)["ok"], true);
     }
 }

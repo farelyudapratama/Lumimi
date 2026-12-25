@@ -1,0 +1,104 @@
+{
+  "windows-x86_64": {
+    "description": "ONNX Runtime DirectML",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.22.0/microsoft.ml.onnxruntime.directml.1.22.0.nupkg",
+    "sha256": "29f9872d786236b79aa83f94482f3a17c14297e4833768d6d0ed4883ee732e60",
+    "size": 17898472,
+    "files": [
+      {
+        "entry": "runtimes/win-x64/native/onnxruntime.dll",
+        "name": "onnxruntime.dll",
+        "size": 16471584,
+        "sha256": "95366724919f4e95ecc60010912ed538ad9804b6683fbd0aad389749102834b9"
+      },
+      {
+        "entry": "runtimes/win-x64/native/onnxruntime_providers_shared.dll",
+        "name": "onnxruntime_providers_shared.dll",
+        "size": 22048,
+        "sha256": "dea79756b1ef0deb317115aa5da45eca8946eafcf1be2dbd9fa3b309551faae5"
+      }
+    ],
+    "notices": [
+      {
+        "entry": "LICENSE",
+        "name": "ORT-LICENSE",
+        "size": 1094,
+        "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+      },
+      {
+        "entry": "ThirdPartyNotices.txt",
+        "name": "ORT-ThirdPartyNotices.txt",
+        "size": 333022,
+        "sha256": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6"
+      }
+    ]
+  },
+  "linux-x86_64": {
+    "description": "ONNX Runtime CPU",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.22.0/microsoft.ml.onnxruntime.1.22.0.nupkg",
+    "sha256": "d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a",
+    "size": 121402697,
+    "files": [
+      {
+        "entry": "runtimes/linux-x64/native/libonnxruntime.so",
+        "name": "libonnxruntime.so",
+        "size": 21042416,
+        "sha256": "3da6146e14e7b8aaec625dde11d6114c7457c87a5f93d744897da8781e35c673"
+      },
+      {
+        "entry": "runtimes/linux-x64/native/libonnxruntime_providers_shared.so",
+        "name": "libonnxruntime_providers_shared.so",
+        "size": 14632,
+        "sha256": "e4706ea02be3999167f000bb1ff7391c86e95d2d96f78eb33225c14b172a8451"
+      }
+    ],
+    "notices": [
+      {
+        "entry": "LICENSE",
+        "name": "ORT-LICENSE",
+        "size": 1094,
+        "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+      },
+      {
+        "entry": "ThirdPartyNotices.txt",
+        "name": "ORT-ThirdPartyNotices.txt",
+        "size": 333022,
+        "sha256": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6"
+      }
+    ]
+  },
+  "linux-aarch64": {
+    "description": "ONNX Runtime CPU",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.22.0/microsoft.ml.onnxruntime.1.22.0.nupkg",
+    "sha256": "d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a",
+    "size": 121402697,
+    "files": [
+      {
+        "entry": "runtimes/linux-arm64/native/libonnxruntime.so",
+        "name": "libonnxruntime.so",
+        "size": 17643256,
+        "sha256": "0afd69a0ae38c5099fd0e8604dda398ac43dee67cd9c6394b5142b19e82528de"
+      },
+      {
+        "entry": "runtimes/linux-arm64/native/libonnxruntime_providers_shared.so",
+        "name": "libonnxruntime_providers_shared.so",
+        "size": 198792,
+        "sha256": "3b53a2c1f3ecb87dedaee20e2a6d4d9aaec133e3ec280e2b9cc34efbed7de423"
+      }
+    ],
+    "notices": [
+      {
+        "entry": "LICENSE",
+        "name": "ORT-LICENSE",
+        "size": 1094,
+        "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+      },
+      {
+        "entry": "ThirdPartyNotices.txt",
+        "name": "ORT-ThirdPartyNotices.txt",
+        "size": 333022,
+        "sha256": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6"
+      }
+    ]
+  }
+}
