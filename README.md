@@ -161,7 +161,7 @@ proprietary code, under its own license, never committed).
 
 Linux support is being developed on the same Rust workspace. The native shell
 builds against WebKitGTK 4.1; Windows development does not require Linux
-toolchains or libraries. Released installers remain Windows-only for now.
+toolchains or libraries. Linux packages are previews, not stable releases.
 
 On Ubuntu/Debian with WebKitGTK 4.1:
 
@@ -187,6 +187,25 @@ x64/ARM64; actual ARM64 inference and audio devices still need native tests.
 Chromium, Chrome and Edge discovery uses executable paths (optional
 absolute `LUMIMI_BROWSER_EXECUTABLE`). See [the Linux roadmap](docs/PLAN-LINUX.md) and
 [verification status](docs/STATUS-LINUX-PORT.md).
+
+**Linux portable and Debian package (host-native):**
+
+```bash
+bun run setup:core
+bun run setup:ort           # optional, package runtime + notices
+bun run dist                # dist/linux-<arch>/Lumimi and tar.gz + checksum
+bun run dist:linux:packages # additionally build .deb (dpkg-deb + readelf)
+```
+
+The portable folder must be writable; installed packages keep data in the
+XDG root. The .deb installs the application launcher and system resources,
+not user data. It records the binary's minimum glibc version. Build on the
+oldest target distribution you intend to support. A package built on a newer
+distribution is not guaranteed to run on older ones. Before distributing,
+check Live2D SDK licensing requirements. Autostart is opt-in; notification
+delivery is best-effort via notify-send (libnotify-bin) and a session D-Bus
+service. Tray and global shortcuts are disabled on Linux until validated.
+
 
 ## Privacy, in short
 

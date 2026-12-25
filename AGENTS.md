@@ -74,10 +74,12 @@ bun run setup:ort      # disarankan: ONNX Runtime host ke engines/runtime/ (tanp
 bun run dist           # bundle frontend + cargo build --release -p lumimi + rakit dist/Lumimi/ + installer
 ```
 
-Hasil: `dist/Lumimi/` (portable: `Lumimi.exe` + `static/` + BACA-SAYA.txt) dan, bila
+Windows: hasil `dist/Lumimi/` (portable: `Lumimi.exe` + `static/` + BACA-SAYA.txt) dan, bila
 Inno Setup 6 terpasang, `dist/Lumimi-Setup.exe` (installer per-user, tanpa admin).
 `bun run build:pet` (`bunx @tauri-apps/cli build`) hanya meng-compile exe-nya saja;
-`bun run dist` yang merakit paket lengkap.
+`bun run dist` yang merakit paket lengkap. Linux host membuat
+`dist/linux-<arch>/Lumimi/` dan tar.gz; `bun run dist:linux:packages` juga
+membuat .deb. Artifact diverifikasi, tidak menimpa folder rilis berisi data user.
 
 Jebakan yang harus diingat:
 
@@ -105,7 +107,7 @@ Jebakan yang harus diingat:
 - **Trace rilis = tag + changelog.** Angka manifest saja bukan trace. Setiap rilis
   ditandai annotated tag `v<semver>` dan punya entri di [`CHANGELOG.md`](CHANGELOG.md);
   ketiganya (bump versi, entri changelog, tag) dibuat pada commit yang sama.
-- **Per-OS + writable.** Build untuk OS host (rilis Windows-only; shell Linux masih preview, lihat docs/STATUS-LINUX-PORT.md). Folder portable harus
+- **Per-OS + writable.** Build untuk OS host (paket Linux masih preview, lihat docs/STATUS-LINUX-PORT.md). Folder portable harus
   di lokasi yang bisa ditulis (bukan Program Files) karena `data/` ditulis di samping exe;
   installer sudah memakai `%LOCALAPPDATA%\Programs\Lumimi` yang writable.
 

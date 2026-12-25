@@ -24,19 +24,22 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--binary", type=Path, required=True)
 parser.add_argument("--model-dir", type=Path, required=True)
 parser.add_argument("--runtime-dir", type=Path, required=True)
+parser.add_argument("--bundled-runtime", action="store_true")
 args = parser.parse_args()
 with tempfile.TemporaryDirectory(prefix="lumimi-tts-") as scratch:
     p = Path(scratch)
-    (p / "static").mkdir()
-    (p / "static/index.html").write_text("fixture")
+    assets = p / "package/static" if args.bundled_runtime else p / "static"
+    assets.mkdir(parents=True)
+    (assets / "index.html").write_text("fixture")
     (p / "home").mkdir()
     (p / "engines/models").mkdir(parents=True)
     (p / "engines/models/supertonic3").symlink_to(args.model_dir.resolve(), target_is_directory=True)
-    (p / "engines/runtime").mkdir()
+    runtime = assets.parent / "engines/runtime" if args.bundled_runtime else p / "engines/runtime"
+    runtime.mkdir(parents=True)
     for f in args.runtime_dir.glob("*.so"):
-        shutil.copy2(f, p / "engines/runtime" / f.name)
+        shutil.copy2(f, runtime / f.name)
     listen = port()
-    env = dict(os.environ, LUMIMI_APP_ROOT=str(p), LUMIMI_STATIC_DIR=str(p / "static"),
+    env = dict(os.environ, LUMIMI_APP_ROOT=str(p), LUMIMI_STATIC_DIR=str(assets),
                LUMIMI_LAYOUT="installed", LUMIMI_TTS_ACCEL="cpu", HOME=str(p / "home"),
                HOST="127.0.0.1", PORT=str(listen))
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -66,6 +69,9 @@ with tempfile.TemporaryDirectory(prefix="lumimi-tts-") as scratch:
                 assert w.getframerate() == 44100 and w.getnchannels() == 1 and w.getnframes() > 100
                 print("PASS WAV:", w.getframerate(), w.getnframes(), len(data))
             assert json.loads(call("/api/media/status")[1])["tts"]["supertonic"]["accel"]["active"] == "cpu"
+            if args.bundled_runtime:
+                assert not (p / "engines/runtime").exists()
+                print("PASS read-only resource runtime reused without writable copy")
         finally:
             proc.terminate()
             proc.wait(timeout=10)

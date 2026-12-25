@@ -51,7 +51,10 @@ mod pet_native;
 mod daily;
 #[cfg(windows)]
 mod desktop;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[path = "desktop_linux.rs"]
+mod desktop;
+#[cfg(not(any(windows, target_os = "linux")))]
 #[path = "desktop_fallback.rs"]
 mod desktop;
 

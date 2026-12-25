@@ -2392,6 +2392,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tempfile",
  "tokio",
  "windows-sys 0.61.2",
  "winreg",

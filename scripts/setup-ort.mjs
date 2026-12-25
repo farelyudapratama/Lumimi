@@ -18,7 +18,8 @@ if (!a) {
   console.error("Runtime ONNX belum didukung:", os, arch);
   process.exit(1);
 }
-if (a.files.every(f => verify(join(out, f.name), f))) {
+const allFiles = [...a.files, ...a.notices];
+if (allFiles.every(f => verify(join(out, f.name), f))) {
   console.log("✓", a.description, "sudah terverifikasi", out);
   process.exit(0);
 }
@@ -36,7 +37,7 @@ try {
     writeFileSync(pkg, buf);
   }
   if (!verify(pkg, a)) throw new Error("checksum/ukuran paket salah");
-  for (const f of a.files) {
+  for (const f of allFiles) {
     const dest = join(tmp, f.name);
     if (os === "windows") {
       const quote = s => "'" + s.replaceAll("'", "''") + "'";
@@ -48,7 +49,7 @@ try {
     }
     if (!verify(dest, f)) throw new Error("checksum file salah: " + f.name);
   }
-  for (const f of [...a.files].reverse()) renameSync(join(tmp, f.name), join(out, f.name));
+  for (const f of [...allFiles].reverse()) renameSync(join(tmp, f.name), join(out, f.name));
   console.log("✓", a.description, out);
 } catch (e) {
   console.error("✗", e.message);

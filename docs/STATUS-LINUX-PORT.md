@@ -158,3 +158,33 @@ Xvfb, xauth, x11-utils dan DBus. Xvfb bukan bukti Wayland atau GPU nyata.
 - Regresi lokal final: build/typecheck frontend, 801 unit TS dan 364 guard
   lulus; workspace Rust 307 unit (295 core + 9 engine + 3 shell) lulus,
   0 gagal, 4 ignored yang sudah dijelaskan.
+
+## Fase 4 — desktop opt-in dan paket
+
+- Linux desktop IPC punya capability terpisah: XDG Autostart per instance
+  (entri user-only, tidak mengubah/menghapus entri asing dan symlink), capture
+  catatan, exit, RAM/CPU; notify-send opt-in dengan session D-Bus, batas
+  waktu dan return false jika gagal. Tidak menyembunyikan main ke tray
+  yang belum teruji; shortcut global/foreground activity tetap unsupported.
+  Agenda tetap menjadwalkan resync periodik setelah sleep/clock changes.
+- Dist dispatch OS host, Cargo artifact JSON aktual, validasi PE x64/ELF
+  x64/ARM64, static wajib dan manifest SHA256 semua file; Windows output
+  dist/Lumimi/Lumimi.exe dan Inno Setup tetap. Portable Linux memiliki
+  marker; tar.gz dan .deb per arch, launcher sistem, minimum glibc dari ELF,
+  checksum dan notice. Tidak memasang Bun/Cargo di komputer pengguna.
+  .deb tidak memiliki maintainer script yang menyentuh home. Runtime
+  paket read-only dapat dipakai tanpa download atau menulis ke /usr.
+- Insiden audit: dist lama menghapus seluruh dist/Lumimi walau user pernah
+  memakai portable dan membuat data. Sekarang menolak overwrite jika
+  ada data/model/file tambahan, staging atomik dengan rollback, daftar
+  eksplisit release manifest sebelum arsip/installer.
+- Gate: 806 unit TS dan 364 guard lulus; workspace Rust 310 unit
+  (295 core + 9 engine + 6 shell), 0 gagal. Core/headless smoke lulus;
+  package smoke binary debug native aktual lulus (tar dan deb dibuat,
+  diekstrak, file/mode/metadata/desktop entry diperiksa, file user sintetis
+  tidak terhapus atau ikut arsip). TTS nyata berhasil dengan runtime
+  di resource read-only terpisah (44.1 kHz mono; tanpa copy ke root data).
+- Uji notifikasi menggunakan fixture proses gagal, timeout, executable
+  hilang; uji autostart termasuk konflik dan symlink. D-Bus real, actual
+  GUI, install/uninstall sistem pada distro bersih belum diuji. Artefak
+  release build terpisah masih berjalan saat pencatatan gate ini.

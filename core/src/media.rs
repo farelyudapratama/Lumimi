@@ -35,9 +35,18 @@ fn tts_runtime_dir(paths: &AppPaths) -> PathBuf {
     paths.root.join("engines").join("runtime")
 }
 
+// Paket installed dapat menyediakan runtime read-only di samping static/.
+// User runtime tetap menang, dan lazy download hanya ke lokasi writable.
+fn bundled_runtime_dir(paths: &AppPaths) -> Option<PathBuf> {
+    paths.static_dir.parent().map(|p| p.join("engines/runtime")).filter(|p| *p != tts_runtime_dir(paths))
+}
+fn runtime_available_dir(paths: &AppPaths, a: &crate::ort_runtime::Artifact) -> Option<PathBuf> {
+    std::iter::once(tts_runtime_dir(paths)).chain(bundled_runtime_dir(paths))
+        .find(|p| crate::ort_runtime::files_present(a, p))
+}
 /// Pemeriksaan ringan untuk polling UI; hash diverifikasi sebelum load.
 pub fn tts_runtime_available(paths: &AppPaths) -> bool {
-    crate::ort_runtime::artifact().is_some_and(|a| crate::ort_runtime::files_present(&a, &tts_runtime_dir(paths)))
+    crate::ort_runtime::artifact().is_some_and(|a| runtime_available_dir(paths, &a).is_some())
 }
 
 async fn ensure_ort_runtime(paths: &AppPaths) -> Result<PathBuf, String> {
@@ -48,6 +57,9 @@ async fn ensure_ort_runtime(paths: &AppPaths) -> Result<PathBuf, String> {
     let lock = ORT_ENSURE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
     let _guard = lock.lock().await;
     if files_verified(&a, &dir) { return Ok(library); }
+    if let Some(p) = bundled_runtime_dir(paths).filter(|p| files_verified(&a, p)) {
+        return Ok(p.join(&a.files[0].name));
+    }
     if let Ok(mut g) = downloads_cell().lock() {
         g.insert("runtime".into(), DownloadState {
             status: "running".into(), progress: 0, total: 0,
@@ -195,7 +207,7 @@ pub fn media_status(paths: &AppPaths, config_path: &Path) -> serde_json::Value {
     let tts_ready = supertonic_dir_usable(&tts_dir);
     let runtime_available = tts_runtime_available(paths);
     let artifact = crate::ort_runtime::artifact();
-    let runtime_path = artifact.as_ref().map(|a| tts_runtime_dir(paths).join(&a.files[0].name));
+    let runtime_path = artifact.as_ref().map(|a| runtime_available_dir(paths, a).unwrap_or_else(|| tts_runtime_dir(paths)).join(&a.files[0].name));
     let runtime_json = serde_json::json!({
         "available": runtime_available,
         "path": runtime_path.map(|p| p.to_string_lossy().into_owned()),

@@ -161,7 +161,7 @@ lisensinya sendiri, tidak ikut di-commit).
 
 Dukungan Linux dikembangkan di workspace Rust yang sama. Shell native memakai
 WebKitGTK 4.1; developer Windows tidak perlu memasang toolchain/library Linux.
-Installer rilis masih khusus Windows untuk saat ini.
+Paket Linux masih preview, bukan rilis stabil.
 
 Pada Ubuntu/Debian yang menyediakan WebKitGTK 4.1:
 
@@ -187,6 +187,24 @@ ARM64 dan perangkat audio tetap perlu uji native. Browser: Chromium,
 Chrome, Edge dari executable; override absolut `LUMIMI_BROWSER_EXECUTABLE`. Lihat
 [rencana Linux](docs/PLAN-LINUX.md) serta
 [status verifikasi](docs/STATUS-LINUX-PORT.md).
+
+**Portable dan paket Debian Linux (native host):**
+
+```bash
+bun run setup:core
+bun run setup:ort           # opsional, ikutkan runtime + notice
+bun run dist                # dist/linux-<arch>/Lumimi dan tar.gz + checksum
+bun run dist:linux:packages # sekaligus .deb (butuh dpkg-deb + readelf)
+```
+
+Folder portable harus writable; instalasi paket menyimpan data di root XDG.
+Paket .deb memasang launcher dan resource sistem, bukan data pengguna.
+Minimum glibc diambil dari binary aktual; build dari distro tertua yang
+ingin didukung. Build distro baru tidak dijamin berjalan pada distro lama.
+Sebelum membagikan paket, cek persyaratan lisensi SDK Live2D. Autostart
+opt-in, notifikasi best-effort lewat notify-send (libnotify-bin) dengan
+D-Bus sesi desktop. Tray dan global shortcuts belum diaktifkan di Linux.
+
 
 ## Privasi, garis besarnya
 

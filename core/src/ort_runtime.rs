@@ -11,6 +11,7 @@ pub struct Artifact {
     pub sha256: String,
     pub size: u64,
     pub files: Vec<NativeFile>,
+    pub notices: Vec<NativeFile>,
 }
 #[derive(Debug, Deserialize)]
 pub struct NativeFile {
@@ -44,7 +45,7 @@ pub fn extract(a: &Artifact, pkg: &Path, dir: &Path) -> Result<(), String> {
     if !verified(pkg, a.size, &a.sha256) { return Err("checksum/ukuran paket ONNX Runtime salah".into()); }
     let mut archive = zip::ZipArchive::new(File::open(pkg).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let mut files = Vec::new();
-    for f in &a.files {
+    for f in a.files.iter().chain(a.notices.iter()) {
         let mut z = archive.by_name(&f.entry).map_err(|e| e.to_string())?;
         if z.size() != f.size || !z.is_file() { return Err(format!("entri runtime tidak valid: {}", f.entry)); }
         // Tempfile unik, ekstraksi terbatas; semua file diverifikasi sebelum

@@ -17,6 +17,20 @@
         "size": 22048,
         "sha256": "dea79756b1ef0deb317115aa5da45eca8946eafcf1be2dbd9fa3b309551faae5"
       }
+    ],
+    "notices": [
+      {
+        "entry": "LICENSE",
+        "name": "ORT-LICENSE",
+        "size": 1094,
+        "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+      },
+      {
+        "entry": "ThirdPartyNotices.txt",
+        "name": "ORT-ThirdPartyNotices.txt",
+        "size": 333022,
+        "sha256": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6"
+      }
     ]
   },
   "linux-x86_64": {
@@ -37,6 +51,20 @@
         "size": 14632,
         "sha256": "e4706ea02be3999167f000bb1ff7391c86e95d2d96f78eb33225c14b172a8451"
       }
+    ],
+    "notices": [
+      {
+        "entry": "LICENSE",
+        "name": "ORT-LICENSE",
+        "size": 1094,
+        "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+      },
+      {
+        "entry": "ThirdPartyNotices.txt",
+        "name": "ORT-ThirdPartyNotices.txt",
+        "size": 333022,
+        "sha256": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6"
+      }
     ]
   },
   "linux-aarch64": {
@@ -56,6 +84,20 @@
         "name": "libonnxruntime_providers_shared.so",
         "size": 198792,
         "sha256": "3b53a2c1f3ecb87dedaee20e2a6d4d9aaec133e3ec280e2b9cc34efbed7de423"
+      }
+    ],
+    "notices": [
+      {
+        "entry": "LICENSE",
+        "name": "ORT-LICENSE",
+        "size": 1094,
+        "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+      },
+      {
+        "entry": "ThirdPartyNotices.txt",
+        "name": "ORT-ThirdPartyNotices.txt",
+        "size": 333022,
+        "sha256": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6"
       }
     ]
   }
