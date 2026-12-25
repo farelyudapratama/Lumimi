@@ -33,8 +33,8 @@ struct Prefs {
     notifications: bool,
 }
 
-fn file() -> PathBuf {
-    live2d_core::paths::AppPaths::detect()
+fn file(window: &WebviewWindow) -> PathBuf {
+    window.state::<live2d_core::paths::AppPaths>()
         .data_dir
         .join("desktop.json")
 }
@@ -225,7 +225,7 @@ pub fn install(main: &WebviewWindow) {
         }
         let _ = TASKBAR.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
     }
-    let mut prefs: Prefs = std::fs::read(file())
+    let mut prefs: Prefs = std::fs::read(file(main))
         .ok()
         .and_then(|v| serde_json::from_slice(&v).ok())
         .unwrap_or_default();
@@ -262,7 +262,7 @@ pub fn desktop_control(window: WebviewWindow, cmd: Value) -> Result<Value, Strin
             let previous = startup();
             apply(hwnd, old, next)?;
             let result = set_startup(cmd["startup"] == true).and_then(|_| {
-                let path = file();
+                let path = file(&window);
                 std::fs::create_dir_all(path.parent().unwrap())
                     .and_then(|_| live2d_core::sheet::write_json_atomic(&path, &json!(next)))
                     .map_err(|_| "desktop".to_string())

@@ -1757,7 +1757,9 @@ async fn static_handler(State(paths): State<AppPaths>, uri: Uri) -> Response {
         if decoded.split(['/', '\\']).any(|s| s == "..") {
             return text(StatusCode::FORBIDDEN, "Forbidden");
         }
-        let dir = paths.model_dir.join(&decoded);
+        let Some(dir) = static_serve::resolve_under(&paths.model_dir, &decoded) else {
+            return text(StatusCode::FORBIDDEN, "Forbidden");
+        };
         return match rescue::build_rescue_blueprint(&dir) {
             Some(m) => json_status(StatusCode::OK, m),
             None => json_status(StatusCode::NOT_FOUND, json!({ "error": "tak bisa dirakit" })),
@@ -1774,9 +1776,10 @@ async fn static_handler(State(paths): State<AppPaths>, uri: Uri) -> Response {
             // SPA fallback HANYA path tanpa ekstensi (rute UI).
             let last = pathname.rsplit('/').next().unwrap_or("");
             if !last.is_empty() && !last.contains('.') {
-                let idx = paths.static_dir.join("index.html");
-                if idx.is_file() {
-                    return serve_file(idx).await;
+                match safe_join(&paths, "/index.html") {
+                    Resolved::File(idx) => return serve_file(idx).await,
+                    Resolved::Forbidden => return text(StatusCode::FORBIDDEN, "Forbidden"),
+                    Resolved::NotFound => {}
                 }
             }
             text(StatusCode::NOT_FOUND, "Not Found")

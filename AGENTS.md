@@ -103,7 +103,7 @@ Jebakan yang harus diingat:
 - **Trace rilis = tag + changelog.** Angka manifest saja bukan trace. Setiap rilis
   ditandai annotated tag `v<semver>` dan punya entri di [`CHANGELOG.md`](CHANGELOG.md);
   ketiganya (bump versi, entri changelog, tag) dibuat pada commit yang sama.
-- **Per-OS + writable.** Build untuk OS host (Windows-only sekarang). Folder portable harus
+- **Per-OS + writable.** Build untuk OS host (rilis Windows-only; shell Linux masih preview, lihat docs/STATUS-LINUX-PORT.md). Folder portable harus
   di lokasi yang bisa ditulis (bukan Program Files) karena `data/` ditulis di samping exe;
   installer sudah memakai `%LOCALAPPDATA%\Programs\Lumimi` yang writable.
 

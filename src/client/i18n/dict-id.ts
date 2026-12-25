@@ -217,6 +217,7 @@ export const DICT_ID: Record<string, string> = {
   // ── pet — panel Desktop Pet ────────────────────────────────────
   "pet.title": "Desktop Pet",
   "pet.hint1": "Geser karakter untuk memindahkan Pet. Pilih Bicara di jendela Pet untuk merekam pesan. Pet tetap terbuka saat kamu kembali ke Chat.",
+  "pet.hintFallback": "Gunakan bilah judul jendela untuk memindahkan Pet. Pilih Bicara untuk merekam pesan. Klik tembus belum tersedia pada platform ini.",
   "pet.open": "Buka Pet",
   "pet.choose": "Pilih karakter",
   "pet.chat": "Kembali ke Chat",

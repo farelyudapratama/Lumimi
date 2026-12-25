@@ -69,12 +69,25 @@ function collectMocs(dir, out, depth) {
 (async()=>{
   const results={};
   try {
-    eval(fs.readFileSync('static/js/live2dcubismcore.min.js','utf8'));
-    globalThis.window=globalThis;
-    const C=globalThis.Live2DCubismCore;
+    // Ambil binding var dari eval itu sendiri. Pada Bun, var eval lokal
+    // bukan property globalThis; guard dulu selalu SKIP karena salah scope.
+    const C=eval(fs.readFileSync('static/js/live2dcubismcore.min.js','utf8')+'\\n;Live2DCubismCore');
     const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
-    for(let i=0;i<200;i++){ try{ if(C.Moc && C.Model) break; }catch(e){} await sleep(50); }
-    if(!C || !C.Moc || !C.Model){ results.bootFailed=true; console.log(JSON.stringify(results)); process.exit(0); }
+    for(let i=0;i<200;i++){
+      try{
+        if(C.Moc && C.Model){
+          const version=C.Version.csmGetVersion();
+          const latest=C.Version.csmGetLatestMocVersion();
+          if(version && latest){ results.core={version,latest}; break; }
+        }
+      }catch(e){}
+      await sleep(50);
+    }
+    if(!results.core){ results.bootFailed=true; console.log(JSON.stringify(results)); process.exit(0); }
+    // CI/clone bersih: runtime WASM wajib aktif, model pribadi tidak wajib.
+    if(process.env.LUMIMI_TEST_REAL_MODELS !== '1'){
+      console.log(JSON.stringify(results)); process.exit(0);
+    }
     // Layout-agnostic: kumpulkan .moc3 dari data/model (user boleh menata
     // folder bebas). Versi moc3 = byte ke-4 header (dokumen Fase 7 — byte
     // yang dulu di-stamp hack). API C.Version TIDAK dipakai: butuh init
@@ -112,15 +125,19 @@ const r = bunEval(probe);
 let results = null;
 try { results = JSON.parse(r.out.trim().split('\n').filter(l => l.startsWith('{')).pop()); } catch (e) { /* parse error ditangani di bawah */ }
 ok('probe Bun sukses dieksekusi', r.code === 0 && results !== null, r.code === 0 ? 'exit 0' : r.out.slice(0, 300));
-if (results && results.bootFailed) {
-  console.log('  SKIP runtime probe — emscripten boot gagal di env ini (' + (results.bootError || 'C.Moc/C.Model tidak terpasang') + '); verifikasi runtime dilakukan di browser nyata.');
-} else if (results) {
+ok('Core WASM aktif dan mengenal moc v6',
+  !!results?.core && !results.bootFailed &&
+  Math.floor(results.core.version / 2 ** 24) === 6 && results.core.latest >= 6,
+  JSON.stringify(results?.core || results?.bootError || "runtime gagal"));
+if (results && !results.bootFailed && process.env.LUMIMI_TEST_REAL_MODELS === "1") {
   ok('moc v5: fromMoc OK + model hidup dengan drawable > 0',
     results.v5 && results.v5.moc && results.v5.modelOk,
     JSON.stringify(results.v5));
-  ok('moc v6 (ren): fromMoc OK + model hidup dengan drawable > 0',
+  ok('moc v6: fromMoc OK + model hidup dengan drawable > 0',
     results.v6 && results.v6.moc && results.v6.modelOk,
     JSON.stringify(results.v6));
+} else if (results?.core) {
+  console.log('  Model pribadi tidak diperlukan; LUMIMI_TEST_REAL_MODELS=1 untuk probe rig v5/v6.');
 }
 
 section('D. Fase 7: shim stamp versi app.js sudah dihapus — tidak boleh kembali');

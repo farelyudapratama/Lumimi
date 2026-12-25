@@ -88,6 +88,7 @@ function bubble(text: string, ms = 3500, reason = ""): void {
 const state = {
   model: null as any,
   clickThrough: false,
+  clickThroughSupported: false,
   /** Rotasi sway idle (rad) — swing menumpuk di atasnya. */
   swayT: 0,
   swing: initialSwingState(),
@@ -380,18 +381,32 @@ function paintThrough(on: boolean): void {
 }
 
 function startClickThroughPoll(): void {
-  setInterval(async () => {
+  const refresh = async () => {
     if (!transport.isEmbedded()) return;
     try {
-      const st = await transport.getJson<{ running: boolean; clickThrough: boolean }>("/api/pet/state");
-      const on = !!st.clickThrough;
+      const st = await transport.getJson<{ running: boolean; clickThrough: boolean; clickThroughSupported?: boolean }>("/api/pet/state");
+      state.clickThroughSupported = st.running && st.clickThroughSupported === true;
+      const b = el("b-through");
+      if (b) b.hidden = !state.clickThroughSupported;
+      const on = state.clickThroughSupported && !!st.clickThrough;
       if (on !== state.clickThrough) {
         state.clickThrough = on;
         applyClickThroughBaseline(on);
       }
       paintThrough(on);
-    } catch {}
-  }, 1500);
+    } catch {
+      // Capability tidak diketahui / koneksi terputus: pulihkan input.
+      state.clickThroughSupported = false;
+      const b = el("b-through");
+      if (b) b.hidden = true;
+      if (state.clickThrough) {
+        state.clickThrough = false;
+        applyClickThroughBaseline(false);
+      }
+    }
+  };
+  void refresh();
+  setInterval(refresh, 1500);
 }
 
 /** Baseline ignore saat klik-tembus berubah: ON → menembus penuh (lubang
@@ -857,6 +872,7 @@ function wireButtons(): void {
   el("b-stop")?.addEventListener("click", resetVoice);
   const bThrough = el("b-through");
   bThrough?.addEventListener("click", async () => {
+    if (!state.clickThroughSupported) return;
     try {
       const d = await transport.postJson<{ clickThrough: boolean }>("/api/pet/clickthrough", {
         on: !bThrough.classList.contains("active"),
@@ -866,7 +882,7 @@ function wireButtons(): void {
       paintThrough(state.clickThrough);
     } catch {}
   });
-  if (bThrough) bThrough.hidden = !transport.isEmbedded();
+  if (bThrough) bThrough.hidden = true;
   el("b-close")?.addEventListener("click", () => void closePet());
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") void closePet();

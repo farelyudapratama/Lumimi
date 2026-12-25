@@ -157,6 +157,29 @@ bun run dev            # buka http://127.0.0.1:8310 di browser
 Build pertama mengunduh Cubism Core resmi dari CDN Live2D (kode proprietary mereka, diatur
 lisensinya sendiri, tidak ikut di-commit).
 
+### Build dari source Linux (eksperimental)
+
+Dukungan Linux dikembangkan di workspace Rust yang sama. Shell native memakai
+WebKitGTK 4.1; developer Windows tidak perlu memasang toolchain/library Linux.
+Installer rilis masih khusus Windows untuk saat ini.
+
+Pada Ubuntu/Debian yang menyediakan WebKitGTK 4.1:
+
+```bash
+sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
+bun install --frozen-lockfile
+bun run build
+cargo build -p lumimi --locked
+cargo run -p lumimi
+```
+
+Backend headless dapat memakai `bun run dev` atau
+`cargo test -p live2d-core -p live2d-engine --locked` tanpa WebKitGTK.
+Fallback awal Pet berupa jendela biasa; kursor global, klik-tembus, integrasi
+desktop, runtime suara native Linux dan packaging belum didukung. Lihat
+[rencana Linux](docs/PLAN-LINUX.md) serta
+[status verifikasi](docs/STATUS-LINUX-PORT.md).
+
 ## Privasi, garis besarnya
 
 - Server HTTP Lumimi bind ke loopback secara default.

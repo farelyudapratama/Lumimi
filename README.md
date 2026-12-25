@@ -157,6 +157,29 @@ bun run dev            # open http://127.0.0.1:8310 in a browser
 The first build downloads the official Cubism Core from the Live2D CDN (their
 proprietary code, under its own license, never committed).
 
+### Experimental Linux source build
+
+Linux support is being developed on the same Rust workspace. The native shell
+builds against WebKitGTK 4.1; Windows development does not require Linux
+toolchains or libraries. Released installers remain Windows-only for now.
+
+On Ubuntu/Debian with WebKitGTK 4.1:
+
+```bash
+sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
+bun install --frozen-lockfile
+bun run build
+cargo build -p lumimi --locked
+cargo run -p lumimi
+```
+
+For a headless backend, use `bun run dev` or
+`cargo test -p live2d-core -p live2d-engine --locked` without WebKitGTK.
+The initial Pet fallback is a regular window; global cursor, click-through,
+native desktop integration, Linux speech runtime and packaging are not yet
+supported. See [the Linux roadmap](docs/PLAN-LINUX.md) and
+[verification status](docs/STATUS-LINUX-PORT.md).
+
 ## Privacy, in short
 
 - Lumimi's HTTP server listens on loopback by default.

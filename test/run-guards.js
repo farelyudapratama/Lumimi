@@ -30,15 +30,17 @@ for (const f of files) {
   process.stdout.write('\n=== ' + f + ' ===\n');
   process.stdout.write(out);
 
-  const lines = out.split('\n').filter(l => /\d+\s+passed,\s*\d+\s+failed/.test(l));
+  const lines = out.split('\n').filter(l => /\d+\s+pass(?:ed)?,\s*\d+\s+fail(?:ed)?/.test(l));
   const summary = lines.length ? lines[lines.length - 1] : null;
 
   if (summary) {
-    const m = summary.match(/(\d+)\s+passed,\s*(\d+)\s+failed/);
+    const m = summary.match(/(\d+)\s+pass(?:ed)?,\s*(\d+)\s+fail(?:ed)?/);
     const p = m ? Number(m[1]) : 0;
     const fl = m ? Number(m[2]) : 0;
-    totalPass += p; totalFail += fl; suitesRun++;
-    if (fl > 0 && !firstFailure) firstFailure = f;
+    // Jangan menyembunyikan exit non-zero walau suite mengklaim 0 gagal.
+    const detectedFail = fl || (res.status !== 0 ? 1 : 0);
+    totalPass += p; totalFail += detectedFail; suitesRun++;
+    if (detectedFail > 0 && !firstFailure) firstFailure = f;
   } else {
     if (res.status === 0) {
       suitesSkipped++;

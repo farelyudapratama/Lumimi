@@ -27,6 +27,7 @@ export function modelGuide(available: number) {
 }
 
 function hardware(info: DesktopInfo) {
+  if (!info.ram) return t("desk.noHardware");
   return t("desk.hardware", {
     total: (info.ram / 2 ** 30).toFixed(1),
     available: (info.available / 2 ** 30).toFixed(1),
@@ -69,7 +70,7 @@ export function localWizard(onSaved: (config: any, id: string) => void) {
     if (!panel.open) return;
     try {
       const info = await desktopInfo();
-      advice.textContent = hardware(info) + " " + t(modelGuide(info.available));
+      advice.textContent = info.ram ? hardware(info) + " " + t(modelGuide(info.available)) : t("desk.noHardware");
     } catch {
       advice.textContent = t("desk.noHardware");
     }
@@ -186,6 +187,10 @@ export function desktopPanel() {
     notify = toggle("desk.notify"),
     keys = toggle("desk.keys");
   const apply = (info: DesktopInfo) => {
+    if (info.supported === false) {
+      panel.hidden = true;
+      return;
+    }
     startup.checked = info.startup;
     tray.checked = info.prefs.tray;
     notify.checked = info.prefs.notifications;

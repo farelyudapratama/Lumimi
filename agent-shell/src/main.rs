@@ -33,16 +33,23 @@
 // (src/client/transport/index.ts, PROBE_FIRST..PROBE_LAST) supaya fallback
 // probe frontend menemukan server yang pindah. URL argumen eksplisit
 // (Lumimi.exe / pet yang diluncurkan server) selalu dihormati apa adanya.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
+#[cfg(windows)]
+mod pet_native;
+#[cfg(not(windows))]
+#[path = "pet_fallback.rs"]
 mod pet_native;
 mod daily;
 #[cfg(windows)]
+mod desktop;
+#[cfg(not(windows))]
+#[path = "desktop_fallback.rs"]
 mod desktop;
 
 /// Perintah IPC — frontend ter-embed (origin lokal) memanggil logika core
@@ -112,7 +119,10 @@ fn pet_no_activate(app: tauri::AppHandle, on: bool) -> bool {
 /// fetch"). `name` = preferensi nama dari kolom nama (kosong → stem file
 /// *.model3.json).
 #[tauri::command]
-async fn import_model_dialog(name: Option<String>) -> Result<serde_json::Value, String> {
+async fn import_model_dialog(
+    name: Option<String>,
+    paths: tauri::State<'_, live2d_core::paths::AppPaths>,
+) -> Result<serde_json::Value, String> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new().pick_folder()
     })
@@ -122,7 +132,6 @@ async fn import_model_dialog(name: Option<String>) -> Result<serde_json::Value, 
         // User menutup dialog tanpa memilih — bukan error.
         return Ok(serde_json::json!({ "ok": false, "cancelled": true }));
     };
-    let paths = live2d_core::paths::AppPaths::detect();
     let (status, out) = live2d_core::model::import_model_folder(
         &paths.model_dir,
         &paths.data_dir,
@@ -167,24 +176,24 @@ fn build_pet_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     if app.get_webview_window("pet").is_some() {
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, "pet", WebviewUrl::App("pet.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "pet", WebviewUrl::App("pet.html".into()))
         .title("Lumimi Pet")
         .inner_size(420.0, 640.0)
+        .resizable(false);
+    // Windows: pertahankan overlay yang sudah ada. Platform lain memakai
+    // jendela biasa yang dapat dipindahkan/ditutup sampai backend input
+    // global dan kemampuan compositor benar-benar tersedia.
+    #[cfg(windows)]
+    let builder = builder
         .position(40.0, 40.0)
-        .decorations(false) // tanpa frame — murni overlay
-        .transparent(true) // latar tembus pandang: karakter melayang
-        .always_on_top(true) // native, tanpa trik PowerShell SetWindowPos
-        .skip_taskbar(true) // pet bukan aplikasi biasa, jangan isi taskbar
-        .resizable(false)
-        .build()?;
-    // Desktop-pet sejati: tak mencuri fokus dari app yang sedang dipakai
-    // user (WS_EX_NOACTIVATE via set_focusable). Konsekuensi Esc tak hidup
-    // tanpa fokus — tombol Tutup di bar tetap berfungsi.
-    if let Some(w) = app.get_webview_window("pet") {
-        let _ = w.set_focusable(false);
-    }
-    // Indra kursor native (thread push-event `pet://cursor`) — hidup selama
-    // jendela pet ada, mati sendiri saat ditutup (pet_native.rs).
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true);
+    let window = builder.build()?;
+    #[cfg(windows)]
+    let _ = window.set_focusable(false);
+    let _ = window;
     pet_native::ensure_sense_thread(app.clone());
     Ok(())
 }
@@ -330,6 +339,8 @@ fn main() {
     let label = "main";
     tauri::Builder::default()
         .manage(port)
+        // IPC dan server harus berbagi resolusi path yang sama.
+        .manage(paths)
         // Token handshake untuk verifikasi loopback di frontend (transport +
         // pet.html): port yang sama bisa saja diduduki server asing/instalasi
         // lain — tanpa token, frontend bisa bicara ke backend yang salah.
@@ -341,7 +352,6 @@ fn main() {
             daily::companion_session,
             daily::agenda_command,
             daily::companion_settings,
-            #[cfg(windows)]
             desktop::desktop_control,
             core_version,
             server_port,
@@ -355,7 +365,7 @@ fn main() {
         .setup(move |app| {
             let scheduler = app.handle().clone();
             tauri::async_runtime::spawn(live2d_core::agenda::schedule(
-                live2d_core::paths::AppPaths::detect().data_dir,
+                app.state::<live2d_core::paths::AppPaths>().data_dir.clone(),
                 move || { let _ = tauri::Emitter::emit(&scheduler, "agenda-changed", ()); }
             ));
             // Daftarkan pembuka/penutup pet in-process ke core (server yang
@@ -372,6 +382,7 @@ fn main() {
                 let _ = live2d_core::pet::register_pet_host(live2d_core::pet::PetHost {
                     open: Arc::new(opener),
                     close: Arc::new(closer),
+                    click_through_supported: pet_native::CLICK_THROUGH_SUPPORTED,
                 });
             }
             // Halaman dari aset ter-embed (frontendDist → binary) — origin
@@ -386,14 +397,14 @@ fn main() {
             .title("Lumimi");
             // Jendela utama: aplikasi biasa — berdekorasi, bisa diresize,
             // dibuka langsung maximize (permintaan user 2026-10-01).
-            let main = builder
+            let _main = builder
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(700.0, 520.0)
                 .center()
                 .maximized(true)
                 .build()?;
             #[cfg(windows)]
-            desktop::install(&main);
+            desktop::install(&_main);
             if !ready {
                 // Server belum ada saat jendela dibuat → WebView menampilkan
                 // halaman error. Pantau port dan reload begitu server naik.
@@ -422,6 +433,10 @@ fn main() {
                 if label == "main" && desktop::hide_on_close(_app) {
                     api.prevent_close();
                 }
+            }
+            #[cfg(not(windows))]
+            if let tauri::RunEvent::WindowEvent { ref label, event: tauri::WindowEvent::CloseRequested { .. }, .. } = event {
+                if label == "main" { _app.exit(0); }
             }
             // Jendela pet in-process ditutup user (Esc/tombol) → sinkronkan
             // state core (padanan deteksi proses-mati jalur spawn).

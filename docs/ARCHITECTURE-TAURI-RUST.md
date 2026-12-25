@@ -4,6 +4,9 @@ Lumimi dikemas sebagai satu executable aplikasi Windows, `Lumimi.exe`. Shell
 Tauri meng-host backend Rust di proses yang sama dan memuat frontend ter-embed
 di WebView2. Bun menjalankan bundling dan test saat pengembangan. Server
 mandiri `live2d-core` memakai backend yang sama untuk pengembangan di browser.
+Port Linux eksperimental memakai Tauri/WebKitGTK dengan backend desktop
+fallback. Windows tetap jalur rilis. Lihat [rencana Linux](PLAN-LINUX.md) dan
+[status gate verifikasi](STATUS-LINUX-PORT.md).
 
 ## 1. Tanggung jawab komponen
 
@@ -27,7 +30,8 @@ tersedia dari origin lokal Tauri.
 Paket portable menyertakan `static/` di samping executable. Axum memakai
 folder itu untuk klien HTTP seperti browser dev, halaman OBS, dan harness
 motion. [`AppPaths`](../core/src/paths.rs) menentukan root dan lokasi data
-yang dipakai core. Model, sheet, motion, dan konfigurasi berada di
+yang dipakai core. Shell menyimpan satu AppPaths pada state Tauri untuk IPC
+dan backend agar cwd tidak dideteksi ulang per command. Model, sheet, motion, dan konfigurasi berada di
 `data/`. Memori kerja Agent berada di `.agent-memory/` di root aplikasi.
 
 WebView2 menyediakan runtime jendela. Fitur browser Assistant dan harness

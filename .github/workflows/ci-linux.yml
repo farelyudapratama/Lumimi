@@ -1,0 +1,41 @@
+name: CI Linux
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  core-headless:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Core and engine (no WebKitGTK or display setup)
+        run: |
+          cargo test -p live2d-core -p live2d-engine --locked
+          cargo build -p live2d-core --locked
+          python3 scripts/smoke-core.py --binary target/debug/live2d-core
+  native-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - name: Linux system development dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev xvfb xauth x11-utils dbus-x11
+      - name: Shared frontend tests
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          bunx tsc --noEmit
+          bun run test
+      - name: Native Linux tests and executable
+        run: |
+          cargo test --workspace --locked
+          cargo build -p lumimi --locked
+      - name: X11 virtual display smoke (not Wayland)
+        run: dbus-run-session -- xvfb-run -a python3 scripts/smoke-linux.py --binary target/debug/Lumimi

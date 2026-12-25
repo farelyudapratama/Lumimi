@@ -209,6 +209,7 @@ export const DICT_EN: Record<string, string> = {
   // ── pet — Desktop Pet panel ────────────────────────────────────
   "pet.title": "Desktop Pet",
   "pet.hint1": "Drag your character to move Pet. Choose Talk in the Pet window to record a message. Pet stays open when you return to Chat.",
+  "pet.hintFallback": "Use the window title bar to move Pet. Choose Talk to record a message. Click-through is not available on this platform yet.",
   "pet.open": "Open Pet",
   "pet.choose": "Choose character",
   "pet.chat": "Back to Chat",

@@ -413,6 +413,13 @@ Indonesia atau Inggris, atau mendeteksi otomatis.
 
 ## Desktop Pet
 
+**Preview Linux:** shell memakai jendela biasa berdekorasi, tanpa sensor
+global. `GET /api/pet/state` menyertakan `clickThroughSupported`; klik-tembus
+hanya tersedia jika host in-process aktif mendukungnya. Core menolak ON jika
+capability tidak ada; UI menyembunyikan tombol dan memulihkan input jika
+status tak diketahui. Jendela biasa dapat dipindahkan lewat bilah judul.
+Fitur overlay X11/Wayland belum dinyatakan lulus pengujian native.
+
 Web murni tidak bisa menembus desktop; pet berjalan di jendela aplikasi
 terpisah. SATU PROSES: pet adalah window Tauri KEDUA ("pet") dalam
 `Lumimi.exe` yang sama — dibuka/tutup lewat `/api/pet/launch|close`

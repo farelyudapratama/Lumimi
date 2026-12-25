@@ -1,12 +1,12 @@
 //! Command privat dua jendela lokal Lumimi.
 use serde_json::{json, Value};
-use tauri::{Emitter, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 
 fn data(window: &WebviewWindow) -> Result<std::path::PathBuf, String> {
     if !matches!(window.label(), "main" | "pet") {
         return Err("Jendela tidak diizinkan".into());
     }
-    Ok(live2d_core::paths::AppPaths::detect().data_dir)
+    Ok(window.state::<live2d_core::paths::AppPaths>().data_dir.clone())
 }
 
 #[tauri::command]
@@ -26,7 +26,7 @@ pub fn companion_session(window: WebviewWindow, cmd: Value) -> Result<Value, Str
 pub async fn agenda_command(window: WebviewWindow, cmd: Value) -> Result<Value, String> {
     let path = if window.label() == "capture" && cmd["op"] == "save" && cmd["item"]["revision"] == 0
     {
-        live2d_core::paths::AppPaths::detect().data_dir
+        window.state::<live2d_core::paths::AppPaths>().data_dir.clone()
     } else {
         data(&window)?
     };

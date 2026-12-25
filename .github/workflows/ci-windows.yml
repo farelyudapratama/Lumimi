@@ -1,0 +1,29 @@
+name: CI Windows
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - name: Install locked frontend dependencies
+        run: bun install --frozen-lockfile
+      - name: Build frontend
+        run: bun run build
+      - name: Typecheck
+        run: bunx tsc --noEmit
+      - name: Shared frontend tests
+        run: bun run test
+      - name: Native Windows tests
+        run: cargo test --workspace --locked
+      - name: Native Windows executable
+        run: cargo build -p lumimi --locked
+      - name: Verify Windows executable
+        run: |
+          if (!(Test-Path target/debug/Lumimi.exe)) { throw "Missing Windows executable" }
