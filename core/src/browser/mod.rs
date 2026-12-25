@@ -376,7 +376,10 @@ impl BrowserManager {
         // membedakannya dari tutup-SENGAJA (close/set_engine, launched=false)
         // adalah flag `launched`. Tutup sengaja tidak dibuka ulang.
         let reaped = self.reap_if_dead();
-        let orphaned = !reaped && self.launched && self.client.is_none();
+        // WebSocket dapat putus tanpa proses Chromium ikut mati. Jangan
+        // membiarkan client tertutup menggantung tool atau menyisakan proses
+        // lama pada percobaan launch berikutnya.
+        let orphaned = !reaped && self.launched && !self.connected();
         if (reaped || orphaned) && self.launched {
             let root = self
                 .root
@@ -391,6 +394,10 @@ impl BrowserManager {
     }
 
     async fn launch(&mut self, root: &Path) -> Result<(), String> {
+        // Hanya proses milik manager ini yang dihentikan/reap. Khusus CDP
+        // disconnected tapi proses masih hidup, jangan overwrite Child dan
+        // meninggalkan browser/profil lama. Preserve grants dan engine pref.
+        self.reset(None);
         let result = self.launch_inner(root).await;
         if let Err(error) = &result {
             self.reset(Some(error.clone()));
@@ -1474,6 +1481,30 @@ mod tests {
             "harusnya sampai tahap spawn — malah: {err}"
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn launch_reaps_live_managed_child_before_failed_reconnect() {
+        let root = tempfile::tempdir().unwrap();
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let mut manager = BrowserManager::default();
+        manager.process = Some(child);
+        manager.launched = true;
+        manager.executable = Some(
+            root.path().join("missing-chromium").to_string_lossy().into_owned(),
+        );
+        assert!(manager.launch(root.path()).await.is_err());
+        assert!(manager.process.is_none());
+        assert!(!manager.launched);
+        assert!(
+            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+            "the previous managed process must be killed and reaped"
+        );
     }
 
     /// Jalur agent nyata: browser_open lewat agent_exec HARUS bisa membuka

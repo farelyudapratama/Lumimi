@@ -260,3 +260,70 @@ Xvfb, xauth, x11-utils dan DBus. Xvfb bukan bukti Wayland atau GPU nyata.
   distro bersih memerlukan runner/perangkat nyata. musl/Alpine, 32-bit,
   CUDA Linux dan integrasi compositor khusus belum didukung. Jangan
   promosi preview ini menjadi rilis stabil sebelum gate native terkait.
+
+## Validasi lanjutan setelah fase 5 (2026-12-25)
+
+- Stress offline core pada 4 instance / 12 worker (1.260 HTTP request
+  campuran), kemudian 8 instance / 32 worker (7.072 request): lulus.
+  Tulisan config konkuren tetap JSON valid, secret termasking, root
+  terpisah, restart mempertahankan ID/config, body oversized ditolak,
+  input malformed/traversal serta path/layout salah gagal aman.
+- Insiden tidak terprediksi: putus WebSocket CDP sementara proses
+  Chromium masih hidup meninggalkan Child lama. Reproduksi dengan server
+  CDP sintetis TCP/WebSocket dan executable fixture sebelum patch gagal;
+  setelah patch lulus. Manager mendeteksi socket tertutup dan menghentikan
+  serta reap Child miliknya sebelum launch ulang, mempertahankan grant
+  dan engine preference, tidak membuka ulang setelah close disengaja.
+  Regression unit Linux mereap proses hidup walau launch ulang gagal.
+  Smoke sintetis juga menguji launch, private-origin gate, AX password
+  redaction, kill/crash, reconnect eksplisit/otomatis, close dan retry.
+  Kedua smoke baru masuk gate core-headless CI Linux terpisah; Windows
+  tetap tidak harus build Linux.
+- Frontend: bundle, typecheck, 808 unit dan 364 guard lulus. Gate Rust
+  seluruh workspace: 296 core + 9 engine + 7 shell (312 lulus,
+  0 gagal, 4 ignored manual).
+- Lifecycle dpkg asli dalam namespace disposable: install versi fixture
+  lebih lama (payload sama), upgrade ke deb, reinstall, remove/purge,
+  reinstall/purge; data model/config user sintetis dan mode file tetap
+  utuh. Database kosong memakai --force-depends HANYA dalam tes transaksi
+  terisolasi, bukan cara instalasi produk.
+- Rootfs official x86-64 (manifest/layer SHA-256 terverifikasi):
+  Debian 13-slim dan Ubuntu 24.04, dependency apt ter-resolve dan arsip
+  terunduh melalui metadata repositori bertanda tangan; dpkg unpack/
+  configure penuh terhambat pada pre-dependency systemd, D-Bus dan
+  perubahan UID/GID dalam sandbox. Paket Lumimi dan runtime diekstrak;
+  ldd shell tanpa missing library dan core headless sebagai UID 1000
+  dengan assets paket, XDG serta restart lulus di keduanya.
+- Fedora 44: DNF resolve/download dependency dan memasang RPM Lumimi,
+  tetapi transaksi keseluruhan gagal pada cap_set_file GStreamer dan
+  chown cups-filesystem; bukan instalasi lengkap. Ekstraksi hanya library
+  GStreamer dari RPM yang sudah diunduh memungkinkan ldd shell dan core
+  UID 1000 dengan XDG/restart lulus (bukan bypass instalasi). RPM lokal
+  belum ditandatangani; DNF memeriksa paket dependency repositori.
+- Arch: pacman resolve full upgrade+dependency (138 paket); arsip dan
+  digest diperiksa terhadap database mirror. Native transaction dengan
+  LocalFileSigLevel Required gagal sebelum instalasi pada chown
+  direktori download. Signature verification belum selesai; tidak
+  menonaktifkan signature check. Tidak mengklaim ldd/core Arch lulus.
+- Chromium native Debian: dependency diekstrak, ldd tidak missing;
+  launch headless dengan sandbox browser normal gagal pada socket Unix
+  EPERM (juga crashpad ptrace). Tidak memakai --no-sandbox. Smoke CDP
+  di atas sintetis, bukan Chromium nyata. Tidak tersedia dev GPU, audio,
+  webcam, FUSE atau virtual machine KVM. Rootfs adalah tes userland,
+  bukan boot OS penuh; Windows native, ARM64, X11/Wayland nyata, GUI
+  Live2D, tray, hotkey, mic dan hardware tetap perlu runner asli.
+
+Reproduksi lokal (setelah build sesuai AGENTS.md; smoke seluruhnya
+menggunakan data fixture, tidak mengubah data user):
+
+```bash
+python3 scripts/smoke-core-stress.py --binary target/debug/live2d-core --instances 8 --threads 32 --rounds 50
+python3 scripts/smoke-browser-cdp.py --binary target/debug/live2d-core
+python3 scripts/smoke-package-lifecycle.py --deb dist/linux-x86_64/lumimi_0.1.3_amd64.deb
+python3 scripts/smoke-distro-core.py --rootfs /path/to/prepared-rootfs --binary target/debug/live2d-core
+```
+
+Dua smoke terakhir memerlukan bubblewrap, namespace user, dan (untuk
+rootfs) library runtime + paket Lumimi yang sudah disiapkan; gunakan
+`--portable /path/to/Lumimi` bila menguji artefak portable. Seluruh gate
+remote/matriks manual masih belum dijalankan; perubahan lokal tanpa push.

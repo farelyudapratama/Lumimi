@@ -14,6 +14,8 @@ jobs:
           cargo test -p live2d-core -p live2d-engine --locked
           cargo build -p live2d-core --locked
           python3 scripts/smoke-core.py --binary target/debug/live2d-core
+          python3 scripts/smoke-core-stress.py --binary target/debug/live2d-core
+          python3 scripts/smoke-browser-cdp.py --binary target/debug/live2d-core
   native-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
