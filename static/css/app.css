@@ -1726,6 +1726,27 @@ input[type="range"]::-moz-range-thumb {
   background: var(--accent-subtle);
 }
 
+.model-sources { margin-top: 14px; font-size: 13px; color: var(--text); }
+.model-sources a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--ink-2);
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.model-sources a:hover, .model-sources a:focus-visible {
+  background: var(--ink-3);
+  border-color: var(--lamp);
+}
+.model-sources small { display: block; margin-top: 3px; font-size: 12px; }
+.model-sources a > span:last-child { color: var(--lamp-soft); white-space: nowrap; }
 .model-list {
   display: flex;
   flex-direction: column;

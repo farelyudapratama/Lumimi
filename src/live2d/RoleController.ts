@@ -1,9 +1,11 @@
 /** Role mapping → ParameterController (model-agnostic). */
 import { mapRoles, writeRef, roleDefaultOf, type ParamRange } from "../client/engine/role-mapping";
 import { ParameterController } from "./ParameterController";
+import { resolveAngleDrivers } from "./physics-drivers";
 import type { CubismModel } from "./cubism/model/cubismmodel";
 
 export class RoleController {
+  readonly physicsRoles: Record<string, string>;
   private roleToId: Record<string, string> = {};
   private rangeByRole: Record<string, ParamRange | null> = {};
   private paramCtrl: ParameterController;
@@ -13,9 +15,12 @@ export class RoleController {
     paramSet: Set<string>,
     official?: { eyeBlinkIds: string[]; lipSyncIds: string[] },
     overrides?: Record<string, string> | null,
+    drivers = new Map<string, string>(),
   ) {
     this.paramCtrl = new ParameterController(model);
     this.roleToId = mapRoles(paramSet, official, overrides);
+    this.physicsRoles = resolveAngleDrivers(this.roleToId, drivers, paramSet, overrides);
+    Object.assign(this.roleToId, this.physicsRoles);
     // bangun range per role
     for (const role in this.roleToId) {
       const id = this.roleToId[role];

@@ -90,6 +90,7 @@
             <div class="se-actions">
               <button id="btn-empty-folder" data-i18n="start.folder">Pilih folder</button>
               <button id="btn-empty-zip" data-i18n="stage.empty.pickZip">Impor .zip</button>
+              <button data-settings="karakter" data-i18n="start.findModel">Cari model</button>
             </div>
           </div>
           <button class="mini-btn se-dock" data-settings="karakter" data-i18n="start.character">Impor karakter Live2D</button>
@@ -346,6 +347,19 @@
               <input id="input-model-folder" type="file" webkitdirectory directory multiple hidden />
               <button id="btn-pick-zip" class="mini-btn" data-i18n="stage.empty.pickZip">Impor .zip</button>
               <input id="input-model-zip" type="file" accept=".zip,application/zip" hidden />
+            </div>
+            <div class="model-sources">
+              <strong data-i18n="cfg.modelSources">Model dengan paket gerak Lumimi</strong>
+              <p class="hint" data-i18n="cfg.modelSourcesHint">Unduh model dari halaman kreator, lalu impor di atas. Paket gerak aktif otomatis jika versi model cocok.</p>
+              <a href="https://booth.pm/en/items/7766317" target="_blank" rel="noopener noreferrer">
+                <span><b>Lumine</b> · Ikurumiyumu<small data-i18n="cfg.modelLumine">40 gerakan · Fan art nonkomersial</small></span>
+                <span>BOOTH ↗</span>
+              </a>
+              <a href="https://vgen.co/KAMIYA/product/deepseek-chan-deepseek-free-live2d-model-layered-psd-psd/1c55a71a-2747-4616-819d-2dc0a934089d" target="_blank" rel="noopener noreferrer">
+                <span><b>DeepSeek-chan</b> · KAMIYA<small data-i18n="cfg.modelDeepSeek">82 gerakan · Pilih versi Live2D</small></span>
+                <span>VGen ↗</span>
+              </a>
+              <p class="hint" data-i18n="cfg.modelTerms">Model tidak disertakan. Periksa ketentuan kreator sebelum menggunakan atau menyiarkan karakter.</p>
             </div>
           </details>
 

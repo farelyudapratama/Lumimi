@@ -1575,8 +1575,11 @@
       const leftRoom = Math.max(1, refX);
       const rightRoom = Math.max(1, W - refX);
 
-      const rawY = e.clientY - refY;
-      const rawX = e.clientX - refX;
+      // Posisi mata memakai ruang panggung; pointer memakai ruang viewport.
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const rawY = (e.clientY - rect.top) * H / rect.height - refY;
+      const rawX = (e.clientX - rect.left) * W / rect.width - refX;
 
       const ny = clamp(-rawY / (rawY < 0 ? upRoom : downRoom), -1, 1);
       const nx = clamp(rawX / (rawX < 0 ? leftRoom : rightRoom), -1, 1);
@@ -2342,7 +2345,7 @@
     );
     state.modelParams = new Set(paramIds);
 
-    state.caps.ids = mapRoles(state.modelParams, getOfficialGroups(m));
+    state.caps.ids = { ...mapRoles(state.modelParams, getOfficialGroups(m)), ...m.physicsRoles };
     const R = state.caps.ids;
     state.caps.hasHead = !!(R.angleX || R.angleY);
     state.caps.hasEyes = !!(
@@ -8535,6 +8538,7 @@
       if (state.model === model) {
         const reserved = (state.lastSheet?.presets?.user || [])
           .filter(p => p.category === "gerak").map(p => p.name);
+        model.setPackOwner?.(param => motionRuntime?.packOwner(param));
         motionRegistry.registerPack(model.mocSha256, __t, reserved, {
           roles: state.caps.ids || {}, ranges: state.paramRange,
         });
@@ -10831,6 +10835,7 @@
       new Set(rawParams.map((p) => p.id)),
       getOfficialGroups(m),
     );
+    Object.assign(roleIds, m.physicsRoles);
     const ROLE_ID_SET = new Set(Object.values(roleIds).filter(Boolean));
 
     const isToggleShaped = (p) =>
@@ -11289,7 +11294,7 @@
     state.caps.params = set;
 
     if (sheet.roleIds && typeof sheet.roleIds === "object")
-      state.caps.ids = sheet.roleIds;
+      state.caps.ids = { ...sheet.roleIds, ...state.model?.physicsRoles };
     const c = sheet.controls || {};
     state.caps.hasHead = !!c.head;
     state.caps.hasEyes = !!c.eyes;
@@ -11358,7 +11363,8 @@
     return {
       modelParams: sheet.params.map((p) => p.id),
 
-      roleIds: sheet.roleIds || {},
+      // Gunakan hasil hidrasi: sheet lama masih bisa menunjuk output physics.
+      roleIds: { ...state.caps.ids },
 
       paramGroups: sheet.params.reduce((acc, p) => {
         if (p && p.id) acc[p.id] = resolveParamGroup(sheet, p.id, p.group);

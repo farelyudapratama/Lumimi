@@ -5,6 +5,9 @@ import { MotionRuntime } from "../src/client/animation/motion-runtime";
 import { packMotions } from "../src/client/motion-packs";
 import pack from "../src/client/motion-packs/lumine.json";
 import eyes from "../src/client/motion-packs/lumine-eyes.json";
+import deepseek from "../src/client/motion-packs/deepseekchan.json";
+import { scenes } from "../src/client/motion-packs/deepseek-scenes";
+import { palmPreview } from "../src/live2d/palm";
 
 const t = (key: string) => key;
 const motions = packMotions(pack.mocSha256, t);
@@ -17,6 +20,132 @@ const rig = {
     ...Object.fromEntries(Object.values(eyes.effects).map(id => [id, { min: 0, def: 0, max: 1 }])),
   },
 };
+
+test("lambaian: hanya mesh tangan rig cocok yang dibalik, lalu dipulihkan walau draw gagal", () => {
+  const { base, fingers, wrist, knuckles } = deepseek.palm;
+  const ids = [base, ...fingers, "manset"];
+  const verts = ids.map(() => new Float32Array(64));
+  for (const i of knuckles) verts[0][2 * i + 1] = 1;
+  for (const i of wrist) verts[0][2 * i + 1] = 0;
+  verts[1].set([1, 2]);
+  verts.at(-1)!.set([3, 4]);
+  const before = verts.map(v => v.slice());
+  expect(palmPreview(pack.mocSha256, ids, verts)).toBeNull();
+  expect(palmPreview(deepseek.mocSha256, ids.slice(1), verts)).toBeNull();
+  const palm = palmPreview(deepseek.mocSha256, ids, verts)!;
+  expect(() => palm.draw(() => {
+    expect(verts[1][0]).toBe(-1);
+    expect(verts[1][1]).toBe(2);
+    expect(verts.at(-1)![0]).toBe(3);
+    throw Error("uji pemulihan");
+  })).toThrow("uji pemulihan");
+  expect(verts).toEqual(before);
+  const r = MotionRegistry.createRegistry();
+  r.registerPack(deepseek.mocSha256, t, [], { ...rig, ranges: {
+    ...rig.ranges, [palm.param]: { min: 0, def: 0, max: 1 },
+  } });
+  const runtime = new MotionRuntime(r, { applyPoseDelta() {}, clearPoseDelta() {} });
+  try {
+    runtime.play("deepseekchan_wave", { priority: 80 });
+    runtime.play("deepseekchan_thanks", { priority: 50 });
+    expect(palm.matches(runtime.packOwner(palm.param))).toBe(true);
+    runtime.play("deepseekchan_ta_da", { priority: 80 });
+    expect(palm.matches(runtime.packOwner(palm.param))).toBe(true);
+    runtime.play("deepseekchan_promise", { priority: 90 });
+    expect(runtime.packOwner(palm.param)).toBe("deepseekchan_promise");
+    expect(palm.matches(runtime.packOwner(palm.param))).toBe(false);
+  } finally { runtime.stopAll(); }
+  expect(runtime.packOwner(palm.param)).toBeUndefined();
+});
+
+test("klip khusus: semua kurva punya pengikat, waktu berurutan dan nilai dalam batas", () => {
+  const extra = [...deepseek.extra, ...scenes];
+  expect(new Set(extra.map(c => c.id)).size).toBe(42);
+  expect(new Set(extra.map(c => JSON.stringify(c.eyes.both))).size).toBe(42);
+  const check = (points: number[], duration: number, limit: number) => {
+    expect(points.length % 2).toBe(0);
+    for (let i = 0; i < points.length; i += 2) {
+      expect(points[i]).toBeGreaterThan(i ? points[i - 2] : 0);
+      expect(points[i]).toBeLessThan(duration);
+      expect(Math.abs(points[i + 1])).toBeLessThanOrEqual(limit);
+    }
+  };
+  for (const c of extra) {
+    for (const [field, points] of Object.entries(c.curves)) check(points, c.duration, FIELD_BOUNDS[field]);
+    for (const points of Object.values(c.eyes)) check(points, c.duration, 1);
+  }
+  for (const { duration, accents } of [...extra, ...Object.entries(deepseek.accents).map(([id, accents]) =>
+    ({ duration: pack.clips.find(c => c.id === id)!.duration, accents }))]) {
+    for (const [field, points] of Object.entries(accents)) {
+      expect(Object.hasOwn(deepseek.effects, field)).toBe(true);
+      check(points, duration, 1);
+    }
+  }
+});
+
+test("DeepSeek-chan: 40 adaptasi dan 42 klip khusus, efek lokal dan pergantian paket", () => {
+  const r = MotionRegistry.createRegistry();
+  const ranges = {
+    ...rig.ranges,
+    ...Object.fromEntries(Object.values(deepseek.effects).map(id => [id, { min: 0, def: 0, max: 1 }])),
+    [deepseek.effects.progress]: { min: 0, def: 0, max: 8 },
+    ...Object.fromEntries(Object.values(deepseek.drivers).map(({ id }) => [id, { min: -10, def: 0, max: 10 }])),
+  };
+  r.registerPack(deepseek.mocSha256, t, [], { ...rig, ranges });
+  expect(r.list()).toHaveLength(82);
+  expect(r.list().filter(a => a.reaction === "idle")).toHaveLength(10);
+  expect(r.get("deepseekchan_bonk")?.reaction).toBeUndefined();
+  for (const a of r.list()) {
+    expect(a.id.startsWith("deepseekchan_")).toBe(true);
+    for (const tr of a.tracks) {
+      if (tr.kind === "param") {
+        expect(Object.values(eyes.effects)).not.toContain(tr.param!);
+        expect(tr.keys[0].v).toBe(tr.keys.at(-1)!.v);
+      } else {
+        expect(["browLF", "browRF", "smileL", "bodyY", "bodyZ"]).not.toContain(tr.target!);
+      }
+    }
+  }
+  const pose = (id: string, sec: number) => evaluateAsset(r.get(`deepseekchan_${id}`)!, sec, 1);
+  const fx = deepseek.effects;
+  expect(pose("bonk", 1.9).params[fx.basin]).toBe(1);
+  expect(pose("bonk", 1.9).params[fx.dizzy]).toBe(1);
+  expect(pose("ta_da", 2).params[fx.hand]).toBe(1);
+  expect(pose("ta_da", 2).params[fx.point]).toBe(1);
+  expect(pose("lesson", 2.6).params[fx.grass]).toBe(1);
+  expect(pose("caught", 2).params[fx.sweat]).toBe(1);
+  expect(pose("caught", 2).params[fx.showA]).toBe(1);
+  expect(pose("caught", 2).params[fx.showB]).toBe(0);
+  expect(pose("caught", 2.45).params[fx.showB]).toBe(1);
+  expect(pose("happytears", 1.94).params[fx.fallR]).toBe(1);
+  expect(pose("happytears", 1.94).params[fx.fallL]).toBe(0);
+  expect(Array.from({ length: 9 }, (_, i) => pose("buffer", 0.34 + i * 0.25).params[deepseek.effects.progress]))
+    .toEqual([0, 1, 2, 3, 4, 5, 6, 7, 0]);
+  for (const id of ["buffer", "reboot"]) {
+    const phase = r.get(`deepseekchan_${id}`)!.tracks.find(tr => tr.param === deepseek.effects.progress)!;
+    expect(phase.interp).toBe("stepped");
+    expect(phase.keys.every(k => Number.isInteger(k.v))).toBe(true);
+  }
+  for (const clip of r.list()) {
+    for (const track of clip.tracks) {
+      if (["hand", "point", "grass"].includes(track.label ?? "")) expect(track.interp).toBe("stepped");
+    }
+  }
+  expect(pose("shy", 0.76).params[deepseek.effects.blush]).toBe(1);
+  expect(pose("explain", 1.1).params[deepseek.effects.point]).toBe(1);
+  expect(pose("grass", 2).params[deepseek.effects.grass]).toBe(1);
+  expect(pose("promise", 2).params[deepseek.effects.hand]).toBe(1);
+  expect(pose("professor", 1.5).params[deepseek.effects.glasses]).toBe(1);
+  expect(pose("grin", 1.2).params.m_001).toBe(-1);
+  expect(pose("tease", 1.2).params.m_002).toBe(0);
+  expect(pose("greet", 0.82).params[deepseek.drivers.bodyY.id]).toBeCloseTo(-10 / 3, 3);
+  expect(pose("greet", 0.2).roles.ey).toBePositive();
+  expect(r.nextReaction("question")?.id).toBe("deepseekchan_wait");
+  r.registerPack(pack.mocSha256, t);
+  expect(r.has("deepseekchan_greet")).toBe(false);
+  expect(r.has("deepseekchan_explain")).toBe(false);
+  expect(r.list()).toHaveLength(40);
+});
 
 test("kelopak: 40 koreografi berbeda, skala aktual, pulang ke posisi istirahat", () => {
   const assets = packMotions(pack.mocSha256, t, rig);

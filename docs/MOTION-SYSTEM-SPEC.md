@@ -175,6 +175,28 @@ Registry menggabungkan tiga sumber:
    kembali mengatur kedip. Trek mata hati hanya diputar jika afinitas dan
    opsi berani aktif dengan skor minimal 80 saat klip dipilih.
 
+   `deepseekchan.json` memakai 40 koreografi, waktu kedip dan label yang
+   sama dengan paket Lumine. Profil ini menyesuaikan amplitudo dan arah
+   lirikan, memetakan alis, senyum mata, serta input badan, dan memberi
+   aksen seperti pipi merah. Semua pengikat parameter tambahan dibatasi
+   oleh hash rig dan range aktual. Klip native tetap terdaftar terpisah.
+   Bagian `extra` berisi 18 klip khusus untuk tangan, properti dan ekspresi
+   DeepSeek-chan. Lihat [atlas 509 parameter rig ini](DEEPSEEK-CHAN-PARAMETER.md)
+   untuk rentang, jalur fisika dan kombinasi kontrol.
+   Setiap entri membawa `curves`, `eyes`, `accents` serta
+   nama terjemahan sendiri. Nilai aksen adalah deviasi dari default rig.
+   Daftar `stepped` memilih aksen diskret (sakelar tangan dan fase ikon
+   pemuatan). Sudut sendi tetap diinterpolasi agar lengan bergerak mulus.
+   Untuk `wave` dan `ta_da`, profil `palm` menentukan mesh dan sumbu lokal pergelangan.
+   Renderer mencerminkan siluet tangan selama klip paket memiliki sakelar
+   tangan aktif, lalu memulihkan vertex setelah setiap draw. Tekstur tetap asli.
+   Pemutar melepas parameter setelah klip berakhir atau diganti. Klip khusus
+   tersedia di Motion Studio dan katalog AI. `deepseek-scenes.ts` menambah
+   24 klip sehingga totalnya 82 klip paket. Tiga klip (`rustle`, `firefly`,
+   `yawn`) ikut antrean idle; komedi dengan properti tetap dipilih secara
+   eksplisit. Gerak mata mengikuti kunang-kunang dan meniup minuman adalah
+   pantomim. Katalog Director membatasi deskripsi ke 96 entri per permintaan.
+
 > **Gesture bawaan aplikasi (9 gesture prosedural `GESTURE_LIBRARY`) DIHAPUS**
 > (keputusan user, 2026-09-27): model Live2D tidak bisa memakainya secara
 > bermakna, dan daftarnya justru memenuhi prompt LLM. Paket per rig hanya

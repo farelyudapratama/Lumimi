@@ -435,6 +435,10 @@ export class Live2DView {
 
     const facade = {
       mocSha256: this.renderer.mocSha256,
+      setPackOwner(fn: (param: string) => string | undefined) {
+        if (self.renderer) self.renderer.packOwner = fn;
+      },
+      physicsRoles: this.renderer.getPhysicsRoles(),
       get x() { return t.x }, set x(v: number) { t.x = v },
       get y() { return t.y }, set y(v: number) { t.y = v },
       get rotation() { return t.rotation }, set rotation(v: number) { t.rotation = v },

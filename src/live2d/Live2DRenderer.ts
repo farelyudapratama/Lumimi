@@ -5,6 +5,7 @@
  * load asinkron cukup diatasi dengan terus menggambar (frame hitam awal
  * adalah by design), dan FBO default di-capture sekali untuk setRenderState. */
 import { CubismFramework } from "./cubism/live2dcubismframework";
+import { palmPreview } from "./palm";
 import { CubismUserModel } from "./cubism/model/cubismusermodel";
 import { CubismModelSettingJson } from "./cubism/cubismmodelsettingjson";
 import { CubismMatrix44 } from "./cubism/math/cubismmatrix44";
@@ -34,6 +35,8 @@ function ensureFramework() {
 
 export class Live2DRenderer {
   mocSha256 = "";
+  private palm: ReturnType<typeof palmPreview> = null;
+  packOwner?: (param: string) => string | undefined;
   private canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext | WebGLRenderingContext;
   private userModel: Live2DUserModel | null = null;
@@ -207,6 +210,8 @@ export class Live2DRenderer {
     const renderer: any = this.userModel.getRenderer();
     renderer.setIsPremultipliedAlpha(true);
     renderer.startUp(this.gl);
+    const drawables = this.userModel.getModel().getModel().drawables;
+    this.palm = palmPreview(this.mocSha256, drawables.ids, drawables.vertexPositions);
     renderer.loadShaders(this.shaderPath);
 
     // textures — premultiplied (pasangan setIsPremultipliedAlpha(true)) +
@@ -262,7 +267,8 @@ export class Live2DRenderer {
       const paramSet = new Set<string>();
       const pc = model ? model.getParameterCount() : 0;
       for (let i = 0; i < pc; i++) paramSet.add(model!.getParameterId(i).getString());
-      this.roleCtrl = new RoleController(model!, paramSet, { eyeBlinkIds, lipSyncIds });
+      this.roleCtrl = new RoleController(model!, paramSet, { eyeBlinkIds, lipSyncIds },
+        undefined, this.userModel.getAngleDrivers());
       console.log(`[Live2DRenderer] role map`, this.roleCtrl.getRoleMap());
     } catch (e) { console.warn("[Live2DRenderer] role map gagal", e); }
 
@@ -376,7 +382,7 @@ export class Live2DRenderer {
       this.roleCtrl = new RoleController(model, paramSet, {
         eyeBlinkIds: this.officialGroups.eyeBlinkIds,
         lipSyncIds: this.officialGroups.lipSyncIds,
-      }, overrides ?? undefined);
+      }, overrides ?? undefined, this.userModel.getAngleDrivers());
       this.userModel.setLookParameters(this.buildLookData());
       this.userModel.setBreathParameters(this.buildBreathData());
       // Fallback blink mengikuti peta role baru (deklarasi rigger tetap menang).
@@ -471,7 +477,10 @@ export class Live2DRenderer {
           renderer.setMvpMatrix(this.proj);
         }
       }
-      renderer.drawModel(this.shaderPath);
+      const palm = this.palm;
+      if (palm && palm.matches(this.packOwner?.(palm.param)) && (this.getParameter(palm.param) ?? 0) > 0.5) {
+        palm.draw(() => renderer.drawModel(this.shaderPath));
+      } else renderer.drawModel(this.shaderPath);
       if (this.pixiStateReset) {
         this.pixiStateReset();
       } else {
@@ -536,6 +545,9 @@ export class Live2DRenderer {
   }
 
   // Role API (model-agnostic)
+  getPhysicsRoles(): Record<string, string> {
+    return { ...this.roleCtrl?.physicsRoles };
+  }
   getRoleMap(): Record<string, string> | null {
     return this.roleCtrl ? this.roleCtrl.getRoleMap() : null;
   }
@@ -578,6 +590,8 @@ export class Live2DRenderer {
   }
 
   destroy() {
+    this.palm = null;
+    this.packOwner = undefined;
     // dispose: cache motion/ekspresi + scheduler, baru rantai release() base
     try { this.userModel?.dispose(); } catch {}
     for (const t of this.textures) try { this.gl.deleteTexture(t); } catch {}

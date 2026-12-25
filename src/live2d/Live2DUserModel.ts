@@ -21,6 +21,7 @@ import { CubismLookUpdater } from "./cubism/motion/cubismlookupdater";
 import { CubismBreath, BreathParameterData } from "./cubism/effect/cubismbreath";
 import { CubismBreathUpdater } from "./cubism/motion/cubismbreathupdater";
 import { CubismPhysicsUpdater } from "./cubism/motion/cubismphysicsupdater";
+import { angleDrivers } from "./physics-drivers";
 import { CubismPoseUpdater } from "./cubism/motion/cubismposeupdater";
 import type { CubismMotion } from "./cubism/motion/cubismmotion";
 import { ACubismMotion } from "./cubism/motion/acubismmotion";
@@ -260,6 +261,10 @@ export class Live2DUserModel extends CubismUserModel {
       if (id) out.push(id);
     }
     return out;
+  }
+
+  getAngleDrivers(): Map<string, string> {
+    return angleDrivers((this._physics as any)?._physicsRig);
   }
 
   /** Pipeline dua fase resmi — dipanggil tiap frame sebelum draw. */

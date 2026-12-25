@@ -46,6 +46,11 @@ kontributor, README untuk ringkasan produk.
   `static/js/bundle.js` untuk Chat dan `static/js/live2d-view.mjs` untuk
   panggung. Keduanya diabaikan Git.
 - **Karakter kurang atau terlalu lebay mengikuti mouse?** Panel konfigurasi, slider **Ekspresif kepala/mata/badan (gaze)**: per-model, live-apply, persist lewat Simpan.
+- **Mata melirik tetapi kepala diam?** Bila physics menulis penuh ke sudut
+  kepala/badan, `src/live2d/physics-drivers.ts` mencari input rotasi tunggal
+  yang mengendalikan sudut itu. Renderer dan panggung memakai input tersebut
+  juga untuk sheet lama. Override pengguna tetap didahulukan. Jalur dengan
+  beberapa input, arah terbalik, atau sumber ambigu tidak dipilih otomatis.
 - **Diam 30 menit?** Buka **Pengaturan → Percakapan → Inisiatif**, pilih **Hidup**, lalu **Simpan**. Perubahan `quietMs` berlaku tanpa memulai ulang.
 - **0 emosi?** Cek console `[exp3] adopted N`. Kalau 0, model memang tanpa `.exp3`; bikin preset `emosi` di tab Sheet.
 - **Motion karakter cuma "bawaan" di Motion Studio?** Semua `.motion3.json` di folder model kini kedetek:

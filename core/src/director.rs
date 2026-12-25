@@ -141,8 +141,8 @@ pub async fn handle_animate_text(config_path: &Path, body: &Value) -> Value {
     let char_name = sanitize_persona_text(&body.get("characterName").cloned().unwrap_or(Value::Null), 60);
 
     let motion_block = if !motions.is_empty() {
-        // Ruang untuk paket karakter setelah gerakan pengguna.
-        let lines = motions.iter().take(48).map(|m| {
+        // Muat juga klip percakapan di ujung paket besar, tetap batasi panjang katalog.
+        let lines = motions.iter().take(96).map(|m| {
             let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
             let desc = m.get("description").and_then(|v| v.as_str()).unwrap_or(id);
             let compat = m.get("compatibleEmotions").and_then(|v| v.as_array())

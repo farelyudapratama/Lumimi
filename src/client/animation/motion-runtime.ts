@@ -216,6 +216,12 @@ export class MotionRuntime {
     return id ? this.layers.some((l) => l.asset.id === id) : this.layers.length > 0;
   }
 
+  /** Layer tersimpan dari prioritas tertinggi; pemilik nonpaket tetap memblokir paket. */
+  packOwner(param: string): string | undefined {
+    const owner = this.layers.find(l => l.paramIds.includes(param));
+    return owner?.asset.fromPack ? owner.asset.id : undefined;
+  }
+
   /** Layer terbaru yang di-play (paritas pemanggil lama yang harapkan satu slot). */
   getActive(): { id: string; asset: MotionAsset } | null {
     const top = this.layers[this.layers.length - 1];
