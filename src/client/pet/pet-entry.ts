@@ -479,9 +479,9 @@ async function boot(): Promise<void> {
       else void closePet();
     });
     try {
-      const d = await transport.getJson<{ models?: string[] }>("/api/models");
+      const models = await transport.modelList();
       const selected = localStorage.getItem(selection) || localStorage.getItem("live2d_last_model");
-      const name = selected && d.models?.includes(selected) ? selected : d.models?.[0];
+      const name = selected && models.includes(selected) ? selected : models[0];
       if (name) {
         const dp = await transport.getJson<{ path?: string }>(
           "/api/model/path?name=" + encodeURIComponent(name),

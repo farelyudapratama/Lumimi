@@ -202,14 +202,33 @@
       status.textContent = text;
       status.style.color = color || "";
     };
+    const nextStep = () => {
+      const key = vtStartBtn.classList.contains("hidden") ? "flow.live"
+        : $("#vt-provider").value === "mock" ? "flow.test" : "flow.source";
+      const hint = $("#vt-next");
+      if (hint.textContent !== __t(key)) hint.textContent = __t(key);
+    };
     const reflectRunning = (r) => {
       // State tombol = state stream: tidak ada dua aksi aktif sekaligus.
       vtStartBtn.disabled = r;
       vtStopBtn.disabled = !r;
+      vtStopBtn.classList.toggle("hidden", !r);
+      vtStartBtn.classList.toggle("hidden", r);
+      $("#vt-provider").disabled = r;
+      nextStep();
     };
     reflectRunning(false);
     const onStart = async () => {
       const provider = ($("#vt-provider") || {}).value || "mock";
+      const required = provider === "twitch" ? $("#vt-channel") : provider === "youtube" ? $("#vt-video-id") : null;
+      if (required && !required.value.trim()) {
+        if ($("#vt-config").classList.contains("hidden")) $("#vt-config-open").click();
+        required.focus();
+        required.setCustomValidity(__t("guide.required"));
+        required.reportValidity();
+        required.setCustomValidity("");
+        return;
+      }
       const body = { provider };
       if (provider === "twitch") body.channel = ($("#vt-channel") || {}).value || "";
       if (provider === "youtube") {
@@ -277,6 +296,9 @@
     const onOperatorKey = (e) => { if (e.key === "Enter") onOperatorSend(); };
     const onProviderChange = () => {
       const v = ($("#vt-provider") || {}).value;
+      $("#vt-source-label").textContent = $("#vt-provider").selectedOptions[0]?.textContent || "";
+      vtStartBtn.textContent = __t(v === "mock" ? "guide.simulate" : "vt.start");
+      nextStep();
       $("#vt-row-channel").classList.toggle("hidden", v !== "twitch");
       $("#vt-row-ytid").classList.toggle("hidden", v !== "youtube");
       $("#vt-row-ytkey").classList.toggle("hidden", v !== "youtube");
@@ -317,12 +339,20 @@
     })();
     // Overlay OBS: halaman transparan untuk Browser Source. Dibuka dengan
     // ?hud=1 (panel preferensi tampil); URL untuk OBS = tanpa ?hud=1.
-    const onOverlayOpen = () => window.open(apiBase() + "/vtuber.html?hud=1", "_blank");
+    const onOverlayOpen = async () => {
+      const url = apiBase() + "/vtuber.html?hud=1";
+      if (!window.__transport?.isEmbedded()) return window.open(url, "_blank", "noopener");
+      if (!(await window.__transport.openLink(url))) {
+        window.prompt(__t("cfg.openLinkError"), url);
+      }
+    };
     $("#vt-overlay-open").addEventListener("click", onOverlayOpen);
     pollTimer = setInterval(poll, 2500);
 
     return function destroy() {
       stopped = true;
+      $("#vt-config").classList.add("hidden");
+      $("#vt-config-open").setAttribute("aria-expanded", "false");
       $("#vt-start").removeEventListener("click", onStart);
       $("#vt-stop").removeEventListener("click", onStop);
       $("#vt-provider").removeEventListener("change", onProviderChange);
@@ -378,6 +408,7 @@
       const ready = hasCharacter();
       $("#pet-character").textContent = ready ? window.__live2dAgent.characterFolderName() : "";
       launch.hidden = running || !ready;
+      $("#mode-pet [data-settings='karakter']").classList.toggle("pet-primary", !ready && !running);
       close.hidden = !running;
       through.hidden = !running || !native;
       through.textContent = __t(throughOn ? "pet.clickThroughOnBtn" : "pet.clickThrough");

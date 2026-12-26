@@ -28,10 +28,9 @@
     <!-- Activity + rail projek satu kolom shell; ID lama dipertahankan agar
          wiring mode dan sesi tetap bekerja tanpa adapter DOM. -->
     <div id="left-workspace">
-    <!-- Bar aktivitas ala coding-agent: switcher mode vertikal + tombol rail
-         projek. ID mode-switch & tombol data-mode DIPERTAHANKAN — wiring
-         mode-runtime.js (setPanel/switchMode) bergantung padanya. -->
+    <!-- Navigasi utama dan panel projek berbagi baris atas. -->
     <nav id="activity" aria-label="Pilih mode" data-i18n-aria="top.modeNavAria">
+      <div class="app-brand"><img src="favicon.svg" alt="" width="34" height="34">Lumimi</div>
       <div class="mode-switch" id="mode-switch">
         <button data-mode="chat" class="active" data-i18n-title="top.tabTip.chat"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M7.56739 1.25H16.4326C17.3851 1.24999 18.1456 1.24999 18.7599 1.30018C19.3899 1.35165 19.9318 1.45963 20.4295 1.71322C21.2292 2.12068 21.8793 2.77085 22.2868 3.57054C22.5404 4.06824 22.6484 4.61012 22.6998 5.24013C22.75 5.85439 22.75 6.61493 22.75 7.56737V13.4326C22.75 14.3851 22.75 15.1456 22.6998 15.7599C22.6484 16.3899 22.5404 16.9318 22.2868 17.4295C21.8793 18.2291 21.2292 18.8793 20.4295 19.2868C19.9318 19.5404 19.3899 19.6483 18.7599 19.6998C18.1456 19.75 17.3851 19.75 16.4326 19.75H7.32902C6.99209 19.75 6.92607 19.7534 6.86946 19.7649C6.80417 19.7781 6.74093 19.7999 6.6814 19.8298C6.6298 19.8558 6.57573 19.8938 6.31063 20.1018L3.73345 22.1234C3.54621 22.2703 3.36743 22.4106 3.21281 22.5107C3.06282 22.6078 2.81049 22.7541 2.49299 22.7523C2.114 22.7501 1.75643 22.5762 1.52084 22.2793C1.32348 22.0306 1.28281 21.7418 1.26663 21.5639C1.24995 21.3804 1.24997 21.1532 1.25 20.9152L1.25 7.56738C1.25 6.61494 1.24999 5.85439 1.30018 5.24013C1.35165 4.61012 1.45964 4.06824 1.71323 3.57054C2.12069 2.77085 2.77086 2.12068 3.57054 1.71322C4.06824 1.45963 4.61012 1.35165 5.24014 1.30018C5.8544 1.24999 6.61495 1.24999 7.56739 1.25ZM5.36229 2.79519C4.82503 2.83909 4.50253 2.92184 4.25153 3.04973C3.73409 3.31338 3.31339 3.73408 3.04974 4.25153C2.92185 4.50252 2.83909 4.82503 2.7952 5.36228C2.75059 5.90829 2.75 6.60753 2.75 7.59999V20.8857C2.75 20.9219 2.75002 20.9561 2.75006 20.9883C2.77547 20.9684 2.80237 20.9474 2.83086 20.925L5.38483 18.9216C5.3986 18.9108 5.41225 18.9 5.42579 18.8894C5.62717 18.7312 5.80482 18.5916 6.00792 18.4895C6.1865 18.3998 6.37623 18.3343 6.57211 18.2947C6.7949 18.2496 7.02082 18.2498 7.27692 18.25C7.29415 18.25 7.31151 18.25 7.32902 18.25H16.4C17.3925 18.25 18.0917 18.2494 18.6377 18.2048C19.175 18.1609 19.4975 18.0782 19.7485 17.9503C20.2659 17.6866 20.6866 17.2659 20.9503 16.7485C21.0782 16.4975 21.1609 16.175 21.2048 15.6377C21.2494 15.0917 21.25 14.3925 21.25 13.4V7.6C21.25 6.60753 21.2494 5.90829 21.2048 5.36228C21.1609 4.82503 21.0782 4.50252 20.9503 4.25153C20.6866 3.73408 20.2659 3.31338 19.7485 3.04973C19.4975 2.92184 19.175 2.83909 18.6377 2.79519C18.0917 2.75058 17.3925 2.75 16.4 2.75H7.6C6.60754 2.75 5.90829 2.75058 5.36229 2.79519Z" fill="currentColor"/></svg></button>
         <button data-mode="vtuber" data-i18n-title="top.tabTip.vtuber"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="8.3" r="3.3"/><path d="M4.3 19.6c.9-3.5 3.5-5.4 6.5-5.4s5.6 1.9 6.5 5.4"/><circle cx="19.2" cy="4.6" r="1.4" fill="currentColor" stroke="none"/><path d="M16.9 2.7a3.3 3.3 0 0 1 4.6 0"/></svg></button>
@@ -44,9 +43,53 @@
       <!-- Pintu panel kontrol dipindah ke sini (bawah activity bar) —
            tombol ☰ overlay stage dihapus (permintaan user 2026-09-08). -->
       <div class="act-flex"></div>
+      <button id="guide-open" class="act-btn" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 116 0c0 2-3 2-3 5m0 2v1"/></svg>
+        <span data-i18n="guide.open">Panduan</span>
+      </button>
       <button id="btn-toggle-controls" class="act-btn" data-i18n-title="top.toggleControlsTip"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 8.25C9.92893 8.25 8.25 9.92893 8.25 12C8.25 14.0711 9.92893 15.75 12 15.75C14.0711 15.75 15.75 14.0711 15.75 12C15.75 9.92893 14.0711 8.25 12 8.25ZM9.75 12C9.75 10.7574 10.7574 9.75 12 9.75C13.2426 9.75 14.25 10.7574 14.25 12C14.25 13.2426 13.2426 14.25 12 14.25C10.7574 14.25 9.75 13.2426 9.75 12Z" fill="currentColor"/><path fill-rule="evenodd" clip-rule="evenodd" d="M12 1.25C11.2954 1.25 10.6519 1.44359 9.94858 1.77037C9.26808 2.08656 8.48039 2.55304 7.49457 3.13685L6.74148 3.58283C5.75533 4.16682 4.96771 4.63324 4.36076 5.07944C3.73315 5.54083 3.25177 6.01311 2.90334 6.63212C2.55548 7.25014 2.39841 7.91095 2.32306 8.69506C2.24999 9.45539 2.24999 10.3865 2.25 11.556V12.444C2.24999 13.6135 2.24999 14.5446 2.32306 15.3049C2.39841 16.0891 2.55548 16.7499 2.90334 17.3679C3.25177 17.9869 3.73315 18.4592 4.36076 18.9206C4.96771 19.3668 5.75533 19.8332 6.74148 20.4172L7.4946 20.8632C8.48038 21.447 9.2681 21.9135 9.94858 22.2296C10.6519 22.5564 11.2954 22.75 12 22.75C12.7046 22.75 13.3481 22.5564 14.0514 22.2296C14.7319 21.9134 15.5196 21.447 16.5054 20.8632L17.2585 20.4172C18.2446 19.8332 19.0323 19.3668 19.6392 18.9206C20.2669 18.4592 20.7482 17.9869 21.0967 17.3679C21.4445 16.7499 21.6016 16.0891 21.6769 15.3049C21.75 14.5446 21.75 13.6135 21.75 12.4441V11.556C21.75 10.3866 21.75 9.45538 21.6769 8.69506C21.6016 7.91095 21.4445 7.25014 21.0967 6.63212C20.7482 6.01311 20.2669 5.54083 19.6392 5.07944C19.0323 4.63324 18.2447 4.16683 17.2585 3.58285L16.5054 3.13685C15.5196 2.55303 14.7319 2.08656 14.0514 1.77037C13.3481 1.44359 12.7046 1.25 12 1.25ZM8.22524 4.44744C9.25238 3.83917 9.97606 3.41161 10.5807 3.13069C11.1702 2.85676 11.5907 2.75 12 2.75C12.4093 2.75 12.8298 2.85676 13.4193 3.13069C14.0239 3.41161 14.7476 3.83917 15.7748 4.44744L16.4609 4.85379C17.4879 5.46197 18.2109 5.89115 18.7508 6.288C19.2767 6.67467 19.581 6.99746 19.7895 7.36788C19.9986 7.73929 20.1199 8.1739 20.1838 8.83855C20.2492 9.51884 20.25 10.378 20.25 11.5937V12.4063C20.25 13.622 20.2492 14.4812 20.1838 15.1614C20.1199 15.8261 19.9986 16.2607 19.7895 16.6321C19.581 17.0025 19.2767 17.3253 18.7508 17.712C18.2109 18.1089 17.4879 18.538 16.4609 19.1462L15.7748 19.5526C14.7476 20.1608 14.0239 20.5884 13.4193 20.8693C12.8298 21.1432 12.4093 21.25 12 21.25C11.5907 21.25 11.1702 21.1432 10.5807 20.8693C9.97606 20.5884 9.25238 20.1608 8.22524 19.5526L7.53909 19.1462C6.5121 18.538 5.78906 18.1089 5.24923 17.712C4.72326 17.3253 4.419 17.0025 4.2105 16.6321C4.00145 16.2607 3.88005 15.8261 3.81618 15.1614C3.7508 14.4812 3.75 13.622 3.75 12.4063V11.5937C3.75 10.378 3.7508 9.51884 3.81618 8.83855C3.88005 8.1739 4.00145 7.73929 4.2105 7.36788C4.419 6.99746 4.72326 6.67467 5.24923 6.288C5.78906 5.89115 6.5121 5.46197 7.53909 4.85379L8.22524 4.44744Z" fill="currentColor"/></svg>
       </button>
     </nav>
+    <dialog id="guide" aria-labelledby="guide-title">
+      <form method="dialog" class="drawer-head">
+        <h2 id="guide-title" data-i18n="guide.title">Mau mulai dari mana?</h2>
+        <button class="drawer-close" data-i18n-aria="cfg.closeTip">×</button>
+      </form>
+      <button class="tour-start" data-i18n="tour.start">Mulai tur singkat</button>
+      <div class="guide-grid">
+        <button data-go="karakter"><strong data-i18n="cfg.tab.character">Karakter</strong><span id="guide-character"></span></button>
+        <button data-go="ai"><strong data-i18n="chat.settings">Koneksi AI</strong><span id="guide-ai"></span></button>
+        <button data-go="motion"><strong data-i18n="cfg.tab.motion">Gerakan</strong><span id="guide-motion"></span></button>
+        <button data-go="suara"><strong data-i18n="cfg.tab.voice">Suara</strong><span data-i18n="guide.voice">Pilih suara, dengarkan contoh, atau atur mikrofon.</span></button>
+      </div>
+      <h3 data-i18n="top.modeNavAria">Pilih mode</h3>
+      <div class="guide-grid">
+        <button data-go="chat"><strong data-i18n="top.tab.chat">Chat</strong><span data-i18n="guide.chat">Ngobrol dengan AI atau buat catatan dan pengingat tanpa AI.</span></button>
+        <button data-go="pet"><strong data-i18n="top.tab.pet">Pet</strong><span data-i18n="guide.pet">Buka karakter di jendela kecil yang tetap tampil saat kamu bekerja.</span></button>
+        <button data-go="assistant"><strong data-i18n="top.tab.assistant">Asisten</strong><span data-i18n="guide.assistant">Pilih folder projek dan minta bantuan untuk tugas tertentu.</span></button>
+        <button data-go="vtuber"><strong data-i18n="top.tab.vtuber">Siaran</strong><span data-i18n="guide.live">Coba simulasi chat atau hubungkan Twitch dan YouTube Live.</span></button>
+      </div>
+    </dialog>
+    <dialog id="coach" aria-labelledby="coach-heading" aria-describedby="coach-copy">
+      <div class="coach-ring"></div>
+      <section class="coach-card">
+        <div class="coach-top">
+          <img src="welcome.svg" alt="" width="60" height="54">
+          <div aria-live="polite" aria-atomic="true">
+            <small id="coach-count"></small>
+            <h2 id="coach-heading"></h2>
+          </div>
+          <button id="coach-close" data-i18n-aria="cfg.closeTip">×</button>
+        </div>
+        <p id="coach-copy"></p>
+        <div class="coach-nav">
+          <button id="coach-skip" data-i18n="tour.skip">Lewati</button>
+          <button id="coach-back" data-i18n="tour.back">Kembali</button>
+          <button id="coach-next" autofocus></button>
+        </div>
+        <div class="coach-meter"></div>
+      </section>
+    </dialog>
 
     <!-- ===================== RAIL PROJEK (toggle) ===================== -->
     <!-- Isi (indikator project + riwayat sesi assistant) dibangun
@@ -74,25 +117,49 @@
       </button>
 
       <div id="stage-empty" class="stage-empty hidden">
+        <svg class="se-sky" viewBox="0 0 900 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <defs>
+            <path id="sky-star" d="M0-9Q1-1 7 0Q1 1 0 9Q-1 1-7 0Q-1-1 0-9" fill="#ffdfa7"/>
+            <pattern id="sky-dots" width="203" height="159" patternUnits="userSpaceOnUse" fill="#d7ceff">
+              <circle cx="22" cy="16" r="1.6"/><circle cx="125" cy="94" r="1"/><circle cx="78" cy="55" r="1.1"/><circle cx="43" cy="133" r=".85"/>
+            </pattern>
+          </defs>
+          <rect width="900" height="760" fill="url(#sky-dots)" opacity=".36"/>
+          <g opacity=".85"><use href="#sky-star" x="104" y="145"/><use href="#sky-star" x="344" y="74"/><use href="#sky-star" x="818" y="343"/><use href="#sky-star" x="77" y="468"/><use href="#sky-star" x="686" y="108"/></g>
+          <path d="M0 574Q152 493 289 629T650 631Q816 503 900 557V760H0Z" fill="#383355"/>
+          <path d="M0 592Q132 573 332 672T676 655Q814 605 900 628V760H0Z" fill="#292844"/>
+          <path d="M0 672Q134 607 366 695T900 661V760H0Z" fill="#202138"/>
+        </svg>
         <div class="se-box">
-          <img class="se-art" src="welcome.svg" alt="" width="272" height="154" />
           <div class="se-welcome">
             <h1 class="se-title" data-i18n="stage.empty.title">Hai, aku Lumimi!</h1>
-            <p id="se-intro" data-i18n="stage.empty.hint">Kamu bisa langsung mencatat atau memasang pengingat. Hubungkan AI untuk mengobrol.</p>
-            <div class="se-actions">
-              <button id="se-connect" data-settings="ai" data-i18n="start.connect">Hubungkan AI</button>
-              <button id="se-note" data-i18n="start.note">Coba catat…</button>
-            </div>
+            <p id="se-intro" data-i18n="flow.intro">Pilih teman Live2D untuk menemanimu. Kamu bisa menggantinya kapan saja.</p>
+            <button class="tour-start" data-i18n="tour.start">Mulai tur singkat</button>
           </div>
+          <img class="se-art" src="welcome.svg" alt="" width="224" height="200" />
           <div class="se-import">
+            <ol class="setup-steps">
+              <li aria-current="step" data-i18n="cfg.tab.character">Karakter</li>
+              <li data-i18n="start.connect">Hubungkan AI</li>
+              <li data-i18n="top.tab.chat">Chat</li>
+            </ol>
             <h2 data-i18n="start.character">Impor karakter Live2D</h2>
             <p data-i18n="start.importHint">Pilih folder atau ZIP berisi karakter Cubism 4 atau 5.</p>
             <div class="se-actions">
-              <button id="btn-empty-folder" data-i18n="start.folder">Pilih folder</button>
-              <button id="btn-empty-zip" data-i18n="stage.empty.pickZip">Impor .zip</button>
-              <button id="se-find-model" data-settings="karakter" data-i18n="start.findModel">Cari model</button>
+              <button id="btn-empty-folder">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2M3 18l2-7h17l-2 8a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2Z"/></svg>
+                <span data-i18n="start.folder">Pilih folder</span>
+              </button>
+              <button id="btn-empty-zip">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Zm0 0v6h6M9 3v2m2 0v2M9 7v2m2 0v2M9 11v2m-1 0h4v4H8z"/></svg>
+                <span data-i18n="stage.empty.pickZip">Impor .zip</span>
+              </button>
+            </div>
+            <div class="se-discover"><span data-i18n="start.needModel">Belum punya model?</span>
+              <button id="se-find-model" data-settings="karakter"><span data-i18n="start.findModel">Cari model</span> <span aria-hidden="true">→</span></button>
             </div>
           </div>
+          <button id="skip-character" data-i18n="flow.skip">Lanjut tanpa karakter →</button>
           <button class="mini-btn se-dock" data-settings="karakter" data-i18n="start.character">Impor karakter Live2D</button>
         </div>
       </div>
@@ -111,9 +178,9 @@
 
       <div id="hint" data-i18n="live.hint">Drag · Scroll: zoom · Dobel-klik: reset</div>
       <div id="stage-settings" class="hidden">
-        <button data-settings="karakter" data-i18n="cfg.tab.character">Karakter</button>
-        <button data-settings="suara" data-i18n="cfg.tab.voice">Suara</button>
-        <button data-settings="motion" data-i18n="cfg.tab.motion">Gerakan</button>
+        <button data-settings="karakter"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg><span data-i18n="cfg.tab.character">Karakter</span></button>
+        <button data-settings="suara"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m5-9v14m5-17v20m5-15v10m4-7v4"/></svg><span data-i18n="cfg.tab.voice">Suara</span></button>
+        <button data-settings="motion"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3 2 6 6 2-6 2-2 7-2-7-6-2 6-2zM19 2v6m-3-3h6m-3 10v6m-3-3h6"/></svg><span data-i18n="cfg.tab.motion">Gerakan</span></button>
       </div>
     </div>
 
@@ -130,12 +197,19 @@
            Placeholder di sini netral (bukan nama karakter tertentu) supaya app
            tidak pernah menampilkan identitas model lain. -->
       <div class="sb-header">
-        <button class="sb-avatar" data-settings="karakter" data-i18n-aria="cfg.tab.character" data-i18n-title="cfg.tab.character"><img src="apple-touch-icon.png" alt="" /></button>
+        <button class="sb-avatar" data-settings="karakter" data-i18n-aria="cfg.tab.character" data-i18n-title="cfg.tab.character"><img src="welcome.svg#portrait" alt="" /></button>
         <div class="sb-id">
           <div class="sb-name">Lumimi</div>
           <button class="sb-status" data-settings="ai" data-i18n-title="chat.settings"><span class="dot"></span><span id="sb-state" aria-live="polite" data-i18n="start.loading">Memeriksa AI…</span></button>
         </div>
-        <button id="btn-clear-chat" data-i18n-title="chat.clearTip" data-i18n="chat.clear">Clear</button>
+        <details id="chat-more">
+          <summary data-i18n-title="flow.more" data-i18n-aria="flow.more">•••</summary>
+          <div>
+            <button data-settings="privasi" id="chat-memory" data-i18n="memory.short">Memori</button>
+            <button data-settings="ai" id="chat-greetings" data-i18n="greet.short">Sapaan</button>
+            <button id="btn-clear-chat" data-i18n-title="chat.clearTip" data-i18n="chat.clear">Clear</button>
+          </div>
+        </details>
         <!-- ⚙ panel kontrol sudah pindah ke dasar activity bar — gear ganda
              di header ini dulu mati (ID kembar) dan bikin header ramai. -->
       </div>
@@ -148,14 +222,17 @@
       <div id="chat-tools">
         <details id="agenda" class="hidden">
           <summary data-i18n-title="agenda.local"></summary>
+          <div class="agenda-actions">
+            <button class="phrase-btn" data-agenda="note" data-i18n="start.noteAction" data-i18n-title="agenda.local">Catat…</button>
+            <button class="phrase-btn" data-agenda="remind" data-i18n="start.remindAction" data-i18n-title="agenda.example">Ingatkan…</button>
+            <button class="phrase-btn" data-i18n="agenda.focus" data-i18n-title="agenda.local">Fokus 25 menit</button>
+          </div>
           <div class="agenda-list"></div>
         </details>
-        <button data-settings="privasi" id="chat-memory" data-i18n="memory.short">Memori</button>
-        <button data-settings="ai" id="chat-greetings" data-i18n="greet.short">Sapaan</button>
       </div>
       <div id="chat-log" role="log" data-i18n-aria="top.tab.chat">
         <div class="msg agent">
-          <div class="msg-avatar"><img src="apple-touch-icon.png" alt="" /></div>
+          <div class="msg-avatar"><img src="welcome.svg#portrait" alt="" /></div>
           <div class="msg-bubble" id="greeting-bubble" data-i18n="chat.greeting">Hei, kamu datang! Lagi kepikiran apa?</div>
         </div>
       </div>
@@ -177,10 +254,9 @@
         <button id="btn-chat-stop" class="hidden" data-i18n-title="chat.stopTip" data-i18n="chat.stop">Stop</button>
       </div>
       <div class="quick-phrases">
+        <button class="phrase-btn" id="chat-connect" data-settings="ai" data-i18n="start.connect">Hubungkan AI</button>
         <button class="phrase-btn hidden" data-phrase="Halo~" data-i18n="chat.phrase1">Halo~</button>
-        <button class="phrase-btn" data-agenda="note" data-i18n="start.noteAction" data-i18n-title="agenda.local">Catat…</button>
-        <button class="phrase-btn" data-agenda="remind" data-i18n="start.remindAction" data-i18n-title="agenda.example">Ingatkan…</button>
-        <button class="phrase-btn" data-i18n="agenda.focus" data-i18n-title="agenda.local">Fokus 25 menit</button>
+        <button id="se-note" data-i18n="start.note">Coba catat…</button>
       </div>
       <div class="brain-toggle">
         <label><input type="radio" name="message-mode" id="toggle-brain" checked /><span data-i18n="chat.brainToggle">Minta jawaban AI</span></label>
@@ -195,11 +271,15 @@
            change, overlay OBS) bekerja tanpa adapter. -->
       <div id="mode-vtuber" class="mode-panel hidden">
         <div class="section-title" data-i18n="vt.title">AI VTuber — Live Stream</div>
+        <p class="hint" id="vt-next" role="status"></p>
+        <div class="vt-source">
+          <button id="vt-config-open" class="mini-btn" data-i18n-title="vt.cfgOpenTip" data-i18n="vt.cfgOpen">Atur siaran</button>
+          <span id="vt-source-label"></span>
+        </div>
         <div class="note-row">
           <button id="vt-start" class="mini-btn" data-i18n="vt.start">Mulai</button>
           <button id="vt-stop" class="mini-btn" data-i18n="vt.stop">Berhenti</button>
           <span id="vt-status" class="note-status" data-i18n="vt.inactive">tidak aktif</span>
-          <button id="vt-config-open" class="mini-btn" data-i18n-title="vt.cfgOpenTip" data-i18n="vt.cfgOpen">Pengaturan</button>
           <button class="mini-btn" data-settings="siaran" data-i18n="cf.title">Filter Chat</button>
         </div>
         <div id="vt-alert" class="vt-alert hidden"></div>
@@ -216,7 +296,8 @@
              aman). Escape & ✕ menutup; wiring di app.js. -->
         <div id="vt-config" class="hidden">
           <div class="drawer-head">
-            <span class="tabs"><strong class="cfg-title" data-i18n="vt.cfgTitle">Pengaturan Stream</strong></span>
+            <strong class="cfg-title" data-i18n="vt.cfgTitle">Pengaturan Stream</strong>
+            <button id="vt-config-done" class="mini-btn" data-i18n="guide.done">Selesai</button>
             <button id="vt-config-close" class="drawer-close" data-i18n-title="cfg.closeTip">✕</button>
           </div>
           <div class="vt-cfg-body">
@@ -283,9 +364,11 @@
       <!-- ═══ MODE: DESKTOP PET ═══ -->
       <div id="mode-pet" class="mode-panel hidden">
         <div class="section-title" data-i18n="pet.title">Desktop Pet</div>
+        <p class="hint" data-i18n="guide.pet">Buka karakter di jendela kecil yang tetap tampil saat kamu bekerja.</p>
         <div class="pet-actions">
           <strong id="pet-character"></strong>
           <button class="mini-btn" data-settings="karakter" data-i18n="pet.choose">Pilih karakter</button>
+          <button class="mini-btn" data-settings="suara" data-i18n="cfg.tab.voice">Suara</button>
         </div>
         <div id="pet-status" role="status"></div>
         <div class="pet-actions">
@@ -330,18 +413,21 @@
           <div class="tabs">
             <button class="tab active" data-tab="ai" aria-pressed="true" data-i18n="cfg.tab.ai">Percakapan</button>
             <button class="tab" data-tab="karakter" data-i18n="cfg.tab.character">Karakter</button>
+            <button class="tab" data-tab="motion" data-i18n="cfg.tab.motion">Gerakan</button>
             <button class="tab" data-tab="suara" data-i18n="cfg.tab.voice">Suara</button>
             <button class="tab" data-tab="privasi" data-i18n="cfg.tab.privacy">Memori dan privasi</button>
             <button class="tab" data-tab="app" data-i18n="cfg.tab.app">Aplikasi</button>
             <button class="tab" data-tab="siaran" data-i18n="top.tab.vtuber">Siaran</button>
-            <span data-i18n="start.studio">Studio karakter</span>
-            <button class="tab" data-tab="sheet" data-i18n="cfg.tab.sheet">Sheet</button>
-            <button class="tab" data-tab="motion" data-i18n="cfg.tab.motion">Gerakan</button>
+            <details id="advanced-settings">
+              <summary data-i18n="flow.advanced">Lanjutan</summary>
+              <button class="tab" data-tab="sheet" data-i18n="cfg.tab.sheet">Sheet</button>
+            </details>
           </div>
       <div class="tab-body">
 
         <div class="tab-pane" data-pane="karakter">
           <div class="section-title" data-i18n="cfg.manageTitle">Karakter di perangkat ini</div>
+          <button class="mini-btn" id="character-next" hidden></button>
           <div id="pack-info" hidden>
             <div role="status" class="pack-status"></div>
             <button class="mini-btn" id="pack-browse" data-settings="motion" data-i18n="cfg.browseMotions">Coba gerakan</button>
@@ -369,6 +455,11 @@
                 <span><b>DeepSeek-chan</b> · KAMIYA<small data-i18n="cfg.modelDeepSeek">82 gerakan · Pilih versi Live2D</small></span>
                 <span>VGen ↗</span>
               </a>
+              <div id="source-fallback" hidden>
+                <label for="source-url" data-i18n="cfg.openLinkError">Browser tidak terbuka. Salin tautan ini ke browser.</label>
+                <input id="source-url" type="text" readonly>
+                <button type="button" class="mini-btn" data-i18n="chat.copy">Salin</button>
+              </div>
               <p class="hint" data-i18n="cfg.modelTerms">Model tidak disertakan. Periksa ketentuan kreator sebelum menggunakan atau menyiarkan karakter.</p>
             </div>
           </details>
@@ -823,7 +914,8 @@
              Jelaskan Parameter & Editor Preset. -->
         <div class="tab-pane" data-pane="motion">
           <div role="status" class="pack-status"></div>
-          <div class="section-title" data-i18n="ms.title">Motion Studio</div>
+          <details class="cfg-fold">
+          <summary data-i18n="ms.title">Motion Studio</summary>
           <p class="hint" data-i18n-html="ms.paneHint">Bikin gerakan sendiri lewat timeline keyframe <b>per parameter model</b>
             — kepala, tangan, rambut, alis, apa pun yang rig-nya punya. Simpan dengan
             deskripsi &amp; tag, lalu AI bisa memakainya saat ngobrol. Gerakan bawaan
@@ -833,6 +925,7 @@
             <span id="motion-open-status" class="note-status" role="status" aria-live="polite"></span>
           </div>
 
+          </details>
           <div class="section-title" data-i18n="ms.listTitle">Daftar Gerakan</div>
           <div class="motion-filters">
             <input type="search" id="motion-search" data-i18n-ph="ms.search" data-i18n-aria="ms.search" aria-controls="motion-registry-list">
@@ -872,6 +965,7 @@
   <!-- § Load indicator -->
   <div id="loader">
     <div class="loader-inner">
+      <img src="welcome.svg" width="112" height="100" alt="">
       <div class="loader-spinner"></div>
       <p data-i18n="sys.loader.model">Memuat model...</p>
     </div>

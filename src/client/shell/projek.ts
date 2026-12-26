@@ -268,20 +268,13 @@ export function startProjekRail(): () => void {
   const MIN_DESKTOP_W = 1025;
   const ROW_TECH_SIDE_W = 1500;
   function measureOccupied(): number {
-    // Kolom kiri + gutter + padding .app (2×10) + gap 10 antar kolom yang
-    // terlihat (gutter display:none ≤1499 → otomatis terhitung 0).
-    let kids = 0;
-    let gutterW = 0;
+    // Navigasi atas dan popup tidak mengambil lebar baris panggung.
     const app = workspace?.parentElement;
-    if (app) {
-      for (const k of Array.from(app.children) as HTMLElement[]) {
-        if (k === workspace) continue;
-        if (k.offsetWidth > 0) kids++;
-        if (k.id === "sb-gutter") gutterW = k.offsetWidth;
-      }
-    }
-    const left = document.getElementById("left-workspace")?.offsetWidth ?? 300;
-    return left + gutterW + 20 + kids * 10;
+    if (!app) return 0;
+    const style = getComputedStyle(app);
+    const gutterW = gutter?.offsetWidth ?? 0;
+    return parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) +
+      gutterW + (gutterW ? 2 : 1) * parseFloat(style.columnGap);
   }
   function wsFloor(): number {
     // Floor 722 (tech 340 + gap + percakapan min) hanya saat tech tampil DI

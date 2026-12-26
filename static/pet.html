@@ -17,7 +17,7 @@
     position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%);
     display: flex; gap: 4px; padding: 4px; flex-wrap: wrap; justify-content: center;
     width: max-content; max-width: calc(100% - 22px);
-    border-radius: 12px; background: #241C18; border: 1px solid #574841;
+    border-radius: 12px; background: #1a1c30; border: 1px solid #4c5171;
     box-shadow: 0 3px 8px rgba(0, 0, 0, 0.42);
   }
   #mic-panel {
@@ -31,25 +31,26 @@
     font: 12px "Segoe UI", -apple-system, system-ui, sans-serif;
     transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
   }
-  .btn:hover { background: #3D322B; }
-  .btn:focus-visible { outline: 2px solid #FFB366; }
-  #b-talk, #b-through.active { color: #FFC078; background: #3A2A18; }
+  .btn:hover { background: #323653; }
+  .btn:focus-visible { outline: 2px solid #ffae94; }
+  #b-talk, #b-through.active { color: #ffd0bd; background: #493143; }
   #b-talk.recording { color: #241C18; background: #F6A5A0; }
   #b-close:hover { color: #FBC4C0; background: #3A211F; }
   #bubble-reason:not(:empty) { display: block; font-size: 12px; margin-bottom: 4px; }
   #bubble {
     position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%);
-    width: max-content; max-width: min(320px, 84%); background: #241C18; color: #F7F0E8;
+    width: max-content; max-width: min(320px, 84%); background: #1a1c30; color: #f6f5ff;
     max-height: 45%; overflow: auto; overflow-wrap: anywhere;
-    border: 1px solid #574841; border-radius: 12px;
+    border: 1px solid #4c5171; border-radius: 12px;
     box-shadow: 0 4px 10px rgba(0, 0, 0, 0.48);
     padding: 9px 14px; display: none;
     font: 13px/1.55 "Segoe UI", -apple-system, system-ui, sans-serif;
   }
   #status {
     position: fixed; top: 6px; left: 8px;
-    font: 13px system-ui; color: #F7F0E8; background: #241C18; padding: 6px 10px; border-radius: 8px;
+    font: 13px system-ui; color: #f6f5ff; background: #1a1c30; padding: 6px 10px; border-radius: 8px;
   }
+  #status::before { content: ""; display: inline-block; vertical-align: middle; width: 26px; height: 24px; background: url(welcome.svg#wink) center/contain no-repeat; margin-right: 5px; }
 </style>
 </head>
 <body>

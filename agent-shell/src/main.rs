@@ -49,6 +49,7 @@ mod pet_native;
 #[path = "pet_fallback.rs"]
 mod pet_native;
 mod daily;
+mod links;
 #[cfg(windows)]
 mod desktop;
 #[cfg(target_os = "linux")]
@@ -72,6 +73,15 @@ fn core_version() -> String {
 #[tauri::command]
 fn server_port(port: tauri::State<u16>) -> u16 {
     *port
+}
+
+/// Daftar karakter lokal memakai pembaca yang sama dengan GET /api/models.
+#[tauri::command]
+async fn list_models(paths: tauri::State<'_, live2d_core::paths::AppPaths>) -> Result<Vec<String>, String> {
+    let dir = paths.model_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || live2d_core::model::list_models(&dir))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Token handshake instalasi (live2d_core::instance_token) — frontend
@@ -373,6 +383,8 @@ fn main() {
             daily::companion_settings,
             desktop::desktop_control,
             core_version,
+            list_models,
+            links::open_link,
             server_port,
             server_token,
             pet_model,

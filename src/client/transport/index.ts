@@ -210,6 +210,22 @@ export const transport = {
   httpBase,
   invoke,
 
+  /** Shell membaca disk langsung, termasuk ketika port HTTP masih dicari. */
+  async modelList(): Promise<string[]> {
+    const models = isEmbedded()
+      ? await invoke<unknown>("list_models")
+      : (await this.getJson<{ models: unknown }>("/api/models")).models;
+    if (!Array.isArray(models) || !models.every(name => typeof name === "string")) {
+      throw new Error("Daftar karakter tidak tersedia");
+    }
+    return models;
+  },
+
+  /** Daftar tujuan yang boleh dibuka diperiksa lagi oleh shell. */
+  async openLink(url: string): Promise<boolean> {
+    return isEmbedded() && (await invoke<boolean>("open_link", { url })) === true;
+  },
+
   /** GET JSON. */
   async getJson<T = any>(path: string, init?: RequestInit): Promise<T> {
     const r = await apiFetch(path, init);

@@ -149,6 +149,10 @@ ok('loadAppConfig menunggu basis sebelum fetch (race embedded)',
   /async function loadAppConfig\(\) \{[\s\S]{0,500}await refreshApiBase\(\)/.test(appSrc), 'synced');
 ok('updateTTSNativeStatus menunggu basis sebelum fetch (race embedded)',
   /async function updateTTSNativeStatus\(\) \{[\s\S]{0,300}await refreshApiBase\(\)/.test(appSrc), 'synced');
+ok('refreshTTSOptions menunggu basis sebelum meminta katalog suara',
+  /async function refreshTTSOptions\(\) \{[^]*?await refreshApiBase\(\);[^]{0,110}fetch\(API \+ "\/api\/tts\/options/.test(appSrc));
+ok('daftar model memakai transport tanpa fetch saat boot WebView',
+  !appSrc.includes('"/api/models"') && /async function refreshModels\(\) \{[^]{0,180}await window\.__transport\.modelList\(\)/.test(appSrc));
 ok('app.js: loader model pakai URL absolut (origin embed)',
   /const modelUrl = \/\^https/.test(appSrc) && /loadModel\(modelUrl, settings\)/.test(appSrc));
 ok('app.js: settings.url berbasis API (bukan location.href)',

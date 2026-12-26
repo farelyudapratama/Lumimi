@@ -8,23 +8,23 @@
 
 /* ── Token (nilai dari studi implementasi ZCode; dark theme) ─────── */
 body.mode-agent {
-  --wb-bg: #1C1713;
-  --wb-dock: #120E0B;
-  --wb-card: #251E19;
-  --wb-popover: #251E19;
-  --wb-input: #251E19;
-  --wb-input-focus-bg: #120E0B;
-  --wb-fg: #F3EEE8;
-  --wb-fg-subtle: rgba(243, 238, 232, 0.6);
-  --wb-fg-subtlest: rgba(243, 238, 232, 0.4);
-  --wb-inverse: #120E0B;
-  --wb-border: rgba(247, 224, 200, 0.12);
-  --wb-border-hover: rgba(247, 224, 200, 0.3);
+  --wb-bg: var(--ink-0);
+  --wb-dock: var(--ink-1);
+  --wb-card: var(--ink-2);
+  --wb-popover: var(--ink-2);
+  --wb-input: var(--ink-1);
+  --wb-input-focus-bg: var(--ink-input);
+  --wb-fg: var(--text);
+  --wb-fg-subtle: var(--text-dim);
+  --wb-fg-subtlest: var(--muted);
+  --wb-inverse: var(--ink-input);
+  --wb-border: var(--line);
+  --wb-border-hover: var(--accent-border);
   --wb-surface: rgba(247, 224, 200, 0.05);
   --wb-surface-hover: rgba(247, 224, 200, 0.1);
   --wb-selected: rgba(247, 224, 200, 0.1);
   --wb-hover: rgba(247, 224, 200, 0.1);
-  --wb-brand: #E8954A;
+  --wb-brand: var(--lilac);
   --wb-success: #46C07E;
   --wb-danger: #E8615B;
   --wb-warning: #E8B54A;
@@ -620,22 +620,25 @@ body.mode-agent.agent-dock-collapsed .wb-dock-capsule { display: inline-flex; }
   padding: 32px 24px;
   gap: 6px;
 }
-.wb-empty-title { font-size: 18px; font-weight: 600; color: var(--wb-fg); }
-.wb-empty-sub { font-size: 14px; color: var(--wb-fg-subtlest); margin-bottom: 18px; }
-.wb-empty-list { display: flex; width: 100%; max-width: 480px; flex-direction: column; gap: 4px; }
+.wb-empty-title { font: 700 28px/1.4 var(--font-display); text-align: center; color: var(--wb-fg); }
+.wb-empty-sub { font-size: 15px; color: var(--wb-fg-subtle); margin-bottom: 18px; max-width: 490px; text-align: center; }
+.wb-empty-list { display: grid; width: 100%; max-width: 560px; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 10px; }
 .wb-empty-row {
   display: flex;
   width: 100%;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
+  padding: 11px;
+  background: var(--wb-dock);
   border: 1px solid var(--wb-border);
   border-radius: var(--wb-r);
   text-align: left;
   color: var(--wb-fg-subtle);
 }
 .wb-empty-row:hover { background: var(--wb-surface-hover); color: var(--wb-fg); border-color: var(--wb-border-hover); }
-.wb-empty-row svg { width: 16px; height: 16px; flex: none; color: var(--wb-fg-subtlest); }
+.wb-empty-row svg { width: 20px; height: 20px; flex: none; color: var(--wb-brand); }
+.wb-empty > * { flex: none; }
+.wb-empty { justify-content: safe center; }
 
 /* ── Zona kontrol (approval) — pin di atas composer ──────────────── */
 .wb-controls { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 24px; }
@@ -719,7 +722,7 @@ body.mode-agent.agent-dock-collapsed .wb-dock-capsule { display: inline-flex; }
 .wb-btn[data-variant="danger"]:hover:not(:disabled) { background: rgba(239, 68, 68, 0.9); }
 
 /* ── Composer ────────────────────────────────────────────────────── */
-.wb-composer-zone { flex: none; padding: 10px 24px 14px; }
+.wb-composer-zone { flex: none; padding: 8px 14px 10px; }
 .wb-composer {
   max-width: 812px;
   margin: 0 auto;
@@ -987,6 +990,11 @@ body.mode-agent.agent-dock-collapsed .wb-dock-capsule { display: inline-flex; }
   .wb-col { padding: 16px 14px 8px; }
   .wb-controls { padding: 0 14px; }
   .wb-composer-zone { padding: 8px 14px 12px; }
+}
+@media (max-width: 660px) {
+  body.mode-agent:not(.agent-dock-collapsed) .app,
+  body.mode-agent.agent-dock-collapsed .app { grid-template-columns: 0 minmax(0,1fr) 0 0; }
+  body.mode-agent #stage, body.mode-agent #wb-dock-divider { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

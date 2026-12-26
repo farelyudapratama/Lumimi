@@ -12,10 +12,43 @@ import {
   isEmbedded,
   initLoopback,
   httpBase,
+  transport,
   _resetLoopbackForTest,
 } from "../src/client/transport";
 
 const g = globalThis as any;
+test("daftar karakter desktop tidak menunggu HTTP saat WebView baru dibuka", async () => {
+  g.location = { protocol: "http:", origin: "http://tauri.localhost" };
+  g.fetch = async () => { throw Error("tidak boleh meminta HTML dari WebView"); };
+  g.__TAURI__ = { core: { invoke: async (cmd: string) => cmd === "list_models" ? ["m_01"] : undefined } };
+  expect(await transport.modelList()).toEqual(["m_01"]);
+  g.__TAURI__.core.invoke = async () => [];
+  expect(await transport.modelList()).toEqual([]);
+  g.__TAURI__.core.invoke = async () => undefined;
+  await expect(transport.modelList()).rejects.toThrow();
+});
+
+test("daftar karakter browser mengikuti origin dan menolak respons yang salah", async () => {
+  g.location = { protocol: "http:", origin: "http://localhost:8555" };
+  g.fetch = async (url: string) => {
+    expect(url).toBe("http://localhost:8555/api/models");
+    return Response.json({ models: ["m_02"] });
+  };
+  expect(await transport.modelList()).toEqual(["m_02"]);
+  g.fetch = async () => Response.json({ models: [false] });
+  await expect(transport.modelList()).rejects.toThrow();
+  g.fetch = async () => new Response("<!DOCTYPE html>");
+  await expect(transport.modelList()).rejects.toThrow();
+});
+
+test("tautan desktop hanya dianggap terbuka jika shell mengonfirmasi", async () => {
+  const url = "https://booth.pm/en/items/7766317";
+  expect(await transport.openLink(url)).toBe(false);
+  g.__TAURI__ = { core: { invoke: async (cmd: string, args: any) => cmd === "open_link" && args.url === url } };
+  expect(await transport.openLink(url)).toBe(true);
+  g.__TAURI__.core.invoke = async () => { throw Error("gagal membuka browser"); };
+  expect(await transport.openLink(url)).toBe(false);
+});
 afterEach(() => {
   delete g.location;
   delete g.__TAURI__;

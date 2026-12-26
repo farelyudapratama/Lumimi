@@ -420,10 +420,8 @@
 
   async function resolveAnyModelPath() {
     try {
-      const r = await fetch(API + "/api/models");
-      if (!r.ok) return null;
-      const d = await r.json();
-      const first = (d.models && d.models[0]) || null;
+      await refreshApiBase();
+      const [first] = await window.__transport.modelList();
       if (!first) return null;
       const rp = await fetch(
         API + "/api/model/path?name=" + encodeURIComponent(first),
@@ -3589,6 +3587,30 @@
       $(".model-sources").scrollIntoView({ block: "nearest" });
     }
     $("#pack-sources").addEventListener("click", showModelSources);
+    const fallback = $("#source-fallback");
+    const linkField = fallback.querySelector("input");
+    let linkRevision = 0;
+    for (const card of $$(".model-sources a")) {
+      card.addEventListener("click", async event => {
+        if (!window.__transport.isEmbedded()) return;
+        event.preventDefault();
+        const revision = ++linkRevision;
+        fallback.hidden = true;
+        const opened = await window.__transport.openLink(card.href);
+        if (revision !== linkRevision || opened) return;
+        linkField.value = card.href;
+        fallback.hidden = false;
+        linkField.select();
+        fallback.scrollIntoView({ block: "nearest" });
+      });
+    }
+    fallback.querySelector("button").addEventListener("click", async () => {
+      linkField.select();
+      try {
+        await navigator.clipboard.writeText(linkField.value);
+        window.showToast?.(__t("cfg.srvCopied"), "success");
+      } catch { linkField.focus(); }
+    });
     const narrowSettingsMq = window.matchMedia("(max-width: 960px)");
     // Desktop: panggung (#stage) tetap interaktif (drag/zoom/reset) saat
     // Pengaturan terbuka karena panel berupa side drawer non-modal. Pada layar
@@ -3628,12 +3650,145 @@
       }
     };
     shade.addEventListener("click", () => setControlsOpen(false));
+    const guide = $("#guide");
+    // Tur hanya menyorot kontrol yang tersedia. Tidak memulai sesi atau mengganti mode.
+    const coach = $("#coach");
+    const card = $(".coach-card"), ring = $(".coach-ring");
+    const next = $("#coach-next"), back = $("#coach-back");
+    let tour = [], step = 0;
+    function placeCoach() {
+      if (!coach.open) return;
+      const target = tour[step][0];
+      if (!target.getClientRects().length) return coach.close();
+      target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      const r = target.getBoundingClientRect();
+      const w = card.offsetWidth, h = card.offsetHeight;
+      const mid = r.left + r.width / 2;
+      const x = Math.max(10, Math.min(innerWidth - w - 10, mid - w / 2));
+      const below = innerHeight - r.bottom;
+      const above = below < h + 32 && r.top > below;
+      const y = above ? r.top - h - 22 : r.bottom + 22;
+      card.style.left = x + "px";
+      card.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + "px";
+      card.style.setProperty("--tip", Math.max(22, Math.min(w - 22, mid - x)) + "px");
+      card.classList.toggle("above", above);
+      Object.assign(ring.style, {
+        left: r.left - 5 + "px", top: r.top - 5 + "px",
+        width: r.width + 10 + "px", height: r.height + 10 + "px",
+      });
+    }
+    const observeCoach = new ResizeObserver(placeCoach);
+    function showStep(index) {
+      if (index < 0 || index >= tour.length) return coach.close();
+      step = index;
+      const [target, title, copy] = tour[step];
+      $(".coach-top img").src = step === tour.length - 1 ? "welcome.svg#happy"
+        : step % 2 ? "welcome.svg#wink" : "welcome.svg";
+      $("#coach-count").textContent = `${step + 1} / ${tour.length}`;
+      $("#coach-heading").textContent = __t(title);
+      $("#coach-copy").textContent = __t(copy);
+      $(".coach-meter").style.width = `${100 * (step + 1) / tour.length}%`;
+      back.hidden = step === 0;
+      next.textContent = __t(step === tour.length - 1 ? "guide.done" : "tour.next");
+      if (!coach.open) coach.showModal();
+      observeCoach.disconnect();
+      observeCoach.observe(target);
+      observeCoach.observe(card);
+      placeCoach();
+      if (back.hidden) next.focus();
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        card.animate([{ opacity: .35, transform: "translateY(6px) scale(.98)" }, {}],
+          { duration: 210, easing: "ease-out" });
+      }
+    }
+    $$(".tour-start").forEach(button => button.addEventListener("click", () => {
+      guide.close();
+      tour = [
+        [".mode-chat .se-import .se-actions", "start.character", "tour.import"],
+        [".mode-chat #se-find-model", "start.findModel", "tour.find"],
+        ["#skip-character", "start.chatAgenda", "tour.later"],
+        [".mode-chat .sb-status", "chat.settings", "tour.ai"],
+        ["#mode-chat .chat-input", "top.tab.chat", "tour.chat"],
+        ["#agenda > summary", "daily.empty", "tour.agenda"],
+        ["#stage-settings [data-settings=motion]", "cfg.tab.motion", "tour.motion"],
+        ["#mode-pet .pet-actions", "pet.title", "guide.pet"],
+        ["#mode-vtuber .vt-source", "vt.title", "guide.live"],
+        [".wb-composer", "top.tab.assistant", "wb.empty.sub"],
+        ["#mode-switch", "top.modeNavAria", "tour.modes"],
+        ["#guide-open", "guide.open", "tour.help"],
+      ].map(([selector, title, copy]) => [$(selector), title, copy])
+        .filter(([el]) => el?.getClientRects().length && getComputedStyle(el).visibility === "visible");
+      showStep(0);
+    }));
+    coach.addEventListener("close", () => observeCoach.disconnect());
+    window.addEventListener("resize", placeCoach);
+    next.onclick = () => showStep(step + 1);
+    back.onclick = () => showStep(step - 1);
+    $("#coach-close").onclick = $("#coach-skip").onclick = () => coach.close();
+    coach.addEventListener("keydown", e => {
+      if (e.key === "ArrowRight") showStep(step + 1);
+      if (e.key === "ArrowLeft" && step) showStep(step - 1);
+    });
+    function enterChat() {
+      if (document.body.classList.contains("chat-started")) return;
+      document.body.classList.add("chat-started");
+      try { localStorage.setItem("lumimi.chat.started", "1"); } catch {}
+    }
+    try {
+      if (localStorage.getItem("lumimi.chat.started")) enterChat();
+    } catch {}
+    $("#skip-character").addEventListener("click", () => {
+      enterChat();
+      $("#bubble-input").focus();
+    });
+    $("#character-next").addEventListener("click", () => {
+      if (document.body.dataset.chatAi === "missing") {
+        setControlsOpen(true, "ai");
+      } else {
+        setControlsOpen(false);
+        $("#bubble-input").focus();
+      }
+    });
+    const more = $("#chat-more");
+    document.addEventListener("click", e => {
+      if (more.open && !e.target.closest("#chat-more summary")) more.open = false;
+    });
+    more.addEventListener("focusout", e => {
+      if (!more.contains(e.relatedTarget)) more.open = false;
+    });
+    function updateGuide() {
+      $("#guide-character").textContent = state.model ? characterFolderName() : __t("guide.import");
+      $("#guide-ai").textContent = $("#sb-state").textContent;
+      $("#guide-motion").textContent = state.model
+        ? $(".pack-status").textContent || __t("cfg.browseMotions") : __t("guide.needModel");
+    }
+    $("#guide-open").addEventListener("click", () => {
+      updateGuide();
+      guide.showModal();
+    });
+    for (const event of ["character:ready", "motion:registry", "chat:availability"]) {
+      window.addEventListener(event, () => { if (guide.open) queueMicrotask(updateGuide); });
+    }
+    guide.addEventListener("click", event => {
+      const target = event.target.closest("[data-go]")?.dataset.go;
+      if (!target) return;
+      guide.close();
+      const mode = $(`#mode-switch [data-mode="${target}"]`);
+      if (mode) {
+        if (target === "chat") enterChat();
+        mode.click();
+        mode.focus();
+        return;
+      }
+      const pane = target === "motion" && !state.model ? "karakter" : target;
+      setControlsOpen(true, pane);
+      if (pane === "karakter") {
+        $("#import-character").open = true;
+        $("#import-character summary").focus();
+      }
+    });
     $$("[data-settings]").forEach(btn => {
       btn.addEventListener("click", () => {
-        if (btn.id === "se-connect" && document.body.dataset.chatAi === "success") {
-          $("#bubble-input").focus();
-          return;
-        }
         setControlsOpen(true, btn.dataset.settings);
         if (btn.id === "se-find-model") showModelSources();
         if (btn.id === "chat-greetings") {
@@ -3660,25 +3815,31 @@
     // Popup pengaturan VTuber (panel utama kini hanya Mulai/Berhenti/feed).
     const setVtCfgOpen = (open) => {
       $("#vt-config").classList.toggle("hidden", !open);
+      $("#vt-config-open").setAttribute("aria-expanded", String(open));
+      $(open ? "#vt-provider" : "#vt-config-open").focus();
     };
     $("#vt-config-open").addEventListener("click", () =>
       setVtCfgOpen($("#vt-config").classList.contains("hidden")),
     );
     $("#vt-config-close").addEventListener("click", () => setVtCfgOpen(false));
+    $("#vt-config-done").addEventListener("click", () => setVtCfgOpen(false));
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented || $("dialog[open], .pn-popup:not(.hidden)")) return;
       // Popup pengaturan VTuber ditutup duluan bila terbuka (di atas
       // controls-panel dalam z-order runtime).
       const vtCfg = $("#vt-config");
       if (vtCfg && !vtCfg.classList.contains("hidden")) {
-        vtCfg.classList.add("hidden");
+        setVtCfgOpen(false);
         return;
       }
       if (isOpen() && !results.hidden) {
         clearSearch();
         search.focus();
       } else if (isOpen()) setControlsOpen(false);
-      else if (document.body.classList.contains("mode-chat") && $("#agenda").open) {
+      else if (more.open) {
+        more.open = false;
+        more.querySelector("summary").focus();
+      } else if (document.body.classList.contains("mode-chat") && $("#agenda").open) {
         $("#agenda").open = false;
         $("#bubble-input").focus();
       }
@@ -3694,6 +3855,7 @@
         });
         $$(".tab-pane").forEach((p) => p.classList.remove("active"));
         const pane = tab.dataset.tab;
+        if (pane === "sheet") $("#advanced-settings").open = true;
         if (pane !== "suara") voiceTest?.abort();
         const el = document.querySelector(
           '.tab-pane[data-pane="' + pane + '"]',
@@ -3840,11 +4002,13 @@
       const greet = $("#greeting-bubble");
       const label = __t("start." + status);
       if ($("#sb-state").textContent !== label) $("#sb-state").textContent = label;
-      $("#se-intro").textContent = __t(agenda ? "daily.aiOff" : missing || status === "loading"
-        ? "stage.empty.hint" : ready ? "start.chatHint" : "start.checkHint");
-      $("#se-connect").textContent = __t(ready ? "start.chat" : missing || status === "loading"
-        ? "start.connect" : "chat.settings");
+      if (ready || agenda || state.model) enterChat();
+      $("#character-next").hidden = !state.model;
+      $("#character-next").textContent = __t(missing ? "start.connect" : "start.back");
+      $("#se-note").hidden = !brain || ready;
       $(".phrase-btn[data-phrase]").classList.toggle("hidden", !ready || !brain);
+      $("#chat-connect").classList.toggle("hidden", !brain || ready || agenda || status === "loading");
+      $("#btn-bubble").textContent = __t(brain ? "chat.send" : "guide.read");
       $("#bubble-input").placeholder = __t(!brain ? "start.read" : missing || agenda ? "start.example" : "chat.inputPh");
       if (greet) {
         const greeting = !brain ? __t("start.readHint") : missing || agenda ? __t("start.localHint")
@@ -3853,9 +4017,12 @@
       }
     }
     window.addEventListener("chat:availability", updateChatAvailability);
+    window.addEventListener("character:ready", updateChatAvailability);
     $(".brain-toggle").addEventListener("change", updateChatAvailability);
     updateChatAvailability();
     $("#se-note").addEventListener("click", () => {
+      $("#toggle-brain").checked = true;
+      updateChatAvailability();
       const input = $("#bubble-input");
       input.focus();
       if (input.value.trim()) return;
@@ -4048,8 +4215,13 @@
       window.dispatchEvent(new Event("chat:failed"));
     };
 
-    $$(".phrase-btn").forEach((btn) => {
+    $$(".phrase-btn:not([data-settings])").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (btn.closest("#agenda")) {
+          $("#agenda").open = false;
+          $("#toggle-brain").checked = true;
+          updateChatAvailability();
+        }
         if (btn.dataset.agenda) {
           const input = $("#bubble-input");
           const remind = btn.dataset.agenda === "remind";
@@ -4150,11 +4322,9 @@
     async function refreshModels() {
       const revision = ++modelListRevision;
       try {
-        const r = await fetch(API + "/api/models");
-        const d = await r.json();
+        const models = await window.__transport.modelList();
         if (revision !== modelListRevision) return;
         modelList.innerHTML = "";
-        const models = d.models || [];
         if (!models.length) {
           modelList.innerHTML =
             '<div class="conn-hint">' + __t("cfg.noModelsYet") + "</div>";
@@ -4177,6 +4347,7 @@
           item.querySelector(".del").addEventListener("click", async () => {
             if (!confirm(__t("cfg.delModelConfirm", { name }))) return;
             try {
+              await refreshApiBase();
               const response = await fetch(API + "/api/model/" + encodeURIComponent(name), {
                 method: "DELETE",
               });
@@ -4196,7 +4367,12 @@
       } catch (e) {
         if (revision !== modelListRevision) return;
         console.error("[model] list", e);
-        modelList.textContent = __t("sys.errGeneric", { msg: e.message });
+        modelList.textContent = __t("cfg.modelListError");
+        const retry = document.createElement("button");
+        retry.className = "mini-btn";
+        retry.textContent = __t("api.retry");
+        retry.addEventListener("click", refreshModels);
+        modelList.appendChild(retry);
       }
     }
 
@@ -4241,6 +4417,7 @@
     }
 
     async function resolveModel3(name) {
+      await refreshApiBase();
       const r = await fetch(
         API + "/api/model/path?name=" + encodeURIComponent(name),
       );
@@ -4274,6 +4451,7 @@
         payload.files.push({ path: rel, base64: abToBase64(buf) });
       }
       showLoader(__t("sys.uploadingFiles", { n: payload.files.length }));
+      await refreshApiBase();
       const r = await fetch(API + "/api/model/upload", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -4372,6 +4550,7 @@
           const buf = await f.arrayBuffer();
           const b64 = abToBase64(buf);
           showLoader(__t("cfg.loadingCharacter", { name: nameFromZip }));
+          await refreshApiBase();
           const r = await fetch(API + "/api/model/import-zip", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -4643,7 +4822,10 @@
 
       bgRequest++;
       bgImageDraft = undefined;
-      if (cfgEls.bgColor) cfgEls.bgColor.value = c.bgColor || "#16120c";
+      if (cfgEls.bgColor) {
+        cfgEls.bgColor.value = c.bgColor || "#242540";
+        cfgEls.bgColor.toggleAttribute("data-theme-default", !c.bgColor);
+      }
       if (cfgEls.bgDim) cfgEls.bgDim.value = String(c.bgDim);
       if (cfgEls.bgDimOut) cfgEls.bgDimOut.textContent = c.bgDim.toFixed(2);
       paintModelStatus();
@@ -4665,7 +4847,7 @@
         gazeHead: Number(cfgEls.gazeHead.value),
         gazeEyes: Number(cfgEls.gazeEyes.value),
         gazeBody: Number(cfgEls.gazeBody.value),
-        bgColor: cfgEls.bgColor.value,
+        bgColor: cfgEls.bgColor.hasAttribute("data-theme-default") ? "" : cfgEls.bgColor.value,
         bgDim: Number(cfgEls.bgDim.value),
         ...(bgImageDraft !== undefined && { bgImage: bgImageDraft }),
       };
@@ -4685,7 +4867,10 @@
       cfgEls.bgDimOut.textContent = draft.bgDim.toFixed(2);
       applyStageBackground({ ...currentModelConfig(), ...draft });
     }
-    cfgEls.bgColor.addEventListener("input", previewBackground);
+    cfgEls.bgColor.addEventListener("input", () => {
+      cfgEls.bgColor.removeAttribute("data-theme-default");
+      previewBackground();
+    });
     cfgEls.bgDim.addEventListener("input", previewBackground);
     if (cfgEls.bgPick && cfgEls.bgFile) {
       cfgEls.bgPick.addEventListener("click", () => cfgEls.bgFile.click());
@@ -4732,7 +4917,8 @@
         bgRequest++;
         characterRevision++;
         bgImageDraft = "";
-        cfgEls.bgColor.value = "#16120c";
+        cfgEls.bgColor.value = "#242540";
+        cfgEls.bgColor.toggleAttribute("data-theme-default", true);
         cfgEls.bgDim.value = String(MODEL_CONFIG_DEFAULTS.bgDim);
         previewBackground();
         setCfgStatus(__t("cfg.bgReset"), "");
@@ -5009,6 +5195,8 @@
         q.set("endpoint", cfgEls.ttsEndpoint.value.trim());
       let d = { voices: [], models: [], styles: [] };
       try {
+        await refreshApiBase();
+        if (seq !== ttsOptionsSeq) return;
         const r = await fetch(API + "/api/tts/options?" + q.toString(), {
           headers: keyDraft ? { "X-TTS-API-Key": keyDraft } : {},
           cache: "no-store",
@@ -8278,9 +8466,7 @@
 
     let names = [];
     try {
-      const r = await fetch(API + "/api/models");
-      const d = await r.json();
-      names = Array.isArray(d.models) ? d.models : [];
+      names = await window.__transport.modelList();
     } catch (e) {
       console.warn("[boot] model list failed", e);
     }
@@ -10252,7 +10438,7 @@
   function paintAvatarEl(el, initial) {
     if (!el) return;
     const url = characterAvatarURL();
-    const want = url ? url + "&v=" + encodeURIComponent(state.modelPath || "") : "apple-touch-icon.png";
+    const want = url ? url + "&v=" + encodeURIComponent(state.modelPath || "") : "welcome.svg#portrait";
     el.textContent = "";
     let img = el.querySelector("img");
     if (!img) {
@@ -10326,12 +10512,9 @@
     if (!app || app.destroyed) return;
     const c = normalizeModelConfig(cfg);
     try {
-      // Latar panggung kini DOM (#stage) — canvas render transparan di
-      // atasnya. Fallback saat bgColor kosong: hangat gelap (nuansa amber
-      // menyatu dengan aksen UI). Setelan user (picker #cfg-bg-color /
-      // gambar) selalu menang di atas nilai ini.
+      // Warna atau gambar pilihan pengguna selalu mengalahkan latar tema.
       const stageEl = document.getElementById("stage");
-      if (stageEl) stageEl.style.background = c.bgColor || "#16120c";
+      if (stageEl) stageEl.style.background = c.bgColor || "";
     } catch (e) {
       console.warn("[stage-bg] color invalid:", c.bgColor);
     }

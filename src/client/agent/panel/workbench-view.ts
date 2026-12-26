@@ -705,7 +705,16 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
       b.type = "button";
       b.appendChild(icon(ic));
       b.appendChild(el("span", "", t(key)));
-      b.addEventListener("click", () => deps.onSend(t(key)));
+      b.addEventListener("click", () => {
+        const input = composer.input;
+        const example = t(key);
+        const replaceExample = sugg.some(([, k]) => input.value === t(k));
+        const prefix = !replaceExample && input.value.trim() ? input.value.trimEnd() + "\n" : "";
+        input.value = prefix + example;
+        input.dispatchEvent(new Event("input"));
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      });
       list.appendChild(b);
     }
     wrap.append(title, sub, list);

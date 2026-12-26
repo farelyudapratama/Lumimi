@@ -204,6 +204,24 @@ a:hover { text-decoration: underline; }
 }
 /* Spacer: mendorong tombol terakhir (⚙ panel kontrol) ke dasar bar. */
 .act-flex { flex: 1 1 auto; }
+#guide {
+  margin: auto; width: min(560px, 94vw); max-height: 92vh; padding: 14px;
+  border: 1px solid var(--line-strong); border-radius: var(--r-xl);
+  background: var(--ink-1); color: var(--text); box-shadow: var(--shadow-lg);
+}
+#guide::backdrop { background: rgb(0 0 0 / 55%); }
+#guide .drawer-head { justify-content: space-between; margin-bottom: 12px; }
+#guide h2 { font: 650 20px/1.3 var(--font-display); }
+#guide h3 { font-size: 14px; margin: 18px 0 10px; }
+.guide-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 1fr)); }
+.guide-grid button {
+  text-align: left; padding: 12px; background: var(--ink-2); border: 1px solid var(--line);
+  border-radius: var(--r-md); overflow-wrap: anywhere;
+}
+.guide-grid button:is(:hover,:focus-visible) { background: var(--accent-subtle); border-color: var(--lamp); }
+.guide-grid strong { display: block; color: var(--lamp-soft); font-size: 14px; margin-bottom: 5px; }
+.guide-grid strong::after { content: "→"; float: right; }
+.guide-grid span, #vt-source-label { font-size: 13px; line-height: 1.4; color: var(--text-dim); }
 .act-btn {
   width: 42px;
   height: 42px;
@@ -355,9 +373,7 @@ a:hover { text-decoration: underline; }
   min-width: 340px;
   border-radius: var(--r-xl);
   overflow: hidden;
-  /* Selaras fallback renderer (0x16120c) — tanpa kilat dingin sebelum
-     canvas tergambar pertama kali. */
-  background: #16120C;
+  background: radial-gradient(ellipse at 50% 42%, #39385e, #242540 62%, #191b32);
   border: 1px solid var(--line);
   border-top-color: var(--line-strong);
   user-select: none;
@@ -1228,12 +1244,13 @@ body:has(#controls-panel:not(.hidden)) #agenda-undo { visibility: hidden; }
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0 16px;
+  gap: 4px;
   font-size: 12px;
   color: var(--text-dim);
   user-select: none;
 }
 .brain-toggle label {
+  padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-sm);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1242,6 +1259,8 @@ body:has(#controls-panel:not(.hidden)) #agenda-undo { visibility: hidden; }
 }
 .brain-toggle label:hover, .brain-toggle input:checked + span { color: var(--text); }
 .brain-toggle input { accent-color: var(--lamp); cursor: pointer; }
+.brain-toggle label:has(input:checked) { background: var(--accent-subtle); border-color: var(--accent-border); }
+#chat-connect, #pet-character, #pet-status { color: var(--lamp-soft); }
 body.mode-chat .toast-container { bottom: auto; top: 14px; left: 116px; right: auto; max-width: 55vw; }
 #controls-panel .hint, #mode-pet .hint, #mode-vtuber .hint { color: var(--text-dim); }
 
@@ -1755,6 +1774,7 @@ input[type="range"]::-moz-range-thumb {
 
 .model-sources { margin-top: 14px; font-size: 13px; color: var(--text); }
 .model-sources a {
+  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1774,6 +1794,9 @@ input[type="range"]::-moz-range-thumb {
 }
 .model-sources small { display: block; margin-top: 3px; font-size: 12px; }
 .model-sources a > span:last-child { color: var(--lamp-soft); white-space: nowrap; }
+#source-fallback:not([hidden]) { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
+#source-fallback label { grid-column: 1 / -1; color: var(--lamp-soft); }
+#source-fallback input { min-width: 0; }
 .model-list {
   display: flex;
   flex-direction: column;
@@ -3544,6 +3567,13 @@ input[type="range"]::-moz-range-thumb {
 /* Panel utama VTuber: Mulai/Berhenti/status + Pengaturan di atas, Feed Live
    mengisi sisa tinggi. Form lengkap pindah ke popup #vt-config. */
 #mode-vtuber { min-height: 0; }
+.vt-source { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+#vt-config-done { margin-left: auto; }
+#mode-vtuber .mini-btn, #mode-pet .mini-btn { min-height: 36px; }
+:is(#mode-vtuber, #mode-pet) :is(#vt-start, #pet-launch, #vt-config-done, #pet-through[aria-pressed="true"]) {
+  color: var(--ink-on-lamp); background: var(--lamp); font-weight: 600;
+}
+#vt-stop { color: var(--blush-soft); border-color: var(--blush-border); }
 
 /* Popup pengaturan stream — melayang di atas panel kanan (pola controls
    panel), tidak menggeser Feed Live. */
@@ -4023,4 +4053,343 @@ body.sb-resizing #agent-workspace { transition: none; }
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Shell utama. Pet dan halaman OBS punya tata letak sendiri. */
+body:has(> .app) {
+  --ink-0: #101120;
+  --ink-1: #1a1c30;
+  --ink-2: #252841;
+  --ink-3: #323653;
+  --ink-input: #121426;
+  --line: #353954;
+  --line-soft: #2b2f49;
+  --line-strong: #4c5171;
+  --line-focus: #c6baff;
+  --text: #f6f5ff;
+  --text-dim: #c1c5df;
+  --muted: #a1a7c6;
+  --lamp: #ffae94;
+  --lamp-soft: #ffd0bd;
+  --accent-subtle: #493143;
+  --accent-border: #946075;
+  --ink-on-lamp: #2b1620;
+  --lilac: #ffb6ac;
+  --nav-h: 54px;
+}
+.app { padding: var(--nav-h) 8px 8px; }
+#left-workspace {
+  position: fixed; inset: 0 0 auto; height: var(--nav-h); z-index: 32;
+}
+#activity {
+  width: 100%; height: 100%; overflow: auto hidden; display: flex;
+  flex-direction: row; align-items: center; gap: 4px; padding: 0 10px;
+}
+.app-brand {
+  display: flex; align-items: center; gap: 6px; margin-right: clamp(8px,2vw,32px);
+  font: 750 23px/1 var(--font-display); letter-spacing: -.8px;
+}
+.app-brand img { border-radius: 10px; }
+#activity .mode-switch { flex-direction: row; align-self: center; gap: 4px; }
+#activity button {
+  width: auto; max-width: none; height: 39px; padding: 0 13px;
+  flex-direction: row; gap: 8px; font-size: 14px; font-weight: 550; border-radius: 12px;
+}
+#activity button.active { background: var(--accent-subtle); color: var(--lamp-soft); box-shadow: inset 0 0 0 1px var(--accent-border); }
+#activity button.active svg, #activity button:hover svg { color: var(--lilac); }
+#activity button[data-agent]::after { top: 4px; right: 4px; }
+#activity .act-sep { height: 22px; width: 1px; margin: 0 7px; }
+#activity #btn-toggle-controls { background: var(--ink-2); color: var(--text); }
+#activity #btn-toggle-controls:hover { background: var(--ink-3); }
+#projek-rail { top: 100%; left: auto; right: 16px; bottom: auto; max-height: calc(100dvh - var(--nav-h) - 16px); }
+
+/* Dekorasi hanya saat panggung kosong; canvas tetap bebas dari lapisan efek. */
+.stage-empty { background: radial-gradient(ellipse at 75% 47%, #534062, #302d53 43%, #1c203c 92%); }
+.se-sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.se-box { position: relative; width: min(100%, 548px); }
+body.mode-chat .se-box {
+  display: grid; grid-template-columns: 1.35fr 1fr; align-items: center;
+  gap: 4px; text-align: left;
+}
+.se-title { font-size: clamp(25px, 5cqi, 35px); }
+.se-box #se-intro { font-size: 15px; text-wrap: pretty; color: #deddf4; }
+.se-art { width: min(100%, 24vh, 192px); margin-bottom: 0; }
+.se-import h2 { font: 650 21px/1.4 var(--font-display); }
+.se-box .se-import {
+  grid-column: 1 / -1; padding: clamp(12px, 2cqi, 16px);
+  background: #1a1c32; border: 1px solid #555378; border-radius: 22px;
+  box-shadow: 0 14px 36px #10102440;
+}
+.se-import p { margin: 3px 0 9px; font-size: 14px; }
+body.mode-chat .se-import { margin-top: 6px; border-color: #555378; }
+.se-import .se-actions { margin: 8px 0 0; }
+.se-import .se-actions button {
+  flex: 1; display: flex; align-items: center; gap: 12px; justify-content: center;
+  background: #2c2d4b; border: 1px solid #514e76; min-height: 49px;
+  font-size: 15px; color: var(--text);
+}
+#stage-settings svg, .se-import svg {
+  width: 19px; height: 19px; fill: none; stroke: var(--lilac);
+  stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7;
+}
+.se-import svg { width: 25px; height: 25px; }
+.se-import .se-actions button:hover { background: #3a395e; border-color: var(--lilac); }
+.se-discover { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; color: var(--text-dim); margin-top: 9px; font-size: 14px; }
+.se-discover button { color: var(--lamp-soft); font-weight: 650; padding: 4px; }
+.se-discover button:hover { text-decoration: underline; }
+body.mode-chat #stage-settings {
+  left: 16px; bottom: 18px; flex-direction: column; gap: 4px;
+  padding: 5px; box-shadow: var(--shadow-md); max-width: 97%; overflow: auto;
+}
+#stage-settings button {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 10px;
+}
+#stage-settings button:last-child { background: var(--accent-subtle); }
+#hint { font: 12px/1.6 var(--font-ui); }
+
+/* Percakapan: mode dan pintasan sebelum kotak pesan. */
+body:not(.mode-agent) #agent-workspace { flex-basis: clamp(354px, 33vw, 490px); }
+body:not(.mode-agent) #sidebar { padding: 11px; gap: 9px; }
+.sb-header { padding: 0 0 8px; border-color: var(--line); }
+.sb-name { font-size: 19px; }
+.sb-avatar { width: 46px; height: 46px; border-radius: 15px; border: 1px solid var(--line-strong); background: var(--ink-2); color: var(--lilac); }
+#chat-tools > button, #agenda summary { font-size: 13px; color: var(--text-dim); }
+#mode-chat { gap: 8px; }
+.msg-bubble { padding: 9px 12px; font-size: 15px; }
+.msg.agent .msg-bubble { background: #292d49; border: none; }
+.msg.user .msg-bubble { background: #48416e; border: none; }
+#mode-chat .chat-input {
+  order: 3; display: grid; grid-template-columns: 1fr auto; padding: 10px;
+  border-radius: 16px; border-width: 1px; background: var(--ink-input);
+}
+.chat-input #bubble-input { grid-column: 1 / -1; grid-row: 1; width: 100%; font-size: 15px; color: var(--text); }
+#btn-mic { width: fit-content; padding: 0 14px; border-radius: 10px; }
+#btn-bubble, #btn-chat-stop { border-radius: 10px; font-size: 14px; }
+.quick-phrases { gap: 6px; }
+.phrase-btn { border-radius: 9px; font-size: 12px; padding: 6px 10px; }
+.brain-toggle { background: var(--ink-input); padding: 4px; border-radius: 12px; }
+.brain-toggle label { flex: 1 1 auto; justify-content: center; border-color: transparent; font-size: 13px; }
+.brain-toggle input { accent-color: var(--lilac); }
+.brain-toggle label:has(input:checked) { color: var(--text); }
+
+/* Pengaturan dan perpustakaan karakter. */
+#controls-panel { width: min(736px, calc(100vw - 20px)); padding: 12px; }
+#controls-panel .tab-body { padding: 10px 4px 8px 12px; }
+@media (min-width: 961px) {
+  /* Sisakan panggung utuh untuk mempratinjau gerakan dan perubahan karakter. */
+  body:not(.mode-agent):has(#controls-panel:not(.hidden)) #agent-workspace {
+    flex: 0 0 min(736px, 56vw) !important;
+    visibility: hidden;
+    transition: none;
+  }
+  body:not(.mode-agent):has(#controls-panel:not(.hidden)) #sb-gutter { visibility: hidden; }
+  #controls-panel { width: min(736px, 56vw); }
+  body:has(#controls-panel:not(.hidden)) #activity { opacity: .48; }
+}
+#controls-panel .tab { font-size: 14px; min-height: 37px; }
+#controls-panel .tab.active { background: var(--accent-subtle); color: #e6dfff; box-shadow: inset 3px 0 var(--lilac); }
+#controls-panel .section-title, #mode-pet .section-title, #mode-vtuber .section-title { font-size: 16px; color: var(--text); }
+#controls-panel .section-title::before, #mode-pet .section-title::before, #mode-vtuber .section-title::before { background: var(--lilac); }
+#controls-panel .hint, #controls-panel .conn-hint, #controls-panel .mini-btn { font-size: 13px; }
+#controls-panel .mini-btn { border-radius: 9px; min-height: 33px; }
+#controls-panel .cfg-fold > summary { font-size: 15px; padding-block: 9px; }
+#model-drop { border-color: var(--accent-border); background: #20213b; padding: 11px; }
+#model-drop .mini-btn { background: var(--accent-subtle); border-color: var(--accent-border); }
+#model-drop .mini-btn:hover { background: var(--ink-3); }
+.model-sources { margin-top: 12px; font-size: 15px; }
+.model-sources a { padding: 10px; gap: 9px; margin-top: 7px; font-size: 14px; }
+.model-sources a > span:first-child { flex: 1; }
+.model-sources small { font-size: 13px; color: var(--text-dim); }
+.model-sources a::before {
+  content: "✦"; display: grid; place-items: center; width: 40px; height: 40px;
+  color: var(--lamp-soft); background: #493744; font-size: 24px; border-radius: 13px;
+}
+.model-sources a + a::before { content: "❄"; color: #9ee3ff; background: #203f59; }
+.motion-card { padding: 10px; }
+.motion-card .mc-name { font-size: 14px; }
+.motion-card .mc-src { font-size: 11px; }
+.motion-card button:first-of-type { background: var(--accent-subtle); color: var(--lilac); }
+#mode-pet .pet-actions, .vt-source { border-radius: 14px; padding: 12px; background: var(--ink-2); }
+#mode-pet .hint, #mode-vtuber .hint, #pet-status { font-size: 14px; }
+
+@container (max-width: 550px) {
+  body.mode-chat .se-box { grid-template-columns: 1fr; text-align: center; }
+  .se-art { grid-row: 1; width: min(124px, 18vh); margin-bottom: 0; }
+  .se-welcome .se-actions, .se-discover { justify-content: center; }
+  .se-import .se-actions button { min-height: 46px; padding: 6px; font-size: 13px; gap: 5px; }
+  .se-import svg { width: 19px; height: 19px; }
+  .se-box #se-intro { font-size: 14px; }
+  .se-import h2 { font-size: 18px; }
+  .se-import p { font-size: 13px; margin-bottom: 8px; }
+  .se-discover { margin-top: 6px; }
+}
+@media (max-width: 1040px) {
+  .app-brand { margin-right: 4px; font-size: 19px; }
+  #activity { padding: 0 10px; }
+  #activity button { padding: 0 8px; gap: 6px; font-size: 13px; }
+  body:not(.mode-agent) #sidebar { padding: 12px; }
+  .app { padding-inline: 8px; padding-bottom: 8px; }
+}
+@media (max-width: 875px) {
+  .app-brand { font-size: 0; gap: 0; }
+  #activity .act-sep { display: none; }
+  #activity button { flex-direction: column; height: 48px; gap: 4px; font-size: 12px; }
+  #stage-settings button { flex-direction: column; font-size: 12px; gap: 4px; padding: 5px 8px; }
+}
+@media (max-width: 660px) {
+  body:has(> .app) { --nav-h: 90px; }
+  #activity { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 3px; padding: 4px 8px; }
+  #activity .mode-switch { grid-column: 1 / -1; grid-row: 2; }
+  #activity .mode-switch button { flex: 1; }
+  #activity button { flex-direction: row; height: 38px; padding: 0 5px; }
+  #activity button svg { width: 15px; height: 15px; }
+  #activity .act-flex { grid-column: 2; grid-row: 1; }
+  #activity #btn-projek-rail { grid-column: 3; grid-row: 1; }
+  body.mode-chat #agent-workspace { flex: 1; }
+  body:not(.mode-chat):not(.mode-agent) #agent-workspace { flex: 1; }
+  body:not(.mode-chat):not(.mode-agent) #stage { display: none; }
+  .model-sources a::before { display: none; }
+  body.mode-chat #stage-settings { left: 6px; bottom: 6px; }
+}
+@media (max-height: 680px) {
+  body:not(.mode-agent) #sidebar { padding: 10px; gap: 6px; }
+  #mode-chat { gap: 6px; }
+  #mode-chat .chat-input { padding: 6px; }
+  .sb-header { padding-bottom: 6px; }
+  .se-art { max-height: 120px; }
+}
+
+/* Pengguna baru memilih satu hal dulu. Chat tetap tersedia tanpa model. */
+body.mode-chat:not(.chat-started):has(#stage-empty:not(.hidden)):has(#controls-panel.hidden) :is(#agent-workspace,#sb-gutter) { display: none; }
+body:has(#controls-panel:not(.hidden)) #stage-empty :is(.se-import,#skip-character,.se-dock,.tour-start) { display: none; }
+body:has(#controls-panel:not(.hidden)) #stage-empty .se-box { display: flex; flex-direction: column-reverse; text-align: center; }
+body:has(#controls-panel:not(.hidden)) #stage-empty #se-intro { max-width: 320px; }
+body.mode-chat:not(.chat-started):has(#stage-empty:not(.hidden)) #stage { display: block; min-width: 0; }
+body.mode-chat.chat-started:has(#stage-empty:not(.hidden)) #stage-settings { display: none; }
+#skip-character, .setup-steps { display: none; }
+body.mode-chat:not(.chat-started) #skip-character {
+  display: block; grid-column: 1/-1; justify-self: center; padding: 12px;
+  color: var(--text-dim); font-size: 14px;
+}
+body.mode-chat:not(.chat-started) #skip-character:hover { color: white; text-decoration: underline; }
+body.mode-chat:not(.chat-started) .setup-steps {
+  display: flex; align-items: center; gap: 10px; list-style: none; counter-reset: step;
+  margin: 0 0 10px; padding: 0 0 10px; border-bottom: 1px solid var(--line);
+}
+.setup-steps li {
+  counter-increment: step; display: flex; gap: 7px; align-items: center;
+  font-size: 13px; color: var(--muted);
+}
+.setup-steps li::before {
+  content: counter(step); display: grid; place-items: center; width: 24px; height: 24px;
+  border-radius: 50%; background: var(--ink-3); font-weight: 700;
+}
+.setup-steps li:first-child { color: var(--lamp-soft); font-weight: 650; }
+.setup-steps li:first-child::before { background: var(--lamp); color: var(--ink-on-lamp); }
+.setup-steps li:not(:last-child) { flex: 1; }
+.setup-steps li:not(:last-child)::after { content: ""; height: 1px; background: var(--line-strong); flex: 1; }
+@container (max-width: 440px) {
+  .setup-steps li { flex-direction: column; flex: 1; font-size: 12px; }
+  .setup-steps li::after { display: none; }
+}
+.se-discover button { border-radius: 8px; padding-inline: 10px; background: var(--accent-subtle); }
+#chat-more { position: relative; z-index: 4; }
+body:not(.mode-chat) #chat-more { display: none; }
+#chat-more summary {
+  list-style: none; padding: 10px; color: var(--text-dim); letter-spacing: 2px;
+  cursor: pointer; border-radius: 10px;
+}
+#chat-more summary:hover, #chat-more[open] summary { background: var(--ink-2); }
+#chat-more > div {
+  position: absolute; top: 100%; right: 0; width: 190px; padding: 6px;
+  background: var(--ink-2); border: 1px solid var(--line-strong); border-radius: 13px;
+  box-shadow: 0 12px 30px #08091966;
+}
+#chat-more button {
+  display: block; width: 100%; text-align: left; padding: 11px; font-size: 14px;
+  border: none; background: transparent; border-radius: 8px;
+}
+#chat-more button:hover { background: var(--ink-3); }
+#chat-more #btn-clear-chat { color: var(--rose); }
+.agenda-actions { padding: 4px 10px 12px; display: flex; gap: 5px; flex-wrap: wrap; }
+#se-note { font-size: 13px; padding: 7px; color: var(--text-dim); }
+#se-note:hover { text-decoration: underline; }
+#chat-connect, #controls-panel #character-next, #mode-pet .pet-primary, #mode-pet #pet-launch, #mode-vtuber #vt-start {
+  background: var(--lamp); color: var(--ink-on-lamp); font-weight: 650;
+  padding: 10px 16px; border-radius: 11px; font-size: 14px;
+}
+body:not(.mode-chat) #character-next, #character-next[hidden], #se-note[hidden] { display: none; }
+#controls-panel #character-next { margin-block: 10px; }
+#chat-connect:hover, #mode-pet .pet-primary:hover, #mode-pet #pet-launch:hover, #mode-vtuber #vt-start:hover { background: var(--lamp-soft); }
+#mode-pet .pet-actions:not(:has(button:not([hidden]))) { display: none; }
+#advanced-settings { flex: none; }
+#advanced-settings summary { padding: 12px 10px; font-size: 14px; cursor: pointer; color: var(--text-dim); }
+#advanced-settings button { width: 100%; }
+
+/* Maskot menjadi penanda bantuan di semua mode. */
+.tour-start {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 5px 12px;
+  color: var(--lamp-soft); background: var(--accent-subtle); border: 1px solid var(--accent-border);
+  border-radius: 20px; font: 600 13px/1.3 var(--font-ui);
+}
+.tour-start::before { content: "✦"; font-size: 16px; color: var(--lamp); }
+.tour-start:hover { border-color: var(--lamp); color: white; }
+#guide .tour-start { margin-bottom: 10px; }
+#guide .tour-start::before, #settings-title::before, .wb-empty-title::before,
+#mode-pet > .section-title:first-child::before, #mode-vtuber > .section-title:first-child::before {
+  content: ""; display: inline-block; background: url(../welcome.svg#portrait) center/contain no-repeat;
+  width: 30px; height: 30px; vertical-align: middle; border-radius: 0; flex: none;
+}
+#settings-title::before, .wb-empty-title::before { margin-right: 6px; }
+#mode-pet > .section-title:first-child::before { background-image: url(../welcome.svg#happy); }
+#mode-vtuber > .section-title:first-child::before { background-image: url(../welcome.svg#wink); }
+.wb-empty-title::before { width: 44px; height: 44px; }
+#coach {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: none; overflow: hidden; background: transparent; color: var(--text);
+}
+#coach::backdrop { background: transparent; }
+.coach-ring {
+  position: absolute; border-radius: 15px; border: 2px solid var(--lamp);
+  box-shadow: 0 0 0 100vmax #06081ac4, 0 0 22px #ff957a77;
+  transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease;
+}
+.coach-ring::after {
+  content: ""; position: absolute; inset: -2px; border-radius: inherit; border: 2px solid var(--lamp);
+  animation: coach-pulse 1.8s ease-out infinite;
+}
+@keyframes coach-pulse { to { inset: -10px; opacity: 0; } }
+.coach-card {
+  position: absolute; width: min(322px, calc(100vw - 20px)); padding: 11px 14px 13px;
+  border: 1px solid #996a79; border-radius: 18px; background: #28253d;
+  box-shadow: 0 10px 36px #05061a70;
+}
+.coach-card::before {
+  content: ""; position: absolute; top: -8px; left: calc(var(--tip) - 7px); width: 14px; height: 14px;
+  background: inherit; border: inherit; border-width: 1px 0 0 1px; transform: rotate(45deg);
+}
+.coach-card.above::before { top: auto; bottom: -8px; transform: rotate(225deg); }
+.coach-top, .coach-nav { display: flex; align-items: center; gap: 7px; }
+.coach-top img { flex: none; }
+#coach-count { color: var(--lamp); font-size: 12px; font-weight: 650; }
+#coach-heading { font: 650 17px/1.25 var(--font-display); }
+#coach-copy { font-size: 14px; color: #e4e0f6; line-height: 1.48; margin: 6px 0 12px; }
+#coach-close { margin-left: auto; align-self: flex-start; font-size: 21px; min-width: 30px; }
+.coach-nav button { font-size: 13px; padding: 8px 10px; border-radius: 10px; }
+#coach-skip { margin-right: auto; color: var(--text-dim); }
+#coach-next { background: var(--lamp); color: var(--ink-on-lamp); font-weight: 650; }
+#coach button:hover { box-shadow: inset 0 0 0 1px var(--lamp-soft); }
+.coach-meter { height: 3px; background: var(--lamp); border-radius: 4px; margin-top: 9px; transition: width .25s; }
+@media (max-height: 480px) {
+  .coach-card { max-height: calc(100dvh - 16px); overflow-y: auto; }
+  .coach-top img { width: 38px; height: 34px; }
+  #coach-copy { margin: 4px 0; }
+}
+@media (max-width: 660px) {
+  #settings-title::before { display: none; }
+  #controls-panel .tab-body { padding: 8px 3px; }
+}
+@media (max-width: 660px) {
+  #advanced-settings { display: flex; align-items: center; }
+  #advanced-settings button { width: auto; white-space: nowrap; }
 }

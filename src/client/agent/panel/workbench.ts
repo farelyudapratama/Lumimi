@@ -803,9 +803,8 @@ export function startWorkbench(focusWorker = false): () => void {
       actor.setPersona(persona);
       await syncHistory();
       if (!lifecycle.alive) return;
-      // Marker siap hanya untuk sesi yang benar-benar kosong — sesi dengan
-      // history cukup dihidrate ulang tanpa noise baris sistem.
-      if (!transcript.blocks.length) pushMarker(t("wb.boot.ready", { name: agentName }), "ok");
+      // Biarkan sesi kosong menampilkan contoh tugas. Marker dihitung sebagai
+      // riwayat dan akan menyembunyikan panduan sebelum tugas pertama.
       render();
     } catch (e: any) {
       if (!lifecycle.alive) return;
