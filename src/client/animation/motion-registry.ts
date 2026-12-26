@@ -34,14 +34,18 @@ export class MotionRegistry {
     for (const id of this.byId.keys()) this.remove(id);
   }
 
-  registerPack(hash: string, t: (key: string) => string, reserved: string[] = [], rig?: PackRig): void {
+  registerPack(hash: string, t: (key: string) => string, reserved: string[] = [], rig?: PackRig) {
     this.reactionQueues.clear();
     for (const [id, entry] of this.byId) if (entry.fromPack) this.remove(id);
-    for (const asset of packMotions(hash, t, rig)) {
+    const assets = packMotions(hash, t, rig);
+    let count = 0;
+    for (const asset of assets) {
       if (!this.has(asset.id) && !reserved.includes(asset.id)) {
         this.register({ ...asset, fromPack: true });
+        count++;
       }
     }
+    return { matched: assets.length > 0, count };
   }
 
   /** Acak satu putaran penuh tanpa pengulangan di batas dua putaran. */

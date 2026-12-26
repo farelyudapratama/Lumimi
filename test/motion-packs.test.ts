@@ -281,11 +281,14 @@ test("putaran reaksi terpisah, tanpa duplikasi, dan hanya untuk paket aktif", ()
 
 test("paket terikat ke moc, mengalah pada gerakan lokal dan dilepas saat pindah", () => {
   const r = MotionRegistry.createRegistry();
-  r.registerPack("lumine", t);
+  expect(r.registerPack("lumine", t)).toEqual({ matched: false, count: 0 });
+  expect(r.registerPack(pack.mocSha256, t, motions.map(a => a.id))).toEqual({ matched: true, count: 0 });
   expect(r.list()).toHaveLength(0);
   r.replaceUserMotions([motions[0]]);
   r.register({ ...motions[1], source: "native" });
-  for (let i = 0; i < 2; i++) r.registerPack(pack.mocSha256, t, [motions[2].id]);
+  for (let i = 0; i < 2; i++) {
+    expect(r.registerPack(pack.mocSha256, t, [motions[2].id])).toEqual({ matched: true, count: motions.length - 3 });
+  }
   expect(r.list()).toHaveLength(motions.length - 1);
   expect(r.get(motions[0].id)?.source).toBe("user");
   expect(r.get(motions[1].id)?.source).toBe("native");

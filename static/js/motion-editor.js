@@ -1170,22 +1170,31 @@
 
   // ── Daftar gerakan di tab Motion (semua sumber) ──────────────────
   window.addEventListener('motion:registry', renderRegistryList);
+  window.addEventListener('character:ready', () => {
+    $('#motion-search').value = '';
+    $('#motion-source').value = '';
+    renderRegistryList();
+  });
   function renderRegistryList() {
     const host = $('#motion-registry-list');
     if (!host) return;
     const l2d = L2D();
-    const list = (l2d && l2d.listRegistryMotions) ? l2d.listRegistryMotions() : [];
+    const all = (l2d?.listRegistryMotions?.() || []).filter(a => a.id !== PREVIEW_ID && !/^preset_/.test(a.id));
+    const query = $('#motion-search').value.trim().toLowerCase();
+    const source = $('#motion-source').value;
+    const list = all.filter(a => (!source || a.source === source) &&
+      [a.name, a.id, a.description, ...(a.tags || [])].join(' ').toLowerCase().includes(query));
+    $('#motion-count').textContent = all.length ? __t('ms.count', { n: list.length, total: all.length }) : '';
     host.innerHTML = '';
     if (!list.length) {
       const p = document.createElement('p');
       p.className = 'hint';
-      p.textContent = __t('ms.noData');
+      p.textContent = __t(all.length ? 'cfg.noResults' : $('#pack-info').hidden ? 'ms.noData' : 'ms.empty');
       host.appendChild(p);
       return;
     }
     const LABEL = { builtin: __t('ms.srcBuiltin'), native: __t('ms.srcNative'), user: __t('ms.srcUser') };
     for (const a of list.slice().sort((x, y) => (x.source + x.id).localeCompare(y.source + y.id))) {
-      if (a.id === PREVIEW_ID || /^preset_/.test(a.id)) continue;
       const card = document.createElement('div');
       card.className = 'motion-card';
       const nm = document.createElement('span');
@@ -1199,7 +1208,9 @@
       play.className = 'mini-btn ms-icon';
       play.textContent = '▶';
       play.title = __t('ms.tryTip');
+      play.setAttribute('aria-label', play.title + ': ' + nm.textContent);
       play.addEventListener('click', () => {
+        if (window.matchMedia('(max-width: 960px)').matches) $('#btn-close-controls').click();
         if (l2d && l2d.playMotion) l2d.playMotion(a.id, { priority: 100 });
       });
       card.appendChild(nm); card.appendChild(src); card.appendChild(play);
@@ -2052,6 +2063,15 @@
   }
 
   function wire() {
+    $('#motion-search').addEventListener('input', renderRegistryList);
+    $('#motion-source').addEventListener('change', renderRegistryList);
+    $('#pack-browse').addEventListener('click', () => {
+      $('#motion-search').value = '';
+      $('#motion-source').value = $('#pack-sources').hidden ? 'builtin' : '';
+      renderRegistryList();
+      $('#motion-search').focus();
+    });
+    renderRegistryList();
     on('#btn-open-motion-studio', 'click', openStudio);
     on('#motion-studio-close', 'click', closeStudio);
 

@@ -90,7 +90,7 @@
             <div class="se-actions">
               <button id="btn-empty-folder" data-i18n="start.folder">Pilih folder</button>
               <button id="btn-empty-zip" data-i18n="stage.empty.pickZip">Impor .zip</button>
-              <button data-settings="karakter" data-i18n="start.findModel">Cari model</button>
+              <button id="se-find-model" data-settings="karakter" data-i18n="start.findModel">Cari model</button>
             </div>
           </div>
           <button class="mini-btn se-dock" data-settings="karakter" data-i18n="start.character">Impor karakter Live2D</button>
@@ -113,6 +113,7 @@
       <div id="stage-settings" class="hidden">
         <button data-settings="karakter" data-i18n="cfg.tab.character">Karakter</button>
         <button data-settings="suara" data-i18n="cfg.tab.voice">Suara</button>
+        <button data-settings="motion" data-i18n="cfg.tab.motion">Gerakan</button>
       </div>
     </div>
 
@@ -320,6 +321,10 @@
       <div id="controls-panel" class="hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="drawer-head">
           <h2 id="settings-title" data-i18n="start.settings">Pengaturan</h2>
+          <div class="settings-find">
+            <input type="search" id="settings-search" data-i18n-ph="cfg.search" data-i18n-aria="cfg.search" aria-controls="settings-results" autocomplete="off">
+            <div id="settings-results" hidden></div>
+          </div>
           <button id="btn-close-controls" class="drawer-close" data-i18n-aria="cfg.closeTip" data-i18n-title="cfg.closeTip">×</button>
         </div>
           <div class="tabs">
@@ -331,12 +336,17 @@
             <button class="tab" data-tab="siaran" data-i18n="top.tab.vtuber">Siaran</button>
             <span data-i18n="start.studio">Studio karakter</span>
             <button class="tab" data-tab="sheet" data-i18n="cfg.tab.sheet">Sheet</button>
-            <button class="tab" data-tab="motion" data-i18n="ms.title">Motion Studio</button>
+            <button class="tab" data-tab="motion" data-i18n="cfg.tab.motion">Gerakan</button>
           </div>
       <div class="tab-body">
 
         <div class="tab-pane" data-pane="karakter">
           <div class="section-title" data-i18n="cfg.manageTitle">Karakter di perangkat ini</div>
+          <div id="pack-info" hidden>
+            <div role="status" class="pack-status"></div>
+            <button class="mini-btn" id="pack-browse" data-settings="motion" data-i18n="cfg.browseMotions">Coba gerakan</button>
+            <button class="mini-btn" id="pack-sources" data-i18n="cfg.modelSources">Model dengan paket gerak Lumimi</button>
+          </div>
           <div id="model-list" class="model-list" aria-live="polite"></div>
           <details class="cfg-fold" id="import-character" open>
             <summary data-i18n="start.character">Impor karakter Live2D</summary>
@@ -812,6 +822,7 @@
              tidak menutupi model di stage kiri — sama seperti
              Jelaskan Parameter & Editor Preset. -->
         <div class="tab-pane" data-pane="motion">
+          <div role="status" class="pack-status"></div>
           <div class="section-title" data-i18n="ms.title">Motion Studio</div>
           <p class="hint" data-i18n-html="ms.paneHint">Bikin gerakan sendiri lewat timeline keyframe <b>per parameter model</b>
             — kepala, tangan, rambut, alis, apa pun yang rig-nya punya. Simpan dengan
@@ -823,6 +834,16 @@
           </div>
 
           <div class="section-title" data-i18n="ms.listTitle">Daftar Gerakan</div>
+          <div class="motion-filters">
+            <input type="search" id="motion-search" data-i18n-ph="ms.search" data-i18n-aria="ms.search" aria-controls="motion-registry-list">
+            <select id="motion-source" data-i18n-aria="ms.source" aria-controls="motion-registry-list">
+              <option value="" data-i18n="ms.all">Semua sumber</option>
+              <option value="builtin" data-i18n="ms.srcBuiltin">bawaan</option>
+              <option value="native" data-i18n="ms.srcNative">model</option>
+              <option value="user" data-i18n="ms.srcUser">milikmu</option>
+            </select>
+          </div>
+          <div class="hint" id="motion-count" role="status"></div>
           <div id="motion-registry-list" class="preset-list"></div>
           <p class="hint" data-i18n-html="ms.listHint">Sumber: <b>bawaan</b> = paket untuk model yang cocok, <b>model</b> = motion dari
             file model, <b>milikmu</b> = hasil Motion Studio. Hanya milikmu yang bisa diedit/hapus.</p>

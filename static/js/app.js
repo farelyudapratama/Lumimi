@@ -624,13 +624,14 @@
 
   // Renderer tunggal tidak boleh menerima dua pemuatan yang tumpang tindih.
   let modelQueue = Promise.resolve();
-  function loadModel(modelPath) {
-    modelQueue = modelQueue.then(() => switchModel(modelPath));
+  function loadModel(modelPath, notifyPack = false) {
+    modelQueue = modelQueue.then(() => switchModel(modelPath, notifyPack));
     return modelQueue;
   }
 
-  async function switchModel(modelPath) {
+  async function switchModel(modelPath, notifyPack) {
     window.voiceInput?.reset();
+    paintPackStatus(null);
     const panels = $$('.tab-pane:is([data-pane="karakter"], [data-pane="suara"])');
     panels.forEach(panel => panel.inert = true);
     try {
@@ -809,7 +810,7 @@
       startIdleMotion();
 
       loadMotionTaxonomy()
-        .then(() => { if (state.model === loaded) initMotionRegistry(); })
+        .then(() => { if (state.model === loaded) initMotionRegistry(notifyPack); })
         // Klip emosi terukur baru tersedia setelah taxonomy dari server —
         // vocabulary supportedEmotions dihitung ulang di sini (detectModel
         // Capabilities berjalan SEBELUM taxonomy datang, jadi daftar klipnya
@@ -818,7 +819,7 @@
         .catch((e) => {
           if (state.model !== loaded) return;
           console.warn("[taxonomy] load error", e);
-          initMotionRegistry();
+          initMotionRegistry(notifyPack);
           refreshRoleEmotions();
         });
 
@@ -3535,6 +3536,59 @@
     const drawer = $("#controls-panel");
     const shade = $("#settings-shade");
     const isOpen = () => !drawer.classList.contains("hidden");
+    const search = $("#settings-search");
+    const results = $("#settings-results");
+    function clearSearch() {
+      search.value = "";
+      results.hidden = true;
+      results.replaceChildren();
+    }
+    search.addEventListener("input", () => {
+      const query = search.value.trim().toLowerCase();
+      results.replaceChildren();
+      results.hidden = !query;
+      if (!query) return;
+      for (const tab of drawer.querySelectorAll(".tab")) {
+        const pane = $(`.tab-pane[data-pane="${tab.dataset.tab}"]`);
+        const items = pane.querySelectorAll(".section-title, summary, .cfg-label, label [data-i18n], .model-sources strong, .srv-lang span");
+        const seen = new Set();
+        for (const item of [tab, ...items]) {
+          if (item.closest("[hidden], .hidden")) continue;
+          const label = item.textContent.trim().replace(/\s+/g, " ");
+          if (!label.toLowerCase().includes(query) || seen.has(label)) continue;
+          seen.add(label);
+          const button = document.createElement("button");
+          button.textContent = item === tab ? label : `${tab.textContent} › ${label}`;
+          button.addEventListener("click", () => {
+            tab.click();
+            for (let node = item; node && node !== drawer; node = node.parentElement) {
+              if (node.tagName === "DETAILS") node.open = true;
+            }
+            if (item.tabIndex < 0) item.tabIndex = -1;
+            item.focus({ preventScroll: true });
+            item.scrollIntoView({ block: "center", inline: "nearest" });
+          });
+          results.appendChild(button);
+        }
+      }
+      if (!results.childElementCount) results.textContent = __t("cfg.noResults");
+    });
+    search.addEventListener("keydown", e => {
+      if (e.key === "Enter") results.querySelector("button")?.click();
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        results.querySelector("button")?.focus();
+      }
+    });
+    drawer.addEventListener("focusin", e => {
+      if (!e.target.closest(".settings-find")) clearSearch();
+    });
+    function showModelSources() {
+      $("#import-character").open = true;
+      $(".model-sources a").focus();
+      $(".model-sources").scrollIntoView({ block: "nearest" });
+    }
+    $("#pack-sources").addEventListener("click", showModelSources);
     const narrowSettingsMq = window.matchMedia("(max-width: 960px)");
     // Desktop: panggung (#stage) tetap interaktif (drag/zoom/reset) saat
     // Pengaturan terbuka karena panel berupa side drawer non-modal. Pada layar
@@ -3568,6 +3622,7 @@
         drawer.querySelector(".tab.active").focus();
         if (!pane && $(".tab.active")?.dataset.tab === "privasi") window.dispatchEvent(new Event("daily:review"));
       } else {
+        clearSearch();
         voiceTest?.abort();
         (opener?.getClientRects().length ? opener : $("#btn-toggle-controls")).focus();
       }
@@ -3580,6 +3635,7 @@
           return;
         }
         setControlsOpen(true, btn.dataset.settings);
+        if (btn.id === "se-find-model") showModelSources();
         if (btn.id === "chat-greetings") {
           window.dispatchEvent(new Event("daily:greetings"));
           const section = $("#greeting-panel");
@@ -3618,7 +3674,10 @@
         vtCfg.classList.add("hidden");
         return;
       }
-      if (isOpen()) setControlsOpen(false);
+      if (isOpen() && !results.hidden) {
+        clearSearch();
+        search.focus();
+      } else if (isOpen()) setControlsOpen(false);
       else if (document.body.classList.contains("mode-chat") && $("#agenda").open) {
         $("#agenda").open = false;
         $("#bubble-input").focus();
@@ -3627,6 +3686,8 @@
 
     $$(".tab").forEach((tab) => {
       tab.addEventListener("click", () => {
+        clearSearch();
+        tab.scrollIntoView({ block: "nearest", inline: "nearest" });
         $$(".tab").forEach((t) => {
           t.classList.toggle("active", t === tab);
           t.setAttribute("aria-pressed", String(t === tab));
@@ -4169,7 +4230,7 @@
           return;
         }
         if (choice !== modelChoice) return;
-        await loadModel(path);
+        await loadModel(path, true);
         if (state.model) nameInput.value = "";
       } catch (e) {
         console.error("[model] load", e);
@@ -4323,7 +4384,7 @@
             hideLoader();
             return;
           }
-          await loadModel(d.path);
+          await loadModel(d.path, true);
           if (state.model) nameInput.value = "";
         } catch (e) {
           alert(__t("cfg.errZip", { msg: e.message }));
@@ -8482,7 +8543,22 @@
     }
   }
 
-  async function initMotionRegistry() {
+  function paintPackStatus(pack, notify) {
+    const active = pack?.count > 0;
+    const text = !pack ? "" : active ? __t("cfg.packActive", { n: pack.count })
+      : pack.matched ? __t("cfg.packReserved")
+      : state.model.mocSha256 ? __t("cfg.packUnknown") : __t("cfg.packUnchecked");
+    $("#pack-info").hidden = !pack;
+    $("#pack-sources").hidden = active;
+    $("#pack-browse").hidden = !pack || !motionRegistry.list().length;
+    $$(".pack-status").forEach(el => {
+      el.textContent = text;
+      el.classList.toggle("available", active);
+    });
+    if (notify) window.showToast?.(text, active ? "success" : "info");
+  }
+
+  async function initMotionRegistry(notifyPack = false) {
     if (!haveMotionSystem || !state.model) return;
     const model = state.model;
     // Grup fresh dari manifest (termasuk hasil adopsi) — sheet cache bisa
@@ -8539,9 +8615,10 @@
         const reserved = (state.lastSheet?.presets?.user || [])
           .filter(p => p.category === "gerak").map(p => p.name);
         model.setPackOwner?.(param => motionRuntime?.packOwner(param));
-        motionRegistry.registerPack(model.mocSha256, __t, reserved, {
+        const pack = motionRegistry.registerPack(model.mocSha256, __t, reserved, {
           roles: state.caps.ids || {}, ranges: state.paramRange,
         });
+        paintPackStatus(pack, notifyPack);
         window.__agent?.invalidateCapabilityProfile?.();
         window.dispatchEvent(new Event("motion:registry"));
       }
