@@ -16,6 +16,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..', '..');
 const appSrc = fs.readFileSync(path.join(ROOT, 'static', 'js', 'app.js'), 'utf8');
@@ -47,6 +48,22 @@ ok('doRemoteTTS meneruskan onAudioStart dan emosi', /async function doRemoteTTS\
 ok('emosi ikut pada sintesis utuh dan per potongan', appSrc.includes('fetchTTSAudio(text, ttsLang, sig, emotion)') &&
   appSrc.includes('fetchTTSAudio(segments[i], ttsLang, sig, emotion)'));
 ok('jalur satu-segmen meneruskan ke playTTSAudio', /playTTSAudio\(\s*blob,[\s\S]*?sess,\s*\n?\s*onAudioStart,?\s*\n?\s*\);/.test(appSrc));
+
+section('jalur panggung mencapai TTS meski opsi emosi kosong');
+const delivered = [];
+const sandbox = {
+  window: {}, state: { model: null }, currentModelConfig: () => ({}),
+  ttsRemoteActive: () => true, setTimeout: () => 1, clearTimeout: () => {},
+  doRemoteTTS: (text, _done, _sess, _reveal, _lang, _start, emotion) => delivered.push([text, emotion]),
+};
+const stageSpeech = appSrc.slice(appSrc.indexOf('  function speak(text, onDone, opts)'), appSrc.indexOf('  // Executor policy:'));
+vm.runInNewContext(`${stageSpeech}
+  speak("bacaan langsung");
+  state.model = {};
+  speak("balasan Chat", null, { cls: "companion", emotion: "senang" });
+`, sandbox);
+ok('bacaan langsung dan balasan Chat sampai ke sintesis', JSON.stringify(delivered) ===
+  JSON.stringify([["bacaan langsung", null], ["balasan Chat", "senang"]]));
 
 section('scheduler: mengalah ke motion runtime saat talking');
 ok('yield ke motionRuntime.isPlaying (bukan cuma clip)', /motionRuntime[\s\S]*?\.isPlaying\(\)/.test(appSrc));

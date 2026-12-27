@@ -3232,6 +3232,7 @@
     const job = {
       text: String(text || ""),
       cls: (opts && opts.cls) || "direct",
+      emotion: opts?.emotion,
       onDone: typeof onDone === "function" ? onDone : null,
       onPreempted:
         opts && typeof opts.onPreempted === "function" ? opts.onPreempted : null,
@@ -3465,7 +3466,7 @@
     window.__debugSpeak = (t, cls) =>
       speak(String(t || ""), null, { cls: cls || "vtuber" });
     if (ttsRemoteActive()) {
-      doRemoteTTS(text, markDone, sess, reveal, fixedLang, fireAudioStart, opts?.emotion);
+      doRemoteTTS(text, markDone, sess, reveal, fixedLang, fireAudioStart, job.emotion);
       return;
     }
     // Jalur suara browser: Web Speech membaca teks lokal → terjemahkan dulu
