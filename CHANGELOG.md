@@ -9,6 +9,16 @@
 > belum pernah punya trace rilis (nol tag). Rilis pertama yang ditandai
 > karena itu mulai dari `0.1.0`.
 
+## [0.2.1] — 2026-12-27
+
+### Diperbaiki
+- Balasan Chat dan Bacakan teks saya kembali meminta audio ke mesin suara,
+  termasuk VOICEVOX, dengan atau tanpa emosi.
+
+### Ditambahkan
+- Panduan interaktif untuk koneksi Chat, suara lokal, Laya, dan Jev dengan
+  pintasan ke pengaturan serta penjelasan izin pengiriman teks.
+
 ## [0.2.0] — 2026-12-27
 
 ### Ditambahkan

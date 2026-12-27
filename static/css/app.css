@@ -213,6 +213,14 @@ a:hover { text-decoration: underline; }
 #guide .drawer-head { justify-content: space-between; margin-bottom: 12px; }
 #guide h2 { font: 650 20px/1.3 var(--font-display); }
 #guide h3 { font-size: 14px; margin: 18px 0 10px; }
+.guide-setup { margin-bottom: 16px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.guide-setup p, .guide-setup ol { color: var(--text-dim); margin: 6px 0 10px; }
+.guide-setup details { border-top: 1px solid var(--line); }
+.guide-setup summary { cursor: pointer; padding: 9px 0; font-weight: 600; }
+.guide-setup summary:hover, .guide-setup details[open] summary { color: var(--lamp-soft); }
+.guide-setup ol { padding-left: 22px; list-style: decimal; }
+.guide-setup li + li { margin-top: 6px; }
+.guide-setup .mini-btn { margin: 0 4px 10px 0; white-space: normal; }
 .guide-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 1fr)); }
 .guide-grid button {
   text-align: left; padding: 12px; background: var(--ink-2); border: 1px solid var(--line);

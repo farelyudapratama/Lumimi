@@ -3690,7 +3690,8 @@
       $("#coach-copy").textContent = __t(copy);
       $(".coach-meter").style.width = `${100 * (step + 1) / tour.length}%`;
       back.hidden = step === 0;
-      next.textContent = __t(step === tour.length - 1 ? "guide.done" : "tour.next");
+      next.textContent = __t(target.id === "guide-open" ? "guide.open" :
+        step === tour.length - 1 ? "guide.done" : "tour.next");
       if (!coach.open) coach.showModal();
       observeCoach.disconnect();
       observeCoach.observe(target);
@@ -3723,11 +3724,15 @@
     }));
     coach.addEventListener("close", () => observeCoach.disconnect());
     window.addEventListener("resize", placeCoach);
-    next.onclick = () => showStep(step + 1);
+    next.onclick = () => {
+      if (tour[step][0].id !== "guide-open") return showStep(step + 1);
+      coach.close();
+      $("#guide-open").click();
+    };
     back.onclick = () => showStep(step - 1);
     $("#coach-close").onclick = $("#coach-skip").onclick = () => coach.close();
     coach.addEventListener("keydown", e => {
-      if (e.key === "ArrowRight") showStep(step + 1);
+      if (e.key === "ArrowRight") next.click();
       if (e.key === "ArrowLeft" && step) showStep(step - 1);
     });
     function enterChat() {
@@ -3758,6 +3763,9 @@
       if (!more.contains(e.relatedTarget)) more.open = false;
     });
     function updateGuide() {
+      const desktop = !$("#decision-panel").hidden;
+      $("#setup-desktop").hidden = desktop;
+      $$('#guide [data-focus="decision-panel"]').forEach(btn => btn.hidden = !desktop);
       $("#guide-character").textContent = state.model ? characterFolderName() : __t("guide.import");
       $("#guide-ai").textContent = $("#sb-state").textContent;
       $("#guide-motion").textContent = state.model
@@ -3771,7 +3779,8 @@
       window.addEventListener(event, () => { if (guide.open) queueMicrotask(updateGuide); });
     }
     guide.addEventListener("click", event => {
-      const target = event.target.closest("[data-go]")?.dataset.go;
+      const button = event.target.closest("[data-go]");
+      const target = button?.dataset.go;
       if (!target) return;
       guide.close();
       const mode = $(`#mode-switch [data-mode="${target}"]`);
@@ -3783,6 +3792,13 @@
       }
       const pane = target === "motion" && !state.model ? "karakter" : target;
       setControlsOpen(true, pane);
+      if (button.dataset.focus) {
+        const section = document.getElementById(button.dataset.focus);
+        if (section instanceof HTMLDetailsElement) section.open = true;
+        const control = section.querySelector("summary") || section;
+        control.focus({ preventScroll: true });
+        control.scrollIntoView({ block: "center" });
+      }
       if (pane === "karakter") {
         $("#import-character").open = true;
         $("#import-character summary").focus();

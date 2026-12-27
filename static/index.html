@@ -56,6 +56,49 @@
         <button class="drawer-close" data-i18n-aria="cfg.closeTip">×</button>
       </form>
       <button class="tour-start" data-i18n="tour.start">Mulai tur singkat</button>
+      <section class="guide-setup" aria-labelledby="setup-heading">
+        <h3 id="setup-heading" data-i18n="setup.title">Hubungkan AI, suara, dan System One</h3>
+        <p data-i18n="setup.intro">AI Chat menulis balasan. Mesin suara membacakannya. System One membantu memilih nada atau kapan menyapa. Kamu bisa mengatur ketiganya secara terpisah.</p>
+        <details name="setup">
+          <summary data-i18n="setup.chat">Bagaimana agar karakter membalas?</summary>
+          <ol>
+            <li data-i18n="setup.chatAdd">Pilih + Tambah, lalu pilih penyedia AI. Isi alamat, kunci API bila diperlukan, dan nama model.</li>
+            <li data-i18n="setup.chatTest">Aktifkan koneksi untuk peran Chat, simpan, lalu pilih Tes. Setelah berhasil, kirim “Halo” di Chat.</li>
+          </ol>
+          <button class="mini-btn" data-go="ai" data-i18n="chat.settings">Koneksi AI</button>
+        </details>
+        <details name="setup">
+          <summary data-i18n="setup.voice">Bagaimana agar teks terdengar?</summary>
+          <ol>
+            <li data-i18n="setup.native">Pilih Browser untuk mencoba suara sistem. Untuk SuperTonic lokal, buka Unduhan suara dan mikrofon lalu unduh model SuperTonic.</li>
+            <li data-i18n="setup.engine">Untuk VOICEVOX atau AivisSpeech, instal dan jalankan aplikasinya di komputer ini. Biarkan terbuka, lalu pilih penyedia yang sama di Lumimi.</li>
+            <li data-i18n="setup.endpoint">Jika daftar suara kosong, periksa alamat mesin lalu pilih ulang penyedia. VOICEVOX: http://127.0.0.1:50021 · AivisSpeech: http://127.0.0.1:10101.</li>
+            <li data-i18n="setup.listen">Pilih suara, tekan Coba suara lalu Simpan suara. Di Chat, pilih Bacakan teks saya untuk menguji suara tersimpan tanpa menunggu balasan AI.</li>
+          </ol>
+          <button class="mini-btn" data-go="suara" data-focus="cfg-tts-provider" data-i18n="cfg.tab.voice">Suara</button>
+          <button class="mini-btn" data-go="suara" data-focus="media-native-panel" data-i18n="cfg.localEngines">Unduhan suara dan mikrofon</button>
+        </details>
+        <details name="setup">
+          <summary data-i18n="setup.laya">Laya · keputusan di komputer ini</summary>
+          <ol>
+            <li data-i18n="setup.download">Di Laya multilingual, pilih Unduh (sekitar 682 MB). Laya berjalan di Lumimi tanpa server atau kunci API.</li>
+            <li data-i18n="setup.activate">Setelah unduhan selesai, buka System One di Percakapan. Pilih Laya lalu Simpan pilihan. Tunggu “Laya siap” setelah uji lokal.</li>
+          </ol>
+          <button class="mini-btn" data-go="ai" data-focus="laya-panel" data-i18n="conn.prov.laya">Laya multilingual</button>
+          <button class="mini-btn" data-go="ai" data-focus="decision-panel" data-i18n="decision.title">System One</button>
+        </details>
+        <details name="setup">
+          <summary data-i18n="setup.jev">Jev · keputusan lewat layanan cloud</summary>
+          <ol>
+            <li data-i18n="setup.connect">Di Koneksi AI, pilih + Tambah → SystemOne. Isi https://api.typesafe.ai dan kunci API Jev. Pilih peran Perilaku atau Moderasi komentar, simpan, lalu pastikan koneksi aktif.</li>
+            <li data-i18n="setup.consent">Buka ulang System One, pilih Jev dan koneksinya. Tekan Simpan pilihan jika setuju teks dikirim otomatis. Panggilan bisa dikenai biaya.</li>
+            <li data-i18n="setup.privacy">Mode AI lokal dan agenda memblokir Jev. Laya → Jev mengizinkan pengiriman teks saat Laya gagal atau terlambat. Pilih Laya agar keputusan tetap lokal.</li>
+          </ol>
+          <button class="mini-btn" data-go="ai" data-i18n="chat.settings">Koneksi AI</button>
+          <button class="mini-btn" data-go="ai" data-focus="decision-panel" data-i18n="decision.title">System One</button>
+        </details>
+        <p id="setup-desktop" data-i18n="setup.desktop">Untuk memilih mesin System One, buka aplikasi desktop Lumimi.</p>
+      </section>
       <div class="guide-grid">
         <button data-go="karakter"><strong data-i18n="cfg.tab.character">Karakter</strong><span id="guide-character"></span></button>
         <button data-go="ai"><strong data-i18n="chat.settings">Koneksi AI</strong><span id="guide-ai"></span></button>
@@ -822,7 +865,7 @@
               <p class="hint" id="decision-result" role="status"></p>
             </div>
           </details>
-          <details class="cfg-fold">
+          <details class="cfg-fold" id="laya-panel">
             <summary data-i18n="conn.prov.laya">Laya multilingual · keputusan lokal</summary>
             <p class="hint" data-i18n="media.layaHint">Unduh model, lalu pilih Laya saat menambahkan koneksi AI. Pilih peran perilaku atau moderasi. Tanpa kunci Jev.</p>
             <div class="media-row">
