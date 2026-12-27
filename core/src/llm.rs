@@ -210,13 +210,33 @@ fn attach_images(msgs: &mut [Value], images: &[LlmImage], shape: &str) {
     };
 }
 
-/// Panggil endpoint SystemOne (Jev cloud / Laya lokal — keduanya kompatibel):
-/// POST {base}/v1/systemone dengan {state, model, questions}. BUKAN endpoint
-/// chat — mesin keputusan mengembalikan jawaban tertipe per kunci pertanyaan
-/// (noul/choice/score) + confidence. baseUrl koneksi (fallback: api.typesafe.ai)
-/// — untuk Laya lokal isi mis. http://127.0.0.1:8000. apiKey boleh kosong untuk
-/// server lokal.
+/// Penanda mesin in-process. URI ini tidak diteruskan ke jaringan.
+pub fn embedded_laya(conn:&Value) -> bool {
+    conn["provider"] == "systemone" && conn["baseUrl"] == "local://laya"
+}
+
+#[test]
+fn laya_hanya_untuk_keputusan() {
+    let conns = [json!({"provider":"systemone","baseUrl":"local://laya","enabled":true,"roles":["behavior","moderation"]})];
+    assert!(request_order("chat",&conns,None).is_empty());
+    assert!(request_order("assistant",&conns,None).is_empty());
+    assert_eq!(order_for_role("behavior",&conns), vec![0]);
+    assert_eq!(order_for_role("moderation",&conns), vec![0]);
+    let cloud = [json!({"provider":"systemone","enabled":true,"roles":[]})];
+    for role in ["chat","assistant","memory","motion","sheet"] {
+        assert!(request_order(role,&cloud,None).is_empty());
+    }
+}
+
+/// Satu kontrak jawaban keputusan untuk mesin lokal serta POST /v1/systemone.
 pub async fn call_systemone(conn: &Value, state: &Value, questions: &Value) -> Result<Value, LlmError> {
+    if embedded_laya(conn) {
+        return crate::media::laya::decide(state,questions).await.map_err(|e| LlmError::new(0,e));
+    }
+    remote_systemone(conn,state,questions,None).await
+}
+
+pub(crate) async fn remote_systemone(conn:&Value,state:&Value,questions:&Value,assets:Option<Value>)->Result<Value,LlmError>{
     let api_key = clean_key(conn.get("apiKey").and_then(|v| v.as_str()).unwrap_or(""));
     let base = {
         let b = conn.get("baseUrl").and_then(|v| v.as_str()).unwrap_or("").trim().trim_end_matches('/').to_string();
@@ -226,14 +246,19 @@ pub async fn call_systemone(conn: &Value, state: &Value, questions: &Value) -> R
         let m = conn.get("model").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         if m.is_empty() { "jev-latest".to_string() } else { m }
     };
-    let body = json!({ "state": state, "model": model, "questions": questions });
+    let mut body = json!({ "state": state, "model": model, "questions": questions });
     let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(DEFAULT_TIMEOUT_S))
         .build()
         .map_err(|e| LlmError::new(0, e.to_string()))?;
     let mut req = client
         .post(format!("{base}/v1/systemone"))
         .header("Content-Type", "application/json");
+    if let Some(images) = assets {
+        body["assets"] = images;
+        req = req.header("TypeSafe-Danger-Zone-Images", "true");
+    }
     if !api_key.is_empty() {
         req = req.header("Authorization", format!("Bearer {api_key}"));
     }
@@ -870,7 +895,8 @@ fn enabled(conn: &Value) -> bool {
 /// Urutan kandidat untuk role: eksplisit dulu, lalu wildcard. Kosong = pakai
 /// default (semua). Padanan orderForRole (mengembalikan indeks ke `conns`).
 pub fn order_for_role(role: &str, conns: &[Value]) -> Vec<usize> {
-    let usable: Vec<usize> = (0..conns.len()).filter(|&i| enabled(&conns[i])).collect();
+    let usable: Vec<usize> = (0..conns.len()).filter(|&i| enabled(&conns[i]) &&
+        (conns[i]["provider"] != "systemone" || matches!(role, "moderation" | "behavior"))).collect();
     let matching: Vec<usize> = usable.iter().cloned().filter(|&i| conn_has_role(&conns[i], role)).collect();
     if matching.is_empty() {
         return Vec::new();
@@ -894,7 +920,7 @@ pub fn order_for_role(role: &str, conns: &[Value]) -> Vec<usize> {
 pub fn request_order(role: &str, conns: &[Value], active_id: Option<&str>) -> Vec<usize> {
     let mut order = order_for_role(role, conns);
     if order.is_empty() {
-        order.extend((0..conns.len()).filter(|&i| enabled(&conns[i])));
+        order.extend((0..conns.len()).filter(|&i| enabled(&conns[i]) && conns[i]["provider"] != "systemone"));
         if let Some(id) = active_id {
             order.sort_by_key(|&i| conns[i].get("id").and_then(Value::as_str) != Some(id));
         }

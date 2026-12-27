@@ -44,6 +44,12 @@ pub async fn agenda_command(window: WebviewWindow, cmd: Value) -> Result<Value, 
 #[tauri::command]
 pub async fn companion_settings(window: WebviewWindow, cmd: Value) -> Result<Value, String> {
     let path = data(&window)?;
+    if cmd["op"] == "decision" {
+        if window.label() != "main" && cmd["kind"] != "greet" {
+            return Err("Hanya jendela utama".into());
+        }
+        return live2d_core::decisions::command(&path.join("config.json"), &cmd).await;
+    }
     if matches!(cmd["op"].as_str(), Some("models" | "probe")) {
         if window.label() != "main" {
             return Err("desktop".into());
@@ -57,6 +63,7 @@ pub async fn companion_settings(window: WebviewWindow, cmd: Value) -> Result<Val
         let file = path.join("config.json");
         match cmd["op"].as_str() {
             Some("get") => Ok(live2d_core::config::api_config_response(&file)),
+            Some("viewerVisits") => live2d_core::vtuber::viewers::configure(&path,cmd["character"].as_str().unwrap_or(""),cmd["clear"]==true).map(Value::Bool),
             Some("save") => live2d_core::config::save_companion(&file, &cmd["options"]),
             Some("activity") => {
                 if live2d_core::config::load(&file)["companion"]["activity"] == true {

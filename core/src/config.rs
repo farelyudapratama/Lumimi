@@ -200,7 +200,7 @@ fn read_raw(path: &Path) -> Value {
 /// melihat versi lama atau baru utuh, tidak pernah setengah jadi.
 static CONFIG_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn config_write_guard() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn config_write_guard() -> std::sync::MutexGuard<'static, ()> {
     // Mutex poisoned (panic di penulis lain) tidak boleh mengunci config
     // selamanya — lanjutkan dengan guard yang tersisa.
     CONFIG_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -492,7 +492,7 @@ pub fn save_browser(path: &Path, browser: &Value) -> std::io::Result<Value> {
 /// placeholder/kosong dari UI = pertahankan yang tersimpan (padanan
 /// saveVtuberConn di config.ts).
 const VTUBER_KEYS: &[&str] = &[
-    "provider", "channel", "videoId", "apiKey", "persona", "cooldownMs", "respondChat", "respondDonation",
+    "provider", "channel", "videoId", "apiKey", "persona", "cooldownMs", "respondChat", "respondDonation", "smartChat",
 ];
 
 /// Simpan koneksi stream VTuber (merge per-field, apiKey aman). Return vtuber.
@@ -678,6 +678,9 @@ pub fn handle_config_post(path: &Path, body: &Value) -> (u16, String) {
 
     // cleanStr apiKey tiap koneksi (padanan loop akhir TS).
     for c in conns.iter_mut() {
+        if crate::llm::embedded_laya(c) {
+            c["apiKey"] = json!("");
+        }
         if let Some(o) = c.as_object_mut() {
             if let Some(k) = o.get("apiKey").and_then(|v| v.as_str()) {
                 if !k.is_empty() {

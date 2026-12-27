@@ -50,7 +50,10 @@ impl VtEvent {
     }
 }
 
+mod room;
+pub mod viewers;
 struct VtRuntime {
+    room: room::Room,
     epoch: u64,
     provider: String,
     cfg: Value,
@@ -102,8 +105,14 @@ fn push_feed(rt: &mut VtRuntime, kind: &str, user: &str, text: &str, amount: Opt
 /// Event penonton/donasi: masuk feed LALU scheduler (§7 intake). Menyerap
 /// feedback sistem (antrean penuh) sebagai event feed, dan mengembalikan item
 /// audience yang harus langsung dijalankan (run_now) bila ada.
-fn ingest_feed(rt: &mut VtRuntime, kind: &str, user: &str, text: &str, amount: Option<String>) -> (Value, Option<QueueItem>) {
+fn ingest_feed(rt: &mut VtRuntime, kind: &str, user: &str, text: &str, amount: Option<String>, viewer:Option<viewers::Viewer>) -> (Value, Option<QueueItem>) {
     let out = push_feed(rt, kind, user, text, amount.clone());
+    if kind == "chat" && rt.cfg["smartChat"] == true {
+        if rt.cfg["respondChat"] == true {
+            rt.room.collect(rt.epoch, user, text,viewer);
+        }
+        return (out, None);
+    }
     let mut run_now = None;
     if kind == "chat" || kind == "donation" {
         let class = if kind == "chat" { SchedulerClass::Audience } else { SchedulerClass::Donation };
@@ -141,6 +150,10 @@ fn feed_note_throttled(epoch: u64, text: &str) {
 /// finish, dan tarik item berikut dari antrean (drain). Berhenti sendiri bila
 /// runtime sudah diganti (epoch beda) atau dihentikan.
 fn spawn_run(epoch: u64, item: QueueItem) {
+    run_with_context(epoch, item, String::new(),None);
+}
+
+fn run_with_context(epoch: u64, item: QueueItem, context: String,viewer:Option<viewers::Viewer>) {
     tokio::spawn(async move {
         // Rakit prompt + system + config_path di bawah lock (lepas sebelum await).
         let prepared = {
@@ -200,7 +213,9 @@ fn spawn_run(epoch: u64, item: QueueItem) {
             }
         }
 
-        let messages = [ChatMessage { role: "user".into(), content: prompt }];
+        if !epoch_current(epoch) { return; }
+        let system=system+viewer.as_ref().map(|v|v.hint()).unwrap_or("");
+        let messages = [ChatMessage { role: "user".into(), content: prompt + &context }];
         let result = llm::llm_for_role(&config_path, "chat", &messages, &system).await;
 
         // Emit balasan / feedback error, lalu tahan slot.
@@ -225,6 +240,7 @@ fn spawn_run(epoch: u64, item: QueueItem) {
             if let Some(r) = g.as_mut() {
                 if r.epoch == epoch && !r.scheduler.is_stopped() {
                     push_feed(r, "agent", "AI", &reply, None);
+                    if let Some(v)=viewer {v.record();}
                 }
             }
             speak_ms(&reply)
@@ -259,15 +275,18 @@ fn epoch_current(epoch: u64) -> bool {
 /// Masukkan event penonton/donasi (dari provider apa pun) → feed + scheduler →
 /// jalankan item bila diterima. No-op bila runtime sudah diganti.
 fn feed_incoming(epoch: u64, kind: &str, user: &str, text: &str, amount: Option<String>) {
+    incoming(epoch,kind,user,text,amount,None)
+}
+fn incoming(epoch:u64,kind:&str,user:&str,text:&str,amount:Option<String>,viewer:Option<viewers::Viewer>){
     let run_now = {
         let mut g = rt().lock().unwrap();
         match g.as_mut() {
-            Some(r) if r.epoch == epoch => ingest_feed(r, kind, user, text, amount).1,
+            Some(r) if r.epoch == epoch => ingest_feed(r, kind, user, text, amount,viewer.clone()).1,
             _ => None,
         }
     };
     if let Some(item) = run_now {
-        spawn_run(epoch, item);
+        run_with_context(epoch,item,String::new(),viewer);
     }
 }
 
@@ -366,7 +385,10 @@ fn spawn_twitch(epoch: u64, channel: String, token: String, nick: String) {
                             if line.contains(" PRIVMSG ") {
                                 if let Some((user, text)) = parse_privmsg(line) {
                                     let t: String = text.chars().take(400).collect();
-                                    feed_incoming(epoch, "chat", &user, &t, None);
+                                    let viewer=line.strip_prefix('@').and_then(|s|s.split_once(' '))
+                                        .and_then(|(tags,_)|tags.split(';').find_map(|s|s.strip_prefix("user-id=")))
+                                        .and_then(|id|viewers::identify("twitch",id));
+                                    incoming(epoch, "chat", &user, &t, None,viewer);
                                 }
                             } else if line.contains("Login authentication failed") || line.contains("Improperly formatted auth") {
                                 feed_system(epoch, "Auth Twitch gagal — cek token/nick. Coba tanpa token (anonim).");
@@ -516,7 +538,6 @@ fn parse_youtube_item(epoch: u64, it: &Value) {
         .get("authorDetails")
         .and_then(|a| a.get("displayName"))
         .and_then(|v| v.as_str())
-        .or_else(|| sn.get("authorChannelId").and_then(|v| v.as_str()))
         .unwrap_or("?")
         .to_string();
     let kind = sn.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -536,7 +557,9 @@ fn parse_youtube_item(epoch: u64, it: &Value) {
         "textMessageEvent" => {
             if let Some(t) = sn.get("textMessageDetails").and_then(|d| d.get("messageText")).and_then(|v| v.as_str()) {
                 let t: String = t.chars().take(400).collect();
-                feed_incoming(epoch, "chat", &user, &t, None);
+                let viewer=sn["authorChannelId"].as_str().or_else(||it["authorDetails"]["channelId"].as_str())
+                    .and_then(|id|viewers::identify("youtube",id));
+                incoming(epoch, "chat", &user, &t, None,viewer);
             }
         }
         _ => {}
@@ -621,7 +644,7 @@ pub fn inject_event(body: &Value) -> Option<Value> {
         let mut g = rt().lock().unwrap();
         let r = g.as_mut()?;
         let ep = r.epoch;
-        let (o, item) = ingest_feed(r, kind, &user, &text, amount);
+        let (o, item) = ingest_feed(r, kind, &user, &text, amount,None);
         (o, item, ep)
     };
     if let Some(item) = run_now {
@@ -682,8 +705,13 @@ pub fn set_config(body: &Value) -> Value {
             None => (false, None, 0),
             Some(r) => {
                 // cache flag respond utk status
+                if let Some(smart) = body["smartChat"].as_bool() {
+                    r.cfg["smartChat"] = json!(smart);
+                    if !smart { r.room.reset(); }
+                }
                 if let Some(b) = patch.respond_chat {
                     r.cfg["respondChat"] = json!(b);
+                    if !b { r.room.reset(); }
                 }
                 r.scheduler.set_config(patch);
                 // config baru bisa menyalakan drain (respond dinyalakan saat antre)
@@ -761,6 +789,7 @@ pub fn start(cfg: Value, config_path: PathBuf) -> (bool, Option<String>) {
     {
         let mut g = rt().lock().unwrap();
         let mut r = VtRuntime {
+            room: room::Room::default(),
             epoch,
             provider: provider.clone(),
             cfg,
@@ -878,6 +907,52 @@ mod tests {
         assert!(!overlay_active() || overlay_active()); // no panic
         overlay_ping();
         assert!(overlay_active());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn antrean_memilih_pertanyaan_aman_dan_merangkum() {
+        let _g = lock_rt();
+        let dir = std::env::temp_dir().join(format!("l2d-room-{}-{}", std::process::id(), now_ms()));
+        let f = fresh_config(&dir);
+        std::fs::write(&f, r#"{"activeId":"m","connections":[{"id":"m","provider":"mock"}],"chatFilter":{"enabled":true,"useDecision":false,"words":["judol"]}}"#).unwrap();
+        start(json!({"provider":"mock", "mockIntervalMs":60000,"smartChat":true,"respondChat":true}), f);
+        for (user,text) in [("A","halo"),("B","musik santai"),("C","musik lagi"),("D","Apa jadwal besok?"),("E","Kapan musik judol?")] {
+            inject_event(&json!({"type":"chat","user":user,"text":text}));
+        }
+        sleep_ms(3200).await;
+        let feed = events(0);
+        stop();
+        let _ = std::fs::remove_dir_all(dir);
+        let replies: Vec<_> = feed["events"].as_array().unwrap().iter().filter(|v| v["type"] == "agent").collect();
+        assert_eq!(replies.len(), 1);
+        let reply = replies[0]["text"].as_str().unwrap();
+        assert!(reply.contains("jadwal") && reply.contains("musik") && !reply.contains("judol"), "{reply}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pengenalan_penonton_hanya_sesudah_balasan() {
+        let _g = lock_rt();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = fresh_config(dir.path());
+        std::fs::write(&cfg, r#"{"connections":[{"id":"m","provider":"mock"}],"chatFilter":{"enabled":true,"words":["judol"]}}"#).unwrap();
+        viewers::configure(dir.path(),"karakter",false).unwrap();
+        start(json!({"provider":"mock","mockIntervalMs":60000,"smartChat":true,"respondChat":true}), cfg);
+        let epoch = rt().lock().unwrap().as_ref().unwrap().epoch;
+        for (id,text) in [("akun-a","Kapan judol?"),("akun-b","Kapan siaran berikutnya?")] {
+            parse_youtube_item(epoch,&json!({"authorDetails":{"displayName":"nama sama"},
+                "snippet":{"authorChannelId":id,"type":"textMessageEvent","textMessageDetails":{"messageText":text}}}));
+        }
+        sleep_ms(3200).await;
+        stop();
+        let file=dir.path().join("viewer-visits.json");
+        let stored=std::fs::read_to_string(&file).unwrap();
+        assert!(!stored.contains("akun-") && !stored.contains("nama sama") && !stored.contains("siaran"));
+        viewers::configure(dir.path(),"karakter",false).unwrap();
+        assert!(viewers::identify("youtube","akun-a").unwrap().hint().is_empty());
+        let remembered=viewers::identify("youtube","akun-b").unwrap();
+        assert!(!remembered.hint().is_empty());
+        viewers::configure(dir.path(),"",true).unwrap();
+        assert!(remembered.hint().is_empty() && !file.exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]

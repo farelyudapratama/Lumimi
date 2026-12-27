@@ -28,11 +28,13 @@ import {
 } from "./directive-parser";
 import { httpBase, transport } from "../transport";
 import { ambientStyle, connectPeer, greetingBlock, interruptPeer, maySuggest, petReply, postPeer, SessionLink, voiceStyle, type Source } from "./daily-session";
-import { affinityStyle, affinityTurn, currentAffinity } from "./affinity";
+import { affinityStyle, affinityTurn, currentAffinity, bondEmotion } from "./affinity";
 import { options } from "../transport/daily";
 import { workerOccupied, workerStatus } from "./worker-status";
 import { t } from "../i18n/index";
 import { readSseStream } from "./panel/stream";
+import { enabled, topics, styleHint, refine, screenplay } from "./conversation";
+import { advise, greetingAdvice, toneHint } from "./decisions";
 import { dropApertureParamCtx, directorToIntents } from "../character/adapters";
 import { estimateSpeechMs as estimateSpeechMsShared } from "../../shared/speech-timing";
 import {
@@ -292,23 +294,19 @@ ${note}
       : "";
 
     const nm = this.characterName();
-      // TOPOLOGI (MOTION-SYSTEM-SPEC §1 + ARSITEKTUR-TARGET §4): ekspresi dimiliki Animation Director (role "motion";
-    // /api/animate-text) — chat LLM cukup menulis TEKS. Dulu prompt ini
-    // menyuntikkan daftar emosi/gesture/aksesoris + format [EMOTION:]/[GESTURE:]
-    // dsb.; itu dead code sejak think() SELALU lewat director & strip directive.
-    // Prompt lean = balasan lebih fokus, hemat token, tanpa "ekspresi hardcode".
+    // Tag emosi opsional tetap terbatas pada kosakata semantik.
     const capBlock = `
 
 === KARAKTER LIVE2D ===
 Kamu memainkan karakter anime Live2D${nm ? ` bernama ${nm}` : ""}.
 ${noteBlock}
-Tugasmu HANYA menulis apa yang DIUCAPKAN karakter — natural, hidup, dan konsisten
+${enabled("emotion") ? `Tulis ucapan alami dengan tag emosi opsional sesuai petunjuk. Jangan tulis kode, nama parameter, gesture, atau arahan panggung.` : `Tugasmu HANYA menulis apa yang DIUCAPKAN karakter — natural, hidup, dan konsisten
 dengan kepribadian di atas. Ekspresi wajah, gerak tubuh, arah pandang, dan mimik
 diputuskan OTOMATIS oleh sistem dari isi & nada teksmu; kamu tidak perlu (dan
 tidak boleh) memikirkannya.
 JANGAN pernah menulis tanda kurung siku, nama emosi/gesture, kode, atau arahan
 panggung apa pun — cukup kalimat yang diucapkan. Boleh menjawab beberapa kalimat
-bila memang pas.
+bila memang pas.`}
 ---`;
 
     // Bahasa balasan mengikuti pilihan UI (window.__i18n, dari bundle i18n).
@@ -488,6 +486,7 @@ bila memang pas.
       policy=nextPolicy;
     });
     void connectPeer(msg => {
+      if (msg.type === "topic" && msg.text && enabled("vary")) topics.remember(msg.text);
       if (msg.type === "mic") l2d()?.stopSpeaking?.();
       if (msg.type === "cancel" && this.petRequest === msg.id) this.stop();
       if (msg.type === "pick" && msg.text) {
@@ -521,7 +520,8 @@ bila memang pas.
     window.__chatRecovery?.();
     // Setiap permintaan user = generasi baru (§33).
     const myGen = ++this.gen;
-    const affinity = affinityTurn(userText, !options.pauseMemory);
+    const affinity = affinityTurn(userText, !options.pauseMemory && !retry);
+    const revision = this.memoryRevision;
     // MERGE (§6): pesan baru saat masih MIKIR tidak diabaikan — request lama
     // dibatalkan, kedua teks sudah ada di context sesi, satu fetch baru
     // menjawab keduanya (server stateless, balasan digenerate dari context
@@ -566,7 +566,11 @@ bila memang pas.
       // Signal ikut: dulu intent TANPA timeout — model role memory yang
       // lambat/gantung bikin slot "thinking" menggantung >90 dtk tanpa
       // pelarian (ada yang menunggu 141+ dtk di QA live).
-      const decision = await this.classifyIntent(userText, myGen, ctrl.signal);
+      const advice = await advise("chat", {text:userText, task:looksTaskish(userText),bond:affinity.automatic && !options.pauseMemory && revision===this.memoryRevision});
+      affinity.classify(advice?.bond);
+      if (this.gen !== myGen || ctrl.signal.aborted) return;
+      if (advice?.intent === "offer") window.__offerAssistant?.(userText);
+      const decision = advice ? null : await this.classifyIntent(userText, myGen, ctrl.signal);
       if (this.gen !== myGen || ctrl.signal.aborted) return; // digulingkan selama klasifikasi
       if (decision?.isTask && options.ai === "local") window.__offerAssistant?.(userText);
       if (decision?.isTask && options.ai === "configured") {
@@ -578,12 +582,23 @@ bila memang pas.
       }
 
       // ── Context: memori relevan + potongan lama + jendela terakhir ──
-      const revision = this.memoryRevision;
       const mem = await this.retrieveMemory(userText, ctrl.signal);
       if (this.gen !== myGen || ctrl.signal.aborted) return;
+      if (advice && mem.length > 1 && !options.pauseMemory && revision === this.memoryRevision) {
+        const pick = Number((await advise("memory",{text:userText,items:mem.map(m=>m.text)}))?.pick);
+        if (this.gen !== myGen || ctrl.signal.aborted) return;
+        if (Number.isInteger(pick) && pick > 0 && pick < mem.length) mem.unshift(...mem.splice(pick,1));
+      }
       const { messages, olderUsed } = buildContextMessages(this.ctx.turns, userText);
+      const tags = enabled("emotion");
+      const display = (raw: string) => {
+        const text = stripDirectives(raw);
+        return tags ? text.replace(/\[[a-z]{2,20}\](?!\()/gi, "").trim() : text;
+      };
       const system =
         this.buildSystemPrompt("") +
+        styleHint() +
+        toneHint(advice?.tone) +
         affinity.style +
         (source === "pet" ? "\nBalas ringkas dalam 1–2 kalimat untuk Pet.\n" : "") +
         sessionSummaryBlock(this.ctx.summary, olderUsed) +
@@ -609,7 +624,7 @@ bila memang pas.
             if (ev.type === "delta") {
               streamed += ev.text;
               bubble ??= openStreamingChat("agent");
-              bubble.update(stripDirectives(streamed));
+              bubble.update(display(streamed));
             } else if (ev.type === "done") {
               finalReply = ev.reply ?? "";
               completed = ev.ok && !ev.error;
@@ -622,17 +637,21 @@ bila memang pas.
           },
           ctrl.signal,
         );
+        if (completed && enabled("rewrite") && myGen === this.gen && !ctrl.signal.aborted) {
+          finalReply = await refine((finalReply || streamed).trim(), transport.fetch, ctrl.signal, true);
+        }
       } finally {
         // Bubble SELALU ditutup: selesai, error, atau di-Stop — teks yang
         // sudah masuk tetap terlihat, tidak tertinggal setengah jadi.
-        const partial = stripDirectives((finalReply || streamed).trim());
+        const partial = display((finalReply || streamed).trim());
         if (bubble) bubble.finish(partial);
       }
       if (!completed) throw new Error(errorKey);
       if (this.gen !== myGen || ctrl.signal.aborted) return; // reply telat / di-Stop → buang (§33)
       const reply = (finalReply || streamed).trim();
       if (reply) {
-        const clean = stripDirectives(reply);
+        const clean = display(reply);
+        const script = tags ? screenplay(stripDirectives(reply), this.capProfile?.emotions ?? DEFAULT_EMOTIONS) : null;
         // Giliran assistant ikut context sesi — dulu balasan TIDAK pernah
         // disimpan, jadi model tidak pernah tahu apa yang sudah diucapkannya.
         if (this.link) {
@@ -641,19 +660,19 @@ bila memang pas.
         }
         finished = true;
         this.ctx.pushAssistant(clean);
+        if (enabled("vary")) {
+          topics.remember(clean);
+          if (source === "chat") postPeer("topic", "", clean.slice(0, 500));
+        }
         if (clean.trim() && !options.pauseMemory && revision === this.memoryRevision) affinity.commit();
-        if (source === "pet") petReply(requestId, clean);
+        if (source === "pet") petReply(requestId, script ? stripDirectives(reply) : clean);
         if (source === "pet" || !l2d()?.isReady?.()) {
           if (!bubble) addChat("agent", clean);
           this.afterReplyHousekeeping();
           return;
         }
-        // Topologi ekspresi: Animation Director (role "motion"; nanti bisa
-        // Jev/Laya) = SATU-SATUNYA pemilik ekspresi per segmen — emosi, gerak,
-        // param mentah, durasi. Chat LLM cukup menulis teks; directive inline
-        // lama (bila masih tertulis) di-strip & tak lagi memutus ekspresi,
-        // jadi tak ada dua pengambil keputusan yang tumpang tindih.
-        const segments = await this.animateTextViaDirector(clean, this.capProfile, affinity.style);
+        // Satu pemilik ekspresi: segmen semantik bila ada, director untuk teks biasa.
+        const segments = script ?? await this.animateTextViaDirector(clean, this.capProfile, affinity.style);
         if (this.gen !== myGen || ctrl.signal.aborted) return; // digulingkan saat director pass
         // Chat: respons PENUH masuk log sekali di depan — bukan per-segmen
         // saat TTS-nya mulai (dulu: TTS berhenti di tengah → chat kepotong).
@@ -943,6 +962,7 @@ bila memang pas.
     if (this.housekeepingTimer) clearTimeout(this.housekeepingTimer);
     this.maintenance?.abort();
     this.ctx.reset();
+    topics.clear();
     if (this.link) void this.link.run("clear").catch(console.warn);
     else if (typeof document !== "undefined" && document.getElementById("mode-chat")) {
       void transport.postJson("/api/companion/memory",{op:"invalidate"}).catch(console.warn);
@@ -981,6 +1001,9 @@ bila memang pas.
         console.log("[agent] proactive", type, "ditekan:", gate.reason);
         return;
       }
+      const greeting = await greetingAdvice("chat", type);
+      if (greeting === null || this.gen !== myGen || ctrl.signal.aborted || greetingBlock()) return;
+      if (greeting && (!(await this.proactiveAllowed()).allowed || this.gen !== myGen || ctrl.signal.aborted)) return;
       this.expressEventEmotion(type);
       if (type === "user_returned") l2d()?.playPackReaction?.("return");
       setThinking(true);
@@ -997,6 +1020,8 @@ bila memang pas.
       const system =
         this.buildSystemPrompt("") +
         relationship +
+        styleHint(true) +
+        greeting +
         `\n\n[EVENT: ${type}] ${EVENT_PROMPTS[type] || ""}${this.moodSuffix()}\nBalas SINGKAT dan natural (1-3 kalimat), seperti karakter merespons kejadian, BUKAN menjawab pertanyaan. Jangan pakai bahasa bahwa kamu adalah AI.`;
       // Synthetic user turn — TIDAK dipush ke history asli.
       const synthetic = `(${type})`;
@@ -1031,16 +1056,27 @@ bila memang pas.
       if (this.gen !== myGen || ctrl.signal.aborted) return; // digulingkan think() / Stop — senyap
       const reply = (finalReply || streamed).trim();
       if (reply) {
-        const clean = stripDirectives(reply);
+        const raw = stripDirectives(reply);
+        const script = enabled("emotion") ? screenplay(raw, this.capProfile?.emotions ?? DEFAULT_EMOTIONS) : null;
+        const clean = script?.map(s => s.text).join(" ") ?? raw;
+        if (enabled("vary") && topics.duplicate(clean)) return;
+        if (enabled("vary") && topics.snippets().length) {
+          const repeat = await advise("repeat", {text:clean,items:topics.snippets()});
+          if (repeat?.pick && repeat.pick !== "none") return;
+        }
         // Sama seperti think(): director pemilik ekspresi tunggal (lihat catatan
         // di sana). Directive inline lama di-strip & diabaikan.
         if (!(await this.proactiveAllowed()).allowed || this.gen !== myGen || ctrl.signal.aborted) return;
-        const segments = await this.animateTextViaDirector(clean, this.capProfile, relationship);
+        const segments = script ?? await this.animateTextViaDirector(clean, this.capProfile, relationship);
         if (this.gen !== myGen) return;
         // Kelas speech proactive (tier 1): tidak boleh memotong bicara user,
         // worker narration, atau VTuber (matriks policy Fase 2).
         if (ctrl.signal.aborted || !(await this.proactiveAllowed()).allowed) return;
         if (this.gen !== myGen || ctrl.signal.aborted) return;
+        if (enabled("vary")) {
+          topics.remember(clean);
+          postPeer("topic", "", clean.slice(0, 500));
+        }
         this.playSegments(segments, "companion_proactive", { reason: type });
       }
     } catch (err) {
@@ -1165,6 +1201,7 @@ bila memang pas.
           setTimeout(nextSegment, 180);
         }, {
           cls,
+          emotion: enabled("emotion") ? bondEmotion(currentAffinity().value,seg.actions.emotion) ?? undefined : undefined,
           onAudioStart: startSpeechMotion,
           onPreempted: () => {
             preempted = true;
@@ -1645,6 +1682,8 @@ bila memang pas.
   }
 
   invalidateCapabilityProfile(): void {
+    topics.clear();
+    postPeer("topic", "");
     if (this.capProfile) console.log("[agent] capability profile invalidated (model changed)");
     this.capProfile = null;
     // Epoch model (§34): loadProfile yang sedang menunggu untuk model lama

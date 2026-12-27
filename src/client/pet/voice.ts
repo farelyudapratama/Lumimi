@@ -7,6 +7,7 @@ export interface Recorder {
   start(): Promise<void>;
   /** Berhenti + kembalikan WAV PCM16 mono (null bila tak pernah start). */
   stop(): Promise<Recording | null>;
+  snapshot(): Recording | null;
   cancel(): void;
   /** Mic sedang nyala? */
   isOn(): boolean;
@@ -52,6 +53,12 @@ export function createRecorder(opts: {
 
   return {
     cancel: release,
+    snapshot() {
+      if (!on || !ctx || !chunks.length) return null;
+      const rate = ctx.sampleRate;
+      const samples = concatFloat32(chunks);
+      return { samples, sampleRate: rate, wav: encodeWav(samples, rate) };
+    },
     isOn() {
       return on;
     },

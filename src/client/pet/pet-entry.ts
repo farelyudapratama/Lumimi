@@ -46,6 +46,9 @@ import {
   type DirectorCapabilities,
 } from "./chat";
 import { mountMicrophone } from "../speech/microphone";
+import { enabled, topics, styleHint, refine, screenplay } from "../agent/conversation";
+import { greetingAdvice } from "../agent/decisions";
+import { bondEmotion, currentAffinity, affinityStyle } from "../agent/affinity";
 
 /** Sistem prompt percakapan pet (lebih longgar dari komentar proaktif). */
 const PET_CHAT_SYSTEM =
@@ -208,10 +211,13 @@ function insideModel(x: number, y: number): boolean {
 }
 
 // ── Reaksi ───────────────────────────────────────────────────────────────
+let petPath="";
 function reactTo(verb: string): void {
   const m = state.model;
   if (!m) return;
-  const verbs = REACTION_VERBS[verb] ?? [verb];
+  const mood=bondEmotion(currentAffinity(petPath).value);
+  const verbs = mood==="sedih" && ["boop","pat","greet"].includes(verb) ? ["shy","touch"] :
+    mood==="senang" && verb==="boop" ? ["happy","surprised","touch"] : REACTION_VERBS[verb] ?? [verb];
   // Variasikan hanya pilihan yang benar-benar tersedia untuk reaksi ini.
   const groups = verbs.map(v => resolveMotionForVerb(m.internalModel?.motionManager?.definitions, v));
   const group = groups.find(g => g && g !== state.lastMotion) ?? groups.find(Boolean);
@@ -225,7 +231,8 @@ function reactTo(verb: string): void {
     state.lastExpression = expr;
     void m.expression(expr);
   }
-  const key = `pet.touch.${verb}`;
+  const key = mood==="sedih" && ["boop","pat"].includes(verb) ? "affinity.space" :
+    mood==="senang" && verb==="pat" ? "affinity.pat" : `pet.touch.${verb}`;
   const line = pickLine([t(key)], state.lastReaction);
   if (line && line !== key) {
     state.lastReaction = line;
@@ -495,6 +502,7 @@ async function boot(): Promise<void> {
     return;
   }
   await w.__live2dViewWait;
+  petPath=path;
   state.model = await w.__live2dView.loadModel(absUrl(path));
   const m = state.model;
   const nat = m.getBounds();
@@ -592,12 +600,18 @@ function resetVoice() {
 }
 
 const channelReady = connectPeer(msg => {
+  if (msg.type === "topic") {
+    if (!msg.text) topics.clear();
+    else if (enabled("vary")) topics.remember(msg.text);
+    return;
+  }
   if (msg.type === "mic" || msg.type === "resetVoice") {
     if (msg.type === "resetVoice") microphone.cancel();
     resetVoice();
     return;
   }
   if (msg.type === "interrupt") {
+    if (!msg.id) topics.clear();
     if (msg.id) microphone.cancel();
     interruptVoice();
     if (pendingId !== msg.id) {pendingId = ""; waiting = false;}
@@ -612,8 +626,12 @@ const channelReady = connectPeer(msg => {
   if (msg.type === "reply" && msg.text) {
     interruptVoice();
     const gen = voiceGeneration;
-    bubble(msg.text, 8500);
+    const script = enabled("emotion") ? screenplay(msg.text, directorCaps().emotions) : null;
+    const clean = script?.map(s => s.text).join(" ") ?? msg.text;
+    if (enabled("vary")) topics.remember(clean);
+    bubble(clean, 8500);
     if (!state.model) return;
+    if (script) { void speakSegments(script); return; }
     void directorSegments(transport.postJson.bind(transport), msg.text, directorCaps()).then(segs => {
       if (gen === voiceGeneration && pendingId === msg.id) void speakSegments(segs);
     });
@@ -626,7 +644,8 @@ window.addEventListener("pagehide", () => {
 window.addEventListener("daily:pick", event => postPeer("pick", "", JSON.stringify((event as CustomEvent).detail)));
 const settingsReady = listenOptions();
 
-function speakSegment(seg: { text: string; actions: { motion?: string | null } }): Promise<void> {
+type Spoken = { text: string; actions: { motion?: string | null; emotion?: string | null } };
+function speakSegment(seg: Spoken): Promise<void> {
   return new Promise((resolve) => {
     const m = state.model;
     if (!m) return resolve();
@@ -635,7 +654,10 @@ function speakSegment(seg: { text: string; actions: { motion?: string | null } }
     bubble(seg.text, Math.max(4000, seg.text.length * 180));
     if (seg.actions.motion) m.motion(seg.actions.motion, -1, 2);
     void (async () => {
-      const blob = await ttsBlob(transport.fetch, seg.text);
+      const emotion = enabled("emotion") ? bondEmotion(currentAffinity(petPath).value,seg.actions.emotion) : undefined;
+      const expr = emotion && resolveExpressionForVerb(m.expressions, emotion);
+      if (expr) void m.expression(expr);
+      const blob = await ttsBlob(transport.fetch, seg.text, undefined, emotion);
       if (!blob || voiceGeneration !== gen) return resolve(); // TTS gagal — caption bubble tetap tampil
       const audio = state.ttsAudio ?? new Audio();
       if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
@@ -651,7 +673,7 @@ function speakSegment(seg: { text: string; actions: { motion?: string | null } }
   });
 }
 
-async function speakSegments(segs: { text: string; actions: { motion?: string | null } }[]): Promise<void> {
+async function speakSegments(segs: Spoken[]): Promise<void> {
   if (micActive()) return;
   const gen = voiceGeneration;
   el("b-stop")!.hidden = false;
@@ -738,7 +760,7 @@ async function runVoiceTurn(text: string): Promise<void> {
   // Preview Pet mandiri di browser dev, tanpa jendela utama.
   const mem = await memoryContext(text);
   if (gen !== voiceGeneration) return;
-  const system = PET_CHAT_SYSTEM + voiceStyle() + (mem ? "\n" + mem : "");
+  const system = PET_CHAT_SYSTEM + voiceStyle() + styleHint() + (mem ? "\n" + mem : "");
   const turns: ChatTurn[] = [...state.history.slice(-11), { role: "user", content: text }];
   const reply = await chatReply(transport.fetch, system, turns, mem);
   if (gen !== voiceGeneration) return;
@@ -746,8 +768,13 @@ async function runVoiceTurn(text: string): Promise<void> {
     bubble(t("pet.voice.fail"), 4000);
     return;
   }
-  state.history = [...turns, { role: "assistant", content: reply }];
-  const segs = await directorSegments(transport.postJson.bind(transport), reply, directorCaps());
+  const edited = await refine(reply, transport.fetch, new AbortController().signal, enabled("rewrite"));
+  if (gen !== voiceGeneration) return;
+  const script = enabled("emotion") ? screenplay(edited, directorCaps().emotions) : null;
+  const clean = script?.map(s => s.text).join(" ") ?? edited;
+  if (enabled("vary")) topics.remember(clean);
+  state.history = [...turns, { role: "assistant", content: clean }];
+  const segs = script ?? await directorSegments(transport.postJson.bind(transport), clean, directorCaps());
   if (gen !== voiceGeneration) return;
   await speakSegments(segs);
   if (remember && !options.pauseMemory && revision === memoryRevision) void extractMemoryTurn();
@@ -866,10 +893,18 @@ function startProactiveLoop(): void {
     const reason = t(event === "late_night" ? "greet.night" : "greet.idle");
     const gen = voiceGeneration;
     budget.record();
-    const line = await fetchProactiveLine(transport.fetch, event, ambientStyle(hour, variation++) + voiceStyle());
+    const greeting = await greetingAdvice("pet",event);
+    if (greeting === null || gen !== voiceGeneration || busyNow() || waiting || greetingBlock()) return;
+    const line = await fetchProactiveLine(transport.fetch, event, greeting + affinityStyle(currentAffinity(petPath).value) + ambientStyle(hour, variation++) + voiceStyle() +
+      (enabled("vary") ? topics.hint(true) : ""));
     if (!await maySuggest("pet",(await transport.modeGet().catch(()=>null))?.active ?? "",busyNow()) ||
         gen !== voiceGeneration || busyNow() || waiting) return;
     if (line) {
+      if (enabled("vary") && topics.duplicate(line)) return;
+      if (enabled("vary")) {
+        topics.remember(line);
+        postPeer("topic", "", line.slice(0, 500));
+      }
       bubble(line, 6000, reason);
       state.lastReaction = line;
     } else {
@@ -878,8 +913,9 @@ function startProactiveLoop(): void {
         t("petWindow.idle1"), t("petWindow.idle2"), t("petWindow.idle3"),
         t("petWindow.idle4"), t("petWindow.idle5"), t("petWindow.idle6"),
       ].filter((l) => l && !l.startsWith("petWindow."));
-      const line2 = pickLine(lines, state.lastReaction);
+      const line2 = pickLine(enabled("vary") ? lines.filter(l => !topics.duplicate(l)) : lines, state.lastReaction);
       if (line2) {
+        if (enabled("vary")) topics.remember(line2);
         state.lastReaction = line2;
         bubble(line2, 6000, reason);
       }

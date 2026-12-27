@@ -42,6 +42,7 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
   const provider = el("select");
   for (const [value, key] of [
     ["openai-compatible", "conn.prov.openaiCompat"], ["systemone", "conn.prov.systemone"],
+    ["laya", "conn.prov.laya"],
     ["gemini", "conn.prov.gemini"], ["groq", "conn.prov.groq"], ["openai", "conn.prov.openai"],
     ["anthropic", "conn.prov.anthropic"], ["mock", "conn.prov.mock"],
   ]) {
@@ -49,7 +50,8 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
     option.value = value;
     provider.append(option);
   }
-  provider.value = conn?.provider || "openai-compatible";
+  const embedded = conn?.provider === "systemone" && conn.baseUrl === "local://laya";
+  provider.value = embedded ? "laya" : conn?.provider || "openai-compatible";
   const baseUrl = input("url", conn?.baseUrl || (localPreset ? "http://127.0.0.1:11434/v1" : ""), "https://api.example.com/v1");
   const apiKey = input("password", "", t(conn ? "api.keepKey" : "conn.apiKeyPh"));
   apiKey.autocomplete = "new-password";
@@ -96,8 +98,18 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
   advanced.append(field(t("conn.name"), name), roles, generation);
   body.append(el("p", "api-help", t("start.scope")), advanced);
   function syncProvider() {
-    generation.hidden = provider.value === "systemone";
-    const mock = provider.value === "mock";
+    const laya = provider.value === "laya";
+    generation.hidden = provider.value === "systemone" || laya;
+    if (generation.hidden) advanced.open = true;
+    if (!laya && baseUrl.value === "local://laya") {
+      baseUrl.value = "";
+      model.value = "";
+    }
+    for (const [role, box] of roleInputs) {
+      box.disabled = generation.hidden && role !== "behavior" && role !== "moderation";
+      box.parentElement!.hidden = box.disabled;
+    }
+    const mock = provider.value === "mock" || laya;
     address.hidden = keyField.hidden = modelField.hidden = mock;
     baseUrl.disabled = apiKey.disabled = model.disabled = mock;
     baseUrl.required = model.required = provider.value === "openai-compatible";
@@ -144,17 +156,24 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
     event.preventDefault();
     if (saving) return;
     if (!form.reportValidity()) return;
+    const laya = provider.value === "laya";
+    const selected = [...roleInputs].filter(([,box]) => !box.disabled && box.checked).map(([role])=>role);
+    if ((laya || provider.value === "systemone") && !selected.length) {
+      error.textContent = t("media.layaRoles");
+      error.hidden = false;
+      return;
+    }
     saving = true;
     save.disabled = true;
     save.textContent = t("api.saving");
     error.hidden = true;
     const mock = provider.value === "mock";
     const payload = connectionPayload({
-      name: name.value.trim() || (!mock && model.value.trim()) || provider.selectedOptions[0].text,
-      provider: provider.value, baseUrl: mock ? "" : baseUrl.value, apiKey: mock ? "" : apiKey.value,
-      model: mock ? "mock" : model.value, systemPrompt: system.value, maxTokens: maxTokens.value,
+      name: name.value.trim() || (!mock && !laya && model.value.trim()) || provider.selectedOptions[0].text,
+      provider: laya ? "systemone" : provider.value, baseUrl: laya ? "local://laya" : mock ? "" : baseUrl.value, apiKey: mock || laya ? "" : apiKey.value,
+      model: laya ? "laya-multilingual" : mock ? "mock" : model.value, systemPrompt: system.value, maxTokens: maxTokens.value,
       temperature: temperature.value, stream: stream.checked,
-      roles: [...roleInputs].filter(([, checkbox]) => checkbox.checked).map(([role]) => role),
+      roles: selected,
     }, conn?.id || null);
     try {
       await connectionRequest("/api/config", payload, request.signal);

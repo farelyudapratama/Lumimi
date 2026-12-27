@@ -158,12 +158,13 @@ export async function ttsBlob(
   apiFetch: ApiFetch,
   text: string,
   ttsLang?: string,
+  emotion?: string | null,
 ): Promise<Blob | null> {
   try {
     const r = await apiFetch("/api/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(ttsLang ? { text, ttsLang } : { text }),
+      body: JSON.stringify({ text, ttsLang, emotion }),
     });
     if (!r.ok) return null;
     return await r.blob();

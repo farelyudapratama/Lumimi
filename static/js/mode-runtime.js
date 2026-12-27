@@ -240,6 +240,7 @@
       body.persona = ($("#vt-persona") || {}).value || "";
       body.cooldownMs = Math.max(5, Number(($("#vt-cooldown") || {}).value) || 12) * 1000;
       body.respondChat = !!($("#vt-respond") || {}).checked;
+      body.smartChat = !!$("#vt-smart")?.checked;
       body.respondDonation = !!($("#vt-donate-respond") || {}).checked;
       vtStartBtn.disabled = true; // cegah dobel-klik selama request
       try {
@@ -268,6 +269,7 @@
         persona: ($("#vt-persona") || {}).value || "",
         cooldownMs: Math.max(5, Number(($("#vt-cooldown") || {}).value) || 12) * 1000,
         respondChat: !!($("#vt-respond") || {}).checked,
+        smartChat: !!$("#vt-smart")?.checked,
         respondDonation: !!($("#vt-donate-respond") || {}).checked,
       }).catch(() => {});
     };
@@ -306,7 +308,7 @@
     $("#vt-start").addEventListener("click", onStart);
     $("#vt-stop").addEventListener("click", onStop);
     $("#vt-provider").addEventListener("change", onProviderChange);
-    for (const id of ["#vt-persona", "#vt-cooldown", "#vt-respond", "#vt-donate-respond"]) {
+    for (const id of ["#vt-persona", "#vt-cooldown", "#vt-respond", "#vt-smart", "#vt-donate-respond"]) {
       const elx = $(id);
       if (elx) elx.addEventListener("change", onConfigChange);
     }
@@ -333,6 +335,7 @@
         setVal("#vt-persona", saved.persona);
         if (Number.isFinite(saved.cooldownMs)) setVal("#vt-cooldown", Math.round(saved.cooldownMs / 1000));
         if (typeof saved.respondChat === "boolean") { const c = $("#vt-respond"); if (c) c.checked = saved.respondChat; }
+        if ($("#vt-smart")) $("#vt-smart").checked = saved.smartChat === true;
         if (typeof saved.respondDonation === "boolean") { const c = $("#vt-donate-respond"); if (c) c.checked = saved.respondDonation; }
         onProviderChange();
       } catch (e) { /* server lewat — form default */ }
@@ -356,7 +359,7 @@
       $("#vt-start").removeEventListener("click", onStart);
       $("#vt-stop").removeEventListener("click", onStop);
       $("#vt-provider").removeEventListener("change", onProviderChange);
-      for (const id of ["#vt-persona", "#vt-cooldown", "#vt-respond", "#vt-donate-respond"]) {
+      for (const id of ["#vt-persona", "#vt-cooldown", "#vt-respond", "#vt-smart", "#vt-donate-respond"]) {
         const elx = $(id);
         if (elx) elx.removeEventListener("change", onConfigChange);
       }

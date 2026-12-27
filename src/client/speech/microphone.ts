@@ -1,4 +1,5 @@
 import { micActive, postPeer, setMicActive } from "../agent/daily-session";
+import { enabled } from "../agent/conversation";
 import { createRecorder, type Recorder } from "../pet/voice";
 import { transport } from "../transport";
 import { rms, shouldAutoStop, transcribe, transcriptionRoute, type MicConfig } from "./transcription";
@@ -21,6 +22,22 @@ export function micError(name: string) {
 export function dictation(draft: string, text: string, auto: boolean) {
   const space = draft && !/\s$/.test(draft) ? " " : "";
   return { value: draft + space + text, send: auto && !draft };
+}
+
+export function liveCapture(route: string | null, interrupt: () => void) {
+  let started = false, voiced = 0, next = 0, busy = false;
+  return (now: number, voice: boolean, partial: () => Promise<void>) => {
+    voiced = voice ? voiced + 1 : 0;
+    if (!started && voiced >= 2) {
+      started = true;
+      interrupt();
+      next = now + 900;
+    }
+    if (!started || !voice || busy || now < next || (route !== "local" && route !== "browser")) return;
+    next = now + 1500;
+    busy = true;
+    void partial().catch(() => {}).finally(() => { busy = false; });
+  };
 }
 
 export function mountMicrophone(pet?: PetHooks) {
@@ -56,6 +73,7 @@ export function mountMicrophone(pet?: PetHooks) {
   let cfg: MicConfig = {};
   let route: string | null = null;
   let session = new AbortController();
+  let preview: AbortController | undefined;
   let recorder: Recorder | undefined;
   let monitor = 0, timeout = 0, heartbeat = 0;
   let preferred = "", listId = 0;
@@ -89,6 +107,8 @@ export function mountMicrophone(pet?: PetHooks) {
   }
 
   function release() {
+    preview?.abort();
+    preview = undefined;
     clearTimeout(timeout);
     clearInterval(monitor);
     clearInterval(heartbeat);
@@ -174,6 +194,7 @@ export function mountMicrophone(pet?: PetHooks) {
   async function finish() {
     if (phase === "testing") return recover("mic.testDone");
     if (phase !== "listening" || !recorder || !route) return;
+    preview?.abort();
     const { signal } = session;
     clearInterval(monitor);
     paint("converting", t("mic.converting"));
@@ -207,10 +228,18 @@ export function mountMicrophone(pet?: PetHooks) {
 
   async function capture(testOnly: boolean, signal: AbortSignal) {
     if (signal.aborted) return;
-    setMicActive(true);
-    heartbeat = window.setInterval(() => setMicActive(true), 1500);
-    window.__live2dAgent?.stopSpeaking?.();
-    pet?.interrupt();
+    const live = !testOnly && enabled("liveMic");
+    const interrupt = () => {
+      window.__live2dAgent?.stopSpeaking?.();
+      pet?.interrupt();
+    };
+    setMicActive(true, live);
+    heartbeat = window.setInterval(() => setMicActive(true, live), 1500);
+    if (!live) interrupt();
+    const tick = liveCapture(route, () => {
+      interrupt();
+      postPeer("mic", "", "speech");
+    });
     let peak = 0, lastVoiceAt = 0, nextNod = 0;
     const rec = recorder = createRecorder({
       deviceId: preferred, testOnly,
@@ -232,6 +261,15 @@ export function mountMicrophone(pet?: PetHooks) {
     start.focus();
     monitor = window.setInterval(() => {
       const now = performance.now();
+      if (live) tick(now, peak > (cfg.vadThreshold ?? 0.015), async () => {
+        const audio = rec.snapshot();
+        if (!audio || signal.aborted || !route) return;
+        const ctrl = preview = new AbortController();
+        const text = await transcribe(audio, { ...cfg, language: language.value }, route, ctrl.signal, () => {});
+        if (text && !signal.aborted && !ctrl.signal.aborted && phase === "listening") {
+          status.textContent = text.slice(-180) + " …";
+        }
+      });
       if (peak > (cfg.vadThreshold ?? 0.015)) {
         lastVoiceAt = now;
         // Pakai ambang suara lokal yang sama; tes mikrofon tidak memicu reaksi.

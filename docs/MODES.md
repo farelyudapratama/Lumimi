@@ -292,11 +292,37 @@ Animation Director. Pemilihan klip tetap keputusan Director.
 Slider dan sakelar langsung tersimpan di `localStorage` per `modelKey()`
 (`lumimi.affinity.v1:`). Perubahan jalur model dapat menghasilkan kunci baru.
 Mematikan fitur mempertahankan skor. Tombol kembali ke 50 menetralkan skor.
-Fitur ini tidak menyimpan teks. Jika penyesuaian otomatis diaktifkan,
-`src/client/agent/affinity.ts` hanya mengenali sejumlah ungkapan langsung
-Indonesia/Inggris. Skor baru berlaku untuk respons itu dan disimpan setelah
-balasan sukses. Jeda memori, pembatalan, pergantian karakter, atau penyuntingan
+Fitur ini tidak menyimpan teks. Penyesuaian otomatis mengenali ungkapan langsung
+Indonesia/Inggris. Bila System One lintas fitur aktif, permintaan klasifikasi
+Chat juga menilai konteks seperti apresiasi, candaan dan permintaan maaf.
+Penurunan skor hanya berlaku untuk penghinaan langsung yang dikenali aturan.
+Skor baru berlaku untuk respons itu dan disimpan setelah balasan sukses.
+Jeda memori, pembatalan, percobaan ulang, pergantian karakter, atau penyuntingan
 skor selama permintaan mencegah penulisan lama. Sapaan spontan tidak mengubah skor.
+
+- Penyesuaian dibatasi +9 dan −12 per sesi 30 menit, jeda 10 menit per jenis
+  interaksi. Sesudah rekaman awal, perpindahan tahap otomatis memakai pita
+  tiga poin agar gaya stabil. Slider tetap dapat diatur langsung.
+- Kehangatan kembali mendekati 50 selama jeda tanpa mengurangi kedekatan.
+  Ketegangan mereda lewat waktu, permintaan maaf atau interaksi baik.
+  Suasana memengaruhi gaya, arahan Director, reaksi sentuhan Pet dan nada
+  netral suara bila emosi suara aktif. Emosi eksplisit tetap diprioritaskan.
+- Panel menampilkan tren sesi dan jumlah hari berbeda (UTC). Penanda 3, 7
+  dan 30 hari bersifat opsional dan tidak harus berurutan. Reset ke 50
+  menghapus riwayat afinitas karakter. Afinitas tidak mengubah izin alat.
+
+### Pengenalan penonton VTuber
+
+Di desktop, sakelar terpisah di panel VTuber berlaku sampai karakter berganti
+atau aplikasi ditutup. Twitch dan YouTube memakai ID akun dari platform. Bila
+ID tidak tersedia, nama tampilan saja tidak cukup untuk mengenali penonton.
+Setelah balasan berhasil, `data/viewer-visits.json` menyimpan hash gabungan
+karakter, platform dan ID akun, jumlah hari serta waktu kunjungan yang dihitung
+terakhir. Maksimal satu hitungan per hari UTC. Entri kedaluwarsa setelah
+90 hari dan disisihkan pada pencatatan berikutnya; maksimal 2.000 entri.
+Hanya status pernah hadir atau rutin (5 hari) yang ditambahkan ke prompt.
+Menonaktifkan menghentikan pemakaian dan pencatatan. Tombol hapus membersihkan
+semua karakter. Memori pemilik, donasi dan pesan operator tidak ikut dihitung.
 
 ## Memori Companion dan hand-off Chat ke Agent
 

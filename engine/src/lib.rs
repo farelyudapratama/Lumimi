@@ -6,6 +6,7 @@
 //! Lihat docs/ARCHITECTURE-TAURI-RUST.md.
 
 pub mod text;
+pub mod laya;
 pub mod tts;
 pub mod wav;
 #[cfg(feature = "stt")]

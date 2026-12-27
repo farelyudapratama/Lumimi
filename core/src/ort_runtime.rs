@@ -27,7 +27,7 @@ pub fn artifact() -> Option<Artifact> {
     all.remove(&format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH))
 }
 
-fn verified(path: &Path, size: u64, sha: &str) -> bool {
+pub(crate) fn verified(path: &Path, size: u64, sha: &str) -> bool {
     let Ok(mut f) = File::open(path) else { return false };
     if f.metadata().map(|m| m.len() != size || !m.is_file()).unwrap_or(true) { return false; }
     let mut h = Sha256::new();

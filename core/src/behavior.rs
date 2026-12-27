@@ -161,7 +161,7 @@ KEMBALIKAN HANYA satu objek JSON valid, tanpa markdown/pengantar, skema:\n\
 /// pertama yang cocok, atau None → pakai jalur LLM chat biasa.
 fn find_systemone_conn(config_path: &Path) -> Option<Value> {
     let cfg = crate::config::load(config_path);
-    if matches!(cfg["companion"]["ai"].as_str(),Some("local"|"agenda")) {return None;}
+    if cfg["companion"]["ai"] == "agenda" {return None;}
     let conns = cfg.get("connections").and_then(|v| v.as_array())?;
     let is_enabled = |c: &Value| c.get("enabled").and_then(|v| v.as_bool()) == Some(true);
     let is_systemone = |c: &Value| {
@@ -176,6 +176,7 @@ fn find_systemone_conn(config_path: &Path) -> Option<Value> {
     // Eksplisit ditandai role "behavior" menang atas wildcard.
     let mut wildcard: Option<Value> = None;
     for c in conns {
+        if cfg["companion"]["ai"] == "local" && !llm::embedded_laya(c) { continue; }
         if !is_systemone(c) || !is_enabled(c) {
             continue;
         }
@@ -321,7 +322,8 @@ pub async fn handle_decide(config_path: &Path, body: &Value) -> Value {
     // Hanya jalan bila user MENANDAI koneksi ke role "behavior" secara eksplisit
     // (mis. Laya/Jev). Tanpa itu jangan membajak koneksi chat aktif untuk tick
     // periodik — biarkan klien bersiklus motion deterministik.
-    if !llm::has_explicit_role(config_path, "behavior") {
+    let managed = crate::decisions::managed(config_path);
+    if !managed && !llm::has_explicit_role(config_path, "behavior") {
         return json!({ "decision": Value::Null, "engine": false });
     }
 
@@ -346,6 +348,16 @@ pub async fn handle_decide(config_path: &Path, body: &Value) -> Value {
     // jalur LLM chat bila ada koneksi provider "systemone" yang melayani role
     // ini. Keputusan tetap lewat map_answers → validate: garansi kosakata +
     // clamp identik dengan jalur LLM.
+    if managed {
+        let (questions, emo, gaze, ids) = build_questions(&caps);
+        return match crate::decisions::ask(config_path,&state,&questions,false).await {
+            Some(r) if r["answers"]["action"]["choice"].is_string() => json!({
+                "decision": map_answers(&r["answers"], &actions, &emo, &gaze, &ids),
+                "engine": true, "model": r["model"]
+            }),
+            _ => json!({"decision":null,"engine":false})
+        };
+    }
     if let Some(conn) = find_systemone_conn(config_path) {
         let (questions, emo_opts, gaze_opts, motion_ids) = build_questions(&caps);
         return match llm::call_systemone(&conn, &state, &questions).await {

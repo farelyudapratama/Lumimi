@@ -6,7 +6,7 @@ import type { MotionAsset } from "../../shared/types";
 import type { NativeClip } from "../engine/native-clips";
 import { summaryForLLM } from "./motion-dsl";
 import { packMotions, type PackRig } from "../motion-packs";
-import { affinityLevel, currentAffinity } from "../agent/affinity";
+import { affinityLevel, bondNow, currentAffinity } from "../agent/affinity";
 
 export interface RegistryEntry extends MotionAsset {
   fromPack?: boolean;
@@ -78,7 +78,9 @@ export class MotionRegistry {
     // berikutnya tanpa memuat ulang model atau membaca storage per frame.
     if (asset.fromPack && asset.heartParam) {
       const { value } = currentAffinity();
-      if (!value.enabled || !value.bold || affinityLevel(value.score) !== "close") {
+      const bond = bondNow(value);
+      if (!value.enabled || !value.bold || affinityLevel(value.score) !== "close" ||
+          (value.automatic && (bond.tension > 0 || bond.level !== "close"))) {
         return { ...asset, tracks: asset.tracks.filter(tr => tr.param !== asset.heartParam) };
       }
     }

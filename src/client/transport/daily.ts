@@ -54,6 +54,12 @@ export function listenAgenda(refresh: () => void) {
 function settings<T>(cmd: Request) {
   return ipc<T>("companion_settings", cmd);
 }
+export function decisionCommand<T>(kind: string, data: Request = {}) {
+  return settings<T>({ ...data, op: "decision", kind });
+}
+export function viewerVisits(character: string, clear: boolean) {
+  return settings<boolean>({op:"viewerVisits",character,clear});
+}
 export type DesktopPrefs = { tray: boolean; shortcuts: boolean; notifications: boolean };
 export type DesktopInfo = {
   supported?: boolean;

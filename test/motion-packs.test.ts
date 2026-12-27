@@ -224,6 +224,10 @@ test("mata hati mengikuti afinitas saat klip dipilih tanpa mengubah aset", () =>
     pref.score = 100;
     pref.bold = false;
     expect(heart()).toBe(false);
+    Object.assign(pref,{bold:true,automatic:true,history:{last:Date.now(),tension:1}});
+    expect(heart()).toBe(false);
+    Object.assign(pref,{history:{last:Date.now(),tension:0}});
+    expect(heart()).toBe(true);
   } finally {
     if (before) Object.defineProperty(globalThis, "window", before);
     else Reflect.deleteProperty(globalThis, "window");

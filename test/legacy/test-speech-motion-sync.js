@@ -43,7 +43,9 @@ ok('remote: onplaying memicu start', /audio\.onplaying = \(\) => \{[\s\S]*?fireS
 ok('remote: onplay cadangan memicu start', /audio\.onplay = \(\) => \{[\s\S]*?fireStart\(\);/.test(appSrc));
 ok('browser: onstart memicu start', /u\.onstart = \(\) => \{[\s\S]*?onAudioStart/.test(appSrc));
 ok('browser: onboundary cadangan memicu start', /u\.onboundary = \(\) => \{[\s\S]*?onAudioStart/.test(appSrc));
-ok('doRemoteTTS meneruskan onAudioStart', /async function doRemoteTTS\(text, markDone, sess, reveal, ttsLang, onAudioStart\)/.test(appSrc));
+ok('doRemoteTTS meneruskan onAudioStart dan emosi', /async function doRemoteTTS\(text, markDone, sess, reveal, ttsLang, onAudioStart, emotion\)/.test(appSrc));
+ok('emosi ikut pada sintesis utuh dan per potongan', appSrc.includes('fetchTTSAudio(text, ttsLang, sig, emotion)') &&
+  appSrc.includes('fetchTTSAudio(segments[i], ttsLang, sig, emotion)'));
 ok('jalur satu-segmen meneruskan ke playTTSAudio', /playTTSAudio\(\s*blob,[\s\S]*?sess,\s*\n?\s*onAudioStart,?\s*\n?\s*\);/.test(appSrc));
 
 section('scheduler: mengalah ke motion runtime saat talking');

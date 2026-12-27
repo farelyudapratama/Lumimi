@@ -2888,7 +2888,7 @@
     return out.length ? out : [t];
   }
 
-  async function fetchTTSAudio(text, ttsLang, parentSignal) {
+  async function fetchTTSAudio(text, ttsLang, parentSignal, emotion) {
     // Timeout HANYA jaring penggantung (socket beku), BUKAN ukuran kegagalan:
     // generate remote yang lambat — Gemini terukur 10-16 dtk, paket
     // hematRequest ±800 char, antrean provider — bukan kegagalan, jadi tidak
@@ -2931,7 +2931,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(
-            hasLang ? { text, ttsLang, tts: ttsOverride } : { text, tts: ttsOverride },
+            { text, ttsLang: hasLang ? ttsLang : undefined, tts: ttsOverride, emotion },
           ),
           signal: ctrl.signal,
         });
@@ -3025,7 +3025,7 @@
     return out;
   }
 
-  async function doRemoteTTS(text, markDone, sess, reveal, ttsLang, onAudioStart) {
+  async function doRemoteTTS(text, markDone, sess, reveal, ttsLang, onAudioStart, emotion) {
     if (!ttsRemoteActive()) {
       reveal && reveal();
       browserTTS(text, markDone, sess.fallbackTimer, onAudioStart);
@@ -3081,7 +3081,7 @@
     // Teks pendek → jalur lama (satu request), tanpa overhead pipeline.
     if (segments.length <= 1) {
       try {
-        const blob = await fetchTTSAudio(text, ttsLang, sig);
+        const blob = await fetchTTSAudio(text, ttsLang, sig, emotion);
         if (!sess.isActive()) return; // digulingkan saat menunggu sintesis
         reveal && reveal();
         // Audio bisa lebih lambat dari estimasi — jendela mulut ikut durasi
@@ -3142,7 +3142,7 @@
       if (aborted || dead() || i >= segments.length || pending.has(i)) return;
       pending.set(
         i,
-        fetchTTSAudio(segments[i], ttsLang, sig).catch((e) => {
+        fetchTTSAudio(segments[i], ttsLang, sig, emotion).catch((e) => {
           pending.delete(i);
           throw e;
         }),
@@ -3465,7 +3465,7 @@
     window.__debugSpeak = (t, cls) =>
       speak(String(t || ""), null, { cls: cls || "vtuber" });
     if (ttsRemoteActive()) {
-      doRemoteTTS(text, markDone, sess, reveal, fixedLang, fireAudioStart);
+      doRemoteTTS(text, markDone, sess, reveal, fixedLang, fireAudioStart, opts?.emotion);
       return;
     }
     // Jalur suara browser: Web Speech membaca teks lokal → terjemahkan dulu
@@ -5066,7 +5066,7 @@
         voiceStatus(__t("cfg.voiceBusy"));
         return;
       }
-      const text = __t("cfg.voiceSample");
+      const text = __t(TTS_LOCAL[cfgEls.ttsProvider.value] ? "cfg.voiceSampleJa" : "cfg.voiceSample");
       const claim = policy?.request({ cls: "direct", text }).claim;
       const test = voiceTest = new AbortController();
       const { signal } = test;
@@ -5111,6 +5111,8 @@
     const TTS_PROVIDERS = [
       "auto",
       "supertonic",
+      "voicevox",
+      "aivisspeech",
       "browser",
       "gradio",
       "openai",
@@ -5121,12 +5123,14 @@
     // Provider yang butuh endpoint (gradio/openai/custom) vs cukup apiKey
     // (elevenlabs/gemini — endpoint bawaan). browser tak butuh apa pun.
     // openai: key OPSIONAL (resmi OpenAI / server auth → Bearer; lokal → kosong).
-    const TTS_NEEDS_ENDPOINT = { gradio: 1, openai: 1, custom: 1 };
+    const TTS_LOCAL = { voicevox: "http://127.0.0.1:50021", aivisspeech: "http://127.0.0.1:10101" };
+    const TTS_NEEDS_ENDPOINT = { gradio: 1, openai: 1, custom: 1, ...TTS_LOCAL };
     const TTS_NEEDS_KEY = { elevenlabs: 1, gemini: 1 };
     const TTS_OPT_KEY = { openai: 1, custom: 1 };
     // Provider yang benar-benar remote (butuh endpoint/key) — "auto" dan
     // "supertonic" lokal, jadi kolom remote tidak pernah relevan untuk mereka.
     const TTS_REMOTE_PROVIDERS = {
+      ...TTS_LOCAL,
       gradio: 1,
       openai: 1,
       elevenlabs: 1,
@@ -5191,7 +5195,7 @@
       const seq = ++ttsOptionsSeq;
       const keyDraft = readTTSForm().apiKey;
       const q = new URLSearchParams({ provider: p });
-      if (p === "openai" && cfgEls.ttsEndpoint)
+      if ((p === "openai" || TTS_LOCAL[p]) && cfgEls.ttsEndpoint)
         q.set("endpoint", cfgEls.ttsEndpoint.value.trim());
       let d = { voices: [], models: [], styles: [] };
       try {
@@ -5304,7 +5308,7 @@
       if (!cfgEls.ttsProvider) return;
       const p = TTS_PROVIDERS.indexOf(cfg.provider) >= 0 ? cfg.provider : "browser";
       cfgEls.ttsProvider.value = p;
-      cfgEls.ttsEndpoint.value = TTS_NEEDS_ENDPOINT[p] ? cfg.endpoint || "" : "";
+      cfgEls.ttsEndpoint.value = TTS_NEEDS_ENDPOINT[p] ? cfg.endpoint || TTS_LOCAL[p] || "" : "";
       if (cfgEls.ttsKey) {
         // apiKey dari server sudah dimask; placeholder menandakan "tersimpan, tidak berubah"
         cfgEls.ttsKey.value = "";
@@ -5345,6 +5349,7 @@
         && state._mediaStatus.tts.supertonic
         && state._mediaStatus.tts.supertonic.available);
       const showVoice = remote || (native && (p !== "auto" || supAvail));
+      cfgEls.ttsModel?.closest(".cfg-row")?.classList.toggle("hidden", !remote || !!TTS_LOCAL[p]);
       const voiceRow = cfgEls.ttsVoice
         ? cfgEls.ttsVoice.closest(".cfg-row")
         : null;
@@ -5368,7 +5373,7 @@
       $(".tts-system-row").classList.toggle("hidden", p !== "browser" && (p !== "auto" || supAvail));
       if (cfgEls.ttsEndpoint) {
         cfgEls.ttsEndpoint.placeholder =
-          p === "gradio"
+          TTS_LOCAL[p] ? TTS_LOCAL[p] : p === "gradio"
             ? "http://127.0.0.1:7860"
             : p === "openai"
               ? __t("cfg.baseEndpoint")
@@ -5441,6 +5446,18 @@
 
       const sup = (d.tts && d.tts.supertonic) || {};
       const dlTts = (d.downloads && d.downloads.supertonic) || null;
+      const laya = document.getElementById("media-laya-status");
+      if (laya && d.laya) {
+        const dl = d.downloads?.laya;
+        const running = dl?.status === "running";
+        const failed = dl?.status === "error";
+        laya.textContent = running
+          ? __t("media.dlRunning", { file: dl.file, pct: dl.total ? Math.round(dl.progress * 100 / dl.total) : 0 })
+          : failed ? __t("media.dlError", { msg: dl.error })
+          : __t(d.laya.available ? "media.layaReady" : "media.layaMissing");
+        setMediaBtn(document.getElementById("btn-media-dl-laya"), !running && (!d.laya.available || failed));
+        setMediaBtn(document.getElementById("btn-media-del-laya"), !running && (d.laya.available || failed));
+      }
       if (dlTts && dlTts.status === "running") {
         const pct = dlTts.total ? Math.round((dlTts.progress / dlTts.total) * 100) : 0;
         ttsStatus.textContent = __t("media.dlRunning", { file: dlTts.file, pct });
@@ -5527,6 +5544,11 @@
         if (!confirm(__t("media.delConfirm"))) return;
         post(path, payload, statusEl);
       };
+      const layaStatus = document.getElementById("media-laya-status");
+      document.getElementById("btn-media-dl-laya")?.addEventListener("click", () =>
+        post("/api/media/download", { target: "laya" }, layaStatus));
+      document.getElementById("btn-media-del-laya")?.addEventListener("click", () =>
+        confirmDel("/api/media/delete", { target: "laya" }, layaStatus));
       const ttsBtn = document.getElementById("btn-media-dl-tts");
       const sttBtn = document.getElementById("btn-media-dl-stt");
       const ttsDel = document.getElementById("btn-media-del-tts");
@@ -5593,7 +5615,7 @@
         cfgEls.ttsKey.placeholder = __t(hasSavedVoiceKey() ? "cfg.keySaved" : "cfg.apiKeyPh");
       });
       cfgEls.ttsEndpoint.addEventListener("change", () => {
-        if (cfgEls.ttsProvider.value === "openai") refreshTTSOptions();
+        if (cfgEls.ttsProvider.value === "openai" || TTS_LOCAL[cfgEls.ttsProvider.value]) refreshTTSOptions();
       });
       cfgEls.ttsKey.addEventListener("change", () => {
         if (cfgEls.ttsProvider.value !== "custom") refreshTTSOptions();

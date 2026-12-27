@@ -260,7 +260,7 @@ function makeHarness(opts: {
   intentFail?: boolean;
   intentHang?: boolean;
 } = {}) {
-  const speakLog: Array<{ text: string }> = [];
+  const speakLog: Array<{ text: string; emotion?: string }> = [];
   const chatLog: any[] = [];
   const calls: Captured[] = [];
   const chatDs: Array<(v: any) => void> = [];
@@ -269,7 +269,7 @@ function makeHarness(opts: {
     __live2dAgent: {
       isReady: () => true,
       speak: (text: string, onDone?: () => void, opts2?: any) => {
-        speakLog.push({ text });
+        speakLog.push({ text, emotion: opts2?.emotion });
         opts2?.onAudioStart?.();
         setTimeout(() => onDone?.(), 0);
         return "OK";
@@ -296,6 +296,7 @@ function makeHarness(opts: {
     const body = init?.body ? JSON.parse(init.body) : null;
     calls.push({ url: String(url), body });
     const ok = (v: any) => ({ ok: true, json: async () => v });
+    if (url.endsWith("/api/mode")) return ok({ active: "stage" });
     // URUTAN PENTING: /memory/extract sebelum /memory (substring).
     if (url.includes("/api/companion/memory/extract"))
       return ok({ entries: [], added: 0 });
@@ -357,6 +358,34 @@ const call = (h: ReturnType<typeof makeHarness>, part: string) =>
   h.calls.filter((c) => c.url.includes(part));
 
 describe("brain × memory/routing", () => {
+  test("sapaan berulang ditahan sebelum suara dan tag dibersihkan dari riwayat", async () => {
+    const h = makeHarness();
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", { configurable:true, value:{
+      getItem: (key:string) => /^lumimi\.conversation\.(vary|emotion)$/.test(key) ? "1" : null,
+    } });
+    (h.brain as any).capProfile = { ...PROFILE, emotions:["senang"] };
+    try {
+      for (let i = 1; i <= 2; i++) {
+        const turn = h.brain.reactEvent("idle");
+        await h.until(() => call(h,"/api/chat-stream").length === i);
+        h.resolveChat("[happy] Halo lagi!");
+        await turn;
+      }
+      expect(h.speakLog).toEqual([{text:"Halo lagi!",emotion:"senang"}]);
+      expect(call(h,"/api/chat-stream")[1].body.system).toContain("halo lagi");
+      const turn = h.brain.think("Hai");
+      await h.until(() => call(h,"/api/chat-stream").length === 3);
+      h.resolveChat("[happy] Asyik!");
+      await turn;
+      expect(h.brain.history.at(-1)?.content).toBe("Asyik!");
+      expect(call(h,"/api/animate-text")).toHaveLength(0);
+    } finally {
+      h.brain.clearSession();
+      if (saved) Object.defineProperty(globalThis,"localStorage",saved);
+      else delete g.localStorage;
+    }
+  });
   afterAll(() => {
     AgentBrain.HOUSEKEEPING_DELAY_MS = 1500;
   });
@@ -379,6 +408,37 @@ describe("brain × memory/routing", () => {
     expect(h.brain.history.some((m) => m.role === "assistant" && m.content === "Kabar baik juga!")).toBe(true);
     // Intent tidak diadu ke LLM untuk obrolan tanpa isyarat.
     expect(call(h, "/api/companion/intent").length).toBe(0);
+  });
+
+  test("System One mengurutkan memori dan menawarkan tugas tanpa mengeksekusi", async () => {
+    const h = makeHarness({memory:[{text:"Preferensi musik"},{text:"Preferensi teknologi"}]});
+    const previous = g.__TAURI__;
+    const offers:string[] = [];
+    const kinds:string[] = [];
+    g.window.__offerAssistant = (text:string) => offers.push(text);
+    g.window.__TAURI__ = g.__TAURI__ = {core:{invoke:async (_:string,{cmd}:any)=>{
+      kinds.push(cmd.kind);
+      return cmd.kind === "chat" ? {tone:"warm",intent:"offer"} : {pick:"1"};
+    }}};
+    try {
+      const text = "tolong cariin dokumentasi WebGPU dong";
+      const turn = h.brain.think(text);
+      await h.until(() => call(h,"/api/chat-stream").length === 1);
+      h.resolveChat("Siap!");
+      await turn;
+      expect(offers).toEqual([text]);
+      expect(kinds).toEqual(["chat","memory"]);
+      expect(call(h,"/api/assistant/ask")).toHaveLength(0);
+      expect(call(h,"/api/companion/intent")).toHaveLength(0);
+      const prompt = call(h,"/api/chat-stream")[0].body.system;
+      expect(prompt).toContain("empati dan dukungan");
+      expect(prompt.indexOf("Preferensi teknologi")).toBeLessThan(prompt.indexOf("Preferensi musik"));
+    } finally {
+      delete g.window.__TAURI__;
+      if (previous === undefined) delete g.__TAURI__;
+      else g.__TAURI__ = previous;
+      h.brain.clearSession();
+    }
   });
 
   test("permintaan tugas ter-route ke Agent dengan konteks, tanpa /api/chat", async () => {

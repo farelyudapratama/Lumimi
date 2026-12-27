@@ -25,6 +25,7 @@ pub mod llm;
 pub mod local_ai;
 pub mod llm_sched;
 pub mod media;
+pub mod decisions;
 pub mod mode;
 pub mod model;
 pub mod motion_ai;
@@ -295,7 +296,7 @@ async fn post_test(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Re
     // SystemOne lokal (Laya self-host) sah tanpa apiKey; cloud Jev tetap wajib.
     let base_url = conn.get("baseUrl").and_then(|x| x.as_str()).unwrap_or("").to_lowercase();
     let base_local = base_url.contains("localhost") || base_url.contains("127.0.0.1");
-    let need_key = provider != "mock" && !llm::local_endpoint(&conn)
+    let need_key = provider != "mock" && !llm::local_endpoint(&conn) && !llm::embedded_laya(&conn)
         && !(provider == "systemone" && base_local)
         && (key.is_empty() || key.starts_with("MASUKKAN"));
     if need_key {
@@ -374,7 +375,8 @@ async fn post_tts(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Res
     let stored = config::load(&config_path);
     let stored_tts = stored.get("tts").cloned().unwrap_or_default();
     let draft = v.get("tts").cloned().unwrap_or_default();
-    let cfg = media::tts_config_from_value(&stored_tts, &draft);
+    let mut cfg = media::tts_config_from_value(&stored_tts, &draft);
+    media::apply_emotion(&mut cfg, v["emotion"].as_str().unwrap_or_default());
     // "Bahasa suara" tetap → terjemahkan dulu (bubble/chat tetap teks asli).
     let tts_lang = v.get("ttsLang").and_then(|s| s.as_str()).unwrap_or("");
     let text = if speech_lang::tts_lang_is_fixed(tts_lang) {
@@ -1146,7 +1148,7 @@ async fn post_media_download(State(paths): State<AppPaths>, body: axum::body::By
     let target = v.get("target").and_then(|x| x.as_str()).unwrap_or("");
     let model = v.get("model").and_then(|x| x.as_str()).unwrap_or("base");
     if target.is_empty() {
-        return json_status(StatusCode::BAD_REQUEST, json!({ "error": "target kosong (supertonic|whisper)" }));
+        return json_status(StatusCode::BAD_REQUEST, json!({ "error": "target kosong (supertonic|whisper|laya)" }));
     }
     match media::start_media_download(paths, target, model) {
         Ok(()) => json_status(StatusCode::ACCEPTED, json!({ "ok": true })),
@@ -1162,7 +1164,7 @@ async fn post_media_delete(State(paths): State<AppPaths>, body: axum::body::Byte
     let target = v.get("target").and_then(|x| x.as_str()).unwrap_or("");
     let model = v.get("model").and_then(|x| x.as_str()).unwrap_or("");
     if target.is_empty() {
-        return json_status(StatusCode::BAD_REQUEST, json!({ "error": "target kosong (supertonic|whisper)" }));
+        return json_status(StatusCode::BAD_REQUEST, json!({ "error": "target kosong (supertonic|whisper|laya)" }));
     }
     match media::delete_media_model(&paths, target, model) {
         Ok(rep) => json_status(StatusCode::OK, rep),

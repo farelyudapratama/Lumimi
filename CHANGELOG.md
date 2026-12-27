@@ -9,6 +9,20 @@
 > belum pernah punya trace rilis (nol tag). Rilis pertama yang ditandai
 > karena itu mulai dari `0.1.0`.
 
+## [0.2.0] — 2026-12-27
+
+### Ditambahkan
+- **System One lintas fitur** — keputusan kontekstual untuk Chat, Pet, dan VTuber
+  dengan Laya multilingual lokal, Jev, atau aturan. Jev dapat dijadikan cadangan
+  dengan persetujuan. Analisis gambar Jev eksperimental memerlukan konfirmasi
+  setiap pengiriman.
+- **Afinitas karakter** — kehangatan sementara, pemulihan hubungan, batas
+  perubahan skor, dan pencapaian opsional. VTuber dapat mengenali penonton
+  Twitch dan YouTube dari riwayat lokal yang bisa dihapus.
+- **Percakapan dan suara** — variasi balasan, rewrite opsional, VOICEVOX dan
+  AivisSpeech, transkrip sementara lokal, serta interupsi suara ketika pengguna
+  mulai bicara. VTuber bisa memilih komentar dari jendela dua detik.
+
 ## [0.1.3] — 2026-12-16
 
 ### Added

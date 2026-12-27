@@ -109,6 +109,9 @@ impl Decision {
 /// `moderation` (eksplisit > wildcard) ATAU koneksi dengan role `moderation`
 /// ditandai eksplisit. Tanpa mesin, pemanggil tetap boleh jalan (blocklist saja).
 pub fn decision_available(config_path: &Path) -> bool {
+    if crate::decisions::managed(config_path) {
+        return crate::decisions::moderation_enabled(config_path);
+    }
     find_systemone_conn(config_path).is_some() || llm::has_explicit_role(config_path, ROLE_MODERATION)
 }
 
@@ -122,11 +125,29 @@ pub async fn decide(config_path: &Path, user: &str, text: &str, extra_rules: &st
 }
 
 async fn decide_inner(config_path: &Path, user: &str, text: &str, extra_rules: &str) -> Decision {
+    if crate::decisions::managed(config_path) {
+        let mut q=systemone_questions(extra_rules);
+        q.as_object_mut().unwrap().remove("alasan");
+        q["verdict"]["criteria"]=json!({"proses":"aman untuk dibalas","tahan":"melanggar kebijakan"});
+        return match crate::decisions::ask(config_path,&json!({"text":text}),&q,false).await {
+            Some(r)=>match map_systemone_answers(&r["answers"]) {
+                Ok((true,why))=>Decision::rejected(why),
+                Ok((false,_))=>Decision::allowed(),
+                Err(e)=>Decision::allowed_with_error(e),
+            },
+            None=>Decision::allowed_with_error("Keputusan tidak tersedia, hanya blocklist".into()),
+        };
+    }
     // Jalur native SystemOne (Jev cloud / Laya lokal) — didahulukan, pola sama
     // dengan behavior.rs. Jawaban terstruktur, tanpa ruang parse ambigu.
     if let Some(conn) = find_systemone_conn(config_path) {
         let state = json!({ "task": "moderasi-komentar-live", "user": user, "text": text });
-        let questions = systemone_questions(extra_rules);
+        let mut questions = systemone_questions(extra_rules);
+        if llm::embedded_laya(&conn) {
+            // Laya memberi probabilitas, bukan alasan bebas. Cukup satu klasifikasi.
+            questions.as_object_mut().unwrap().remove("alasan");
+            questions["verdict"]["criteria"] = json!({"proses":"aman untuk dibalas","tahan":"melanggar kebijakan"});
+        }
         return match llm::call_systemone(&conn, &state, &questions).await {
             Ok(resp) => match resp.get("answers") {
                 Some(a) => match map_systemone_answers(a) {

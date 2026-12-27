@@ -7,7 +7,7 @@ import type { StoredTurn } from "./companion-memory";
 export type Source = "chat" | "pet";
 type Snapshot = { epoch: number; generation: number; turns: StoredTurn[]; summary: string };
 type Message = {
-  type: "pick" | "error" | "ping" | "input" | "reply" | "cancel" | "interrupt" | "ack" | "petSpeaking" | "mic" | "resetVoice";
+  type: "pick" | "error" | "ping" | "input" | "reply" | "cancel" | "interrupt" | "ack" | "petSpeaking" | "mic" | "resetVoice" | "topic";
   id: string;
   text?: string;
 };
@@ -22,9 +22,9 @@ export function micActive() {
   return localMic || peerMicUntil > Date.now();
 }
 
-export function setMicActive(active: boolean) {
+export function setMicActive(active: boolean, monitoring = false) {
   localMic = active;
-  postPeer("mic", "", active ? "on" : "off");
+  postPeer("mic", "", active ? monitoring ? "monitor" : "on" : "off");
 }
 
 export async function connectPeer(receive: Peer) {
@@ -39,8 +39,8 @@ export async function connectPeer(receive: Peer) {
     if (msg.type === "petSpeaking") petSpeaking = msg.text === "on";
     if (msg.type === "mic") {
       const previous = peerMicUntil;
-      peerMicUntil = msg.text === "on" ? Date.now() + 5000 : 0;
-      if (previous > Date.now() || !peerMicUntil) return;
+      peerMicUntil = msg.text === "off" ? 0 : Date.now() + 5000;
+      if (msg.text === "monitor" || (previous > Date.now() && msg.text !== "speech") || !peerMicUntil) return;
     }
     receive(msg);
   };

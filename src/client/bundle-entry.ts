@@ -40,6 +40,8 @@ import * as Character from "./character/runtime";
 import { directorToIntents, behaviorToIntents } from "./character/adapters";
 import * as i18n from "./i18n/index";
 import { mountAffinity } from "./shell/affinity-settings";
+import { mountConversation } from "./agent/conversation";
+import { mountDecisions } from "./shell/decision-panel";
 import { transport } from "./transport/index";
 import "./agent/directive-parser";
 import "./agent/brain"; // installs window.__agent at module load
@@ -116,6 +118,8 @@ if (typeof window !== "undefined") {
   try { startStageHintFade(); } catch {}
   i18n.init();
   mountAffinity();
+  mountConversation();
+  mountDecisions();
   if (document.getElementById("mic-panel")) window.voiceInput = mountMicrophone();
   try { startLlmRouting(); } catch {}
   try { startChatFilter(); } catch {}

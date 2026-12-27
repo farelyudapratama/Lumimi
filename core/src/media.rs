@@ -15,6 +15,7 @@ use live2d_engine::wav;
 
 use crate::config;
 use crate::paths::AppPaths;
+pub(crate) mod laya;
 
 // Model TTS dimuat sekali (4 ONNX mahal) lalu di-cache. Synth = kerja blocking
 // (CPU/GPU via ONNX Runtime) → dijalankan di spawn_blocking; Mutex menjaga
@@ -260,6 +261,7 @@ pub fn media_status(paths: &AppPaths, config_path: &Path) -> serde_json::Value {
         .map(|d| d.to_string_lossy().into_owned())
         .collect();
     serde_json::json!({
+        "laya": {"available": laya::available(paths)},
         "tts": { "supertonic": {
             "available": tts_ready,
             "path": tts_dir.to_string_lossy(),
@@ -435,9 +437,10 @@ async fn download_one(
 }
 
 /// Mulai unduhan (background). Idempoten: bila target masih berjalan, tidak
-/// disubmit ulang. target = "supertonic" | "whisper" (model: tiny/base/...).
+/// disubmit ulang. target = "laya" | "supertonic" | "whisper" (model: tiny/base/...).
 pub fn start_media_download(paths: AppPaths, target: &str, model: &str) -> Result<(), String> {
     let (key, file, url, dest) = match target {
+        "laya" => ("laya".into(), "Laya multilingual".into(), String::new(), laya::dir(&paths)),
         "supertonic" => {
             let dir = supertonic_download_dir(&paths);
             (
@@ -475,6 +478,7 @@ pub fn start_media_download(paths: AppPaths, target: &str, model: &str) -> Resul
     }
     tokio::spawn(async move {
         let out = match key.as_str() {
+            "laya" => laya::install(&paths).await,
             "supertonic" => match http_client(600) {
                 Ok(client) => {
                     let mut err = None;
@@ -606,6 +610,7 @@ pub fn delete_media_model(paths: &AppPaths, target: &str, model: &str) -> Result
         let ada_berjalan = g.iter().any(|(k, st)| {
             st.status == "running"
                 && match target {
+                    "laya" => k == "laya",
                     "supertonic" => k == "supertonic",
                     "whisper" => k.starts_with("whisper:"),
                     _ => false,
@@ -616,6 +621,7 @@ pub fn delete_media_model(paths: &AppPaths, target: &str, model: &str) -> Result
         }
     }
     let rep = match target {
+        "laya" => return laya::remove(paths),
         "supertonic" => delete_supertonic_dirs(&supertonic_candidate_dirs(paths)),
         "whisper" => delete_whisper_bins(&whisper_model_dirs(paths), model),
         other => return Err(format!("target unduhan tidak dikenal: {other}")),
@@ -1069,6 +1075,15 @@ fn parse_gemini_audio(j: &serde_json::Value) -> Result<(Vec<u8>, u32), String> {
     Ok((b64_to_bytes(data)?, rate))
 }
 
+mod local_voice;
+
+pub fn apply_emotion(cfg: &mut TtsConfig, emotion: &str) {
+    if matches!(cfg.provider.as_str(), "voicevox" | "aivisspeech")
+        && matches!(emotion, "senang" | "sedih" | "kaget" | "malu") {
+        cfg.style = emotion.to_owned();
+    }
+}
+
 fn http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
@@ -1178,6 +1193,9 @@ pub async fn tts_audio_for(
     let provider = cfg.provider.trim().to_lowercase();
     let endpoint = cfg.endpoint.trim().to_string();
     let api_key = cfg.api_key.trim().to_string();
+    if let Some(base) = local_voice::base(&provider, &endpoint) {
+        return local_voice::synthesize(base, cfg, text).await;
+    }
 
     // "auto" (default baru): pakai native yang TERSEDIA — SuperTonic bila
     // modelnya ada; bila belum, error diteruskan supaya klien jatuh ke mesin
@@ -1620,6 +1638,10 @@ pub const ELEVENLABS_TTS_MODELS: &[(&str, &str)] = &[
 pub async fn tts_catalog(provider: &str, api_key: &str, endpoint: &str) -> serde_json::Value {
     use serde_json::json;
     let p = provider.trim().to_lowercase();
+    if let Some(base) = local_voice::base(&p, endpoint) {
+        let voices = local_voice::catalog(base).await.unwrap_or_default();
+        return json!({"voices":voices,"models":[],"styles":[]});
+    }
     if p.is_empty() || p == "auto" || p == "supertonic" || p == "native" {
         // Diisi pemanggil dari voice_styles (lihat get_tts_options); di sini
         // fallback statis bila model belum ada di disk.
