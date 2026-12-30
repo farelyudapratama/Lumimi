@@ -20,6 +20,8 @@
     border-radius: 12px; background: #1a1c30; border: 1px solid #4c5171;
     box-shadow: 0 3px 8px rgba(0, 0, 0, 0.42);
   }
+  #pet-worker:not([hidden]) { position:fixed; top:8px; right:6px; display:flex; flex-wrap:wrap; max-width:94%; border-radius:10px; background:#1a1c30; z-index:20; }
+  #pet-worker-stop { color:#ffb6ac; font-weight:bold; }
   #mic-panel {
     position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%);
     width: min(350px, calc(100% - 16px)); max-height: calc(100% - 74px);
@@ -37,6 +39,8 @@
   #b-talk.recording { color: #241C18; background: #F6A5A0; }
   #b-close:hover { color: #FBC4C0; background: #3A211F; }
   #bubble-reason:not(:empty) { display: block; font-size: 12px; margin-bottom: 4px; }
+  .reminder-actions { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+  .reminder-actions button { padding:5px; background:#393e64; border:1px solid #818bc8; color:white; border-radius:6px; cursor:pointer; }
   #bubble {
     position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%);
     width: max-content; max-width: min(320px, 84%); background: #1a1c30; color: #f6f5ff;
@@ -54,6 +58,10 @@
 </style>
 </head>
 <body>
+<div id="pet-worker" hidden>
+  <button class="btn" id="pet-worker-view" data-i18n="worker.view">Lihat tugas</button>
+  <button class="btn" id="pet-worker-stop" data-i18n="worker.stop">■ STOP</button>
+</div>
 <div id="stage"><canvas id="live2d-canvas"></canvas></div>
 <div id="status">pet</div>
 <div id="bubble" role="status"><small id="bubble-reason"></small><span id="bubble-text"></span></div>

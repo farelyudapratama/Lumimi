@@ -1,6 +1,6 @@
 # Lumimi untuk pemakaian sehari-hari
 
-**Status 13 Desember 2026.** Implementasi PR 01–12 ada di working tree.
+**Riwayat 0.1.3.** Implementasi tahapan 01–12 masuk rilis `v0.1.3`.
 Nomor PR di sini menyatakan tahapan kerja. Perilaku aktual dijelaskan di
 [MODES.md](MODES.md) dan [arsitektur aktif](ARCHITECTURE-TAURI-RUST.md).
 Daftar di bawah mencatat cakupan implementasi dan pengujian yang masih

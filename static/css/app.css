@@ -25,6 +25,36 @@
    .pn-group-header { ... }
    ═══════════════════════════════════════════════════════════════════ */
 
+#io-notice:not([hidden]) {
+  position: fixed;
+  inset: auto 14px 14px auto;
+  z-index: 9998;
+  padding: 12px;
+  max-width: min(390px, 80vw);
+  border: 1px solid #e2b96a;
+  border-radius: 12px;
+  color: #fff2ca;
+  background: #34271d;
+  font-size: 13px;
+}
+#io-notice button { margin-left: 8px; }
+#worker-emergency:not([hidden]) {
+  position: fixed;
+  z-index: 9999;
+  right: 14px;
+  bottom: 72px;
+  padding: 9px 15px;
+  border: 1px solid #ffb3b3;
+  border-radius: 10px;
+  background: #9d202f;
+  color: white;
+  font-weight: 750;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+#worker-emergency:focus-visible { outline: 3px solid white; }
+#worker-emergency:disabled { cursor: wait; }
+
 :root {
   /* ══ COZY COMPANION ══ Rebuilt from scratch 2026-10-07.
      Suasana: lampu malam hangat di kamar, bukan dashboard dev. Base
@@ -985,7 +1015,7 @@ body:not(.mode-chat) #btn-clear-chat { display: none; }
   border-top-right-radius: var(--r-xs);
 }
 
-#thinking {
+#thinking, #voice-pending {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -998,7 +1028,7 @@ body:not(.mode-chat) #btn-clear-chat { display: none; }
   border: 1px solid var(--accent-border);
   width: fit-content;
 }
-#thinking::after {
+#thinking::after, #voice-pending::after {
   content: "";
   display: inline-block;
   width: 3px;
@@ -1168,6 +1198,7 @@ body:has(#controls-panel:not(.hidden)) #agenda-undo { visibility: hidden; }
 .agenda-row { flex-wrap: wrap; }
 .agenda-row[hidden] { display: none; }
 .agenda-row span { flex-basis: 8rem; }
+body:has(#mode-switch [data-mode="vtuber"].active) #agenda-alert { display: none; }
 #agenda-alert { max-height: 42vh; overflow: auto; }
 .daily-section, .daily-editor {
   color: var(--text); background: var(--ink-1); font-size: 13px;
@@ -1187,6 +1218,10 @@ body:has(#controls-panel:not(.hidden)) #agenda-undo { visibility: hidden; }
 }
 :is(.daily-section,.daily-editor) button { margin: 5px 6px 8px 0; }
 .daily-editor { width: min(400px, 90vw); margin: auto; }
+.agenda-week:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px; }
+.daily-editor .agenda-week label:not([hidden]) { gap: 4px; margin: 3px; }
+.daily-editor .agenda-week input { width: auto; }
+.daily-editor select { max-width: 100%; }
 .daily-editor::backdrop { background: #0008; }
 .daily-editor input, .memory-list textarea { width:100%; }
 .daily-section [role=status], .routine-report { white-space: pre-line; }
@@ -1371,6 +1406,21 @@ body:has(#controls-panel:not(.hidden)) #btn-fullbody {
 }
 .cfg-fold > summary::marker, .cfg-fold > summary:hover { color: var(--lamp-soft); }
 .cfg-fold[open] { padding-bottom: 10px; }
+.setting-impact, .impact-list dd {
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.setting-impact {
+  margin: 6px 0 10px;
+  padding: 5px 10px;
+  border-inline-start: 2px solid var(--lamp-soft);
+}
+.setting-impact:empty { display: none; }
+.impact-list { margin: 0; }
+.impact-list dt { margin-top: 10px; font-size: 13px; font-weight: 600; }
+.impact-list dd { margin: 3px 0 12px; }
 #media-native-panel { margin: 0; }
 #media-native-panel summary { padding: 6px 0 10px; color: var(--text-dim); }
 #character-settings .note-box { background: var(--ink-2); margin: 8px 0; padding: 13px; }

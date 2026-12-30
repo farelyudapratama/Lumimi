@@ -1,0 +1,272 @@
+[
+  {
+    "scenario": "chat",
+    "start": "2026-12-29T23:54:49.4521951+07:00",
+    "durationSeconds": 60.08,
+    "samples": 21,
+    "complete": true,
+    "logicalOnly": true,
+    "exitedOrLost": 0,
+    "total": 49093073,
+    "systemDiskBytes": 205206016,
+    "processes": [
+      {
+        "pid": 13848,
+        "bytes": 83224,
+        "name": "Lumimi.exe"
+      },
+      {
+        "pid": 7720,
+        "bytes": 643275,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 11692,
+        "bytes": 0,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 3248,
+        "bytes": 47197176,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 12668,
+        "bytes": 407,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 364,
+        "bytes": 214560,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 4280,
+        "bytes": 954419,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 14476,
+        "bytes": 12,
+        "name": "msedgewebview2.exe"
+      }
+    ]
+  },
+  {
+    "scenario": "stream",
+    "start": "2026-12-29T23:58:57.5231968+07:00",
+    "durationSeconds": 60.05,
+    "samples": 21,
+    "complete": true,
+    "logicalOnly": true,
+    "exitedOrLost": 0,
+    "total": 31077689,
+    "systemDiskBytes": 235319296,
+    "processes": [
+      {
+        "pid": 10752,
+        "bytes": 15376,
+        "name": "Lumimi.exe"
+      },
+      {
+        "pid": 4724,
+        "bytes": 36,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 14756,
+        "bytes": 619591,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 1848,
+        "bytes": 922943,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 5216,
+        "bytes": 318380,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 10940,
+        "bytes": 19,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 15048,
+        "bytes": 29201344,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 11900,
+        "bytes": 0,
+        "name": "msedgewebview2.exe"
+      }
+    ]
+  },
+  {
+    "scenario": "assistant",
+    "start": "2026-12-30T00:00:12.2237141+07:00",
+    "durationSeconds": 60.05,
+    "samples": 21,
+    "complete": true,
+    "logicalOnly": true,
+    "exitedOrLost": 0,
+    "total": 36801650,
+    "systemDiskBytes": 438608384,
+    "processes": [
+      {
+        "pid": 10752,
+        "bytes": 16376,
+        "name": "Lumimi.exe"
+      },
+      {
+        "pid": 4724,
+        "bytes": 36,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 14756,
+        "bytes": 817788,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 1848,
+        "bytes": 909201,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 5216,
+        "bytes": 427336,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 10940,
+        "bytes": 0,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 15048,
+        "bytes": 34630913,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 11900,
+        "bytes": 0,
+        "name": "msedgewebview2.exe"
+      }
+    ]
+  },
+  {
+    "scenario": "idle",
+    "start": "2026-12-29T18:44:53.0879714+07:00",
+    "durationSeconds": 3584.41,
+    "samples": 356,
+    "complete": false,
+    "logicalOnly": true,
+    "exitedOrLost": 0,
+    "total": 1376029947,
+    "systemDiskBytes": null,
+    "processes": [
+      {
+        "pid": 4652,
+        "bytes": 907760,
+        "name": "Lumimi.exe"
+      },
+      {
+        "pid": 2164,
+        "bytes": 1282469128,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 10624,
+        "bytes": 120,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 8488,
+        "bytes": 31987932,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 11008,
+        "bytes": 131,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 14252,
+        "bytes": 11554576,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 6912,
+        "bytes": 49110188,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 2792,
+        "bytes": 112,
+        "name": "msedgewebview2.exe"
+      }
+    ]
+  },
+  {
+    "scenario": "idle",
+    "start": "2026-12-30T00:02:09.1018325+07:00",
+    "durationSeconds": 1208.52,
+    "samples": 120,
+    "complete": false,
+    "logicalOnly": true,
+    "exitedOrLost": 1,
+    "total": 531100968,
+    "systemDiskBytes": 9304998400,
+    "processes": [
+      {
+        "pid": 5284,
+        "bytes": 303968,
+        "name": "Lumimi.exe"
+      },
+      {
+        "pid": 12364,
+        "bytes": 16152,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 12088,
+        "bytes": 498771672,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 7728,
+        "bytes": 12,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 12564,
+        "bytes": 17809306,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 8604,
+        "bytes": 10240163,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 3772,
+        "bytes": 3946535,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 10656,
+        "bytes": 13160,
+        "name": "msedgewebview2.exe"
+      },
+      {
+        "pid": 11936,
+        "bytes": 0,
+        "name": "msedgewebview2.exe"
+      }
+    ]
+  }
+]

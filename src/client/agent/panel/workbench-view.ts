@@ -11,6 +11,7 @@
  */
 
 import { parseMarkdown, parseInlines } from "./md";
+import { filePicker } from "./file-picker";
 import type { MdToken, MdInline } from "./md";
 import {
   buildActivityItems, toolKindLabel, toolPrimaryText, groupSummary, splitPath,
@@ -19,6 +20,10 @@ import type {
   ActivityItem, GroupItem, ToolItem, TodoItem, ChangesItem, ToolBlock, PlanStep,
 } from "./workbench-model";
 import { t } from "../../i18n/index";
+import { integrationCenter } from "./integrations";
+import { schedule } from "./schedule";
+import { isEmbedded } from "../../transport";
+import { integrations as manageIntegration } from "../../transport/integrations";
 
 // ═══════════════════════════════════════════════════════════════════
 // Ikon — lucide 16px, stroke currentColor (satu sumber path)
@@ -175,9 +180,11 @@ export type StateView = {
 };
 
 export type ViewDeps = {
+  onRevoke: () => void;
+  voice: boolean;
+  onVoice: (enabled:boolean) => void;
   /** Kirim teks sebagai tugas baru. */
   onSend: (text: string) => void;
-  onStop: () => void;
   onReset: () => void;
   onCancel: () => void;
   onMemory: () => void;
@@ -220,6 +227,9 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
   const streamWrap = el("div", "wb-stream");
   const streamCol = el("div", "wb-col");
   streamWrap.appendChild(streamCol);
+  const partial = el("div","wb-col wb-partial");
+  partial.hidden = true;
+  streamWrap.appendChild(partial);
   const jump = el("button", "wb-jump");
   jump.type = "button";
   jump.append(icon("arrowdown"), el("span", "", t("wb.jump")));
@@ -234,11 +244,69 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
   root.appendChild(controls);
   root.appendChild(composerZone);
 
+  let currentDirectory="";
   const composer = buildComposer();
   composerZone.appendChild(composer.root);
+  function draft(text:string) {
+    const field = composer.input;
+    field.value = field.value.trim() ? field.value.trimEnd() + "\n" + text : text;
+    field.dispatchEvent(new Event("input"));
+    field.focus();
+    field.setSelectionRange(field.value.length,field.value.length);
+  }
+  if (isEmbedded()) {
+    const recovery=el("details","wb-interrupted");
+    recovery.hidden=true;
+    composerZone.prepend(recovery);
+    const label=el("summary");
+    recovery.append(label);
+    let count=0;
+    const update=()=>{
+      label.textContent=t("task.interrupted",{count});
+      recovery.hidden=count===0;
+    };
+    void manageIntegration<{id:number;task:string;session:string}[]>({op:"interrupted"}).then(rows=>{
+      if (!recovery.isConnected) return;
+      count=rows.length;
+      for(const item of rows){
+        const row=el("details");
+        const ref="run_"+item.id;
+        row.append(el("summary","",t("task.review",{ref})),el("pre","",item.task));
+        const resume=el("button","wb-chip",t("task.resume"));
+        const cancel=el("button","wb-chip",t("task.dismiss"));
+        resume.type=cancel.type="button";
+        resume.onclick=()=>{
+          if(!confirm(t("task.confirm",{ref})))return;
+          draft(t("task.draft",{ref,task:item.task}));
+          recovery.open=false;
+        };
+        cancel.onclick=async()=>{
+          if(!confirm(t("task.confirmCancel",{ref})))return;
+          cancel.disabled=true;
+          try{
+            await manageIntegration({op:"dismissInterrupted",id:item.id});
+            row.remove();
+            count--;
+            update();
+          }catch{alert(t("history.failed"));cancel.disabled=false;}
+        };
+        row.append(resume,cancel);
+        recovery.append(row);
+      }
+      update();
+    }).catch(()=>{
+      recovery.hidden=false;
+      label.textContent=t("history.failed");
+    });
+  }
+  const integrations = integrationCenter(root,draft,()=>deps.onTab("browser"));
+  const agenda = schedule(root,composer.input,draft);
+  composer.root.querySelector(".wb-composer-lead")?.append(agenda.chip);
 
   // ── Dock tabs & panes (isi #agent-tech dibangun di sini) ───────
   let dockBody: HTMLElement | null = null;
+  const browserPane = el("div","wb-browser-pane");
+  browserPane.hidden = true;
   let dockTabs: HTMLElement | null = null;
   if (browserMount) {
     const dock = browserMount;
@@ -246,7 +314,7 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     dockTabs = el("div", "wb-docktabs");
     dockBody = el("div", "wb-dockbody");
     dock.appendChild(dockTabs);
-    dock.appendChild(dockBody);
+    dock.append(dockBody,browserPane);
   }
 
   // Kapsul presence saat dock terlipat: dot keadaan + label — satu-satunya
@@ -593,6 +661,21 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
       void navigator.clipboard?.writeText(item.block.text).catch(() => {});
     });
     actions.appendChild(copy);
+    const discuss=el("button","wb-discuss",t("handoff.chat"));
+    discuss.type="button";
+    discuss.onclick=async()=>{
+      discuss.disabled=true;
+      try {
+        const brain=(window as any).__agent;
+        if (!brain?.discussResult) throw new Error(t("handoff.unavailable"));
+        await brain.discussResult(item.block.taskId || item.key,item.block.text);
+      } catch(error) {
+        alert(error instanceof Error ? error.message : t("handoff.unavailable"));
+        discuss.disabled=false;
+      }
+    };
+    if(item.block.taskId) actions.appendChild(el("small","",item.block.taskId));
+    actions.appendChild(discuss);
     row.appendChild(actions);
     return row;
   }
@@ -694,21 +777,23 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     const title = el("div", "wb-empty-title", t("wb.empty.title", { name: deps.agentName }));
     const sub = el("div", "wb-empty-sub", t("wb.empty.sub"));
     const list = el("div", "wb-empty-list");
-    const sugg: Array<[string, string]> = [
-      ["folder", "as.quick.explore"],
-      ["wrench", "as.quick.fix"],
-      ["diff", "as.quick.review"],
-      ["sparkles", "as.quick.summary"],
+    const sugg: Array<[string, string, string]> = [
+      ["globe", "wb.home.research", "wb.home.researchPrompt"],
+      ["listtodo", "wb.home.plan", "wb.home.planPrompt"],
+      ["folder", "wb.home.project", "wb.home.projectPrompt"],
+      ["sparkles", "wb.home.write", "wb.home.writePrompt"],
     ];
-    for (const [ic, key] of sugg) {
+    for (const [ic, label, key] of sugg) {
       const b = el("button", "wb-empty-row");
       b.type = "button";
       b.appendChild(icon(ic));
-      b.appendChild(el("span", "", t(key)));
+      const copy = el("span");
+      copy.append(el("strong","",t(label)),el("small","",t(key)));
+      b.appendChild(copy);
       b.addEventListener("click", () => {
         const input = composer.input;
         const example = t(key);
-        const replaceExample = sugg.some(([, k]) => input.value === t(k));
+        const replaceExample = sugg.some(([, , k]) => input.value === t(k));
         const prefix = !replaceExample && input.value.trim() ? input.value.trimEnd() + "\n" : "";
         input.value = prefix + example;
         input.dispatchEvent(new Event("input"));
@@ -717,7 +802,10 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
       });
       list.appendChild(b);
     }
-    wrap.append(title, sub, list);
+    const setup = el("button","wb-setup", t("wb.home.setup"));
+    setup.type="button";
+    setup.onclick=()=>integrations.open();
+    wrap.append(title, sub, list, setup);
     return wrap;
   }
 
@@ -745,7 +833,7 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     iconBtn("book", t("as.memoryBtn"), () => deps.onMemory()),
     iconBtn("rotate", t("as.resetTip"), () => deps.onReset()),
   );
-  const stopBtn = iconBtn("square", t("as.stop"), () => deps.onStop(), "danger");
+  const stopBtn = iconBtn("square", t("wb.composer.stop"), () => deps.onCancel(), "danger");
   const cancelBtn = iconBtn("x", t("as.cancel"), () => deps.onCancel(), "danger");
   stopBtn.hidden = true;
   cancelBtn.hidden = true;
@@ -774,7 +862,7 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
   }
 
   // ── Controls: kartu approval ───────────────────────────────────
-  type ApprUi = { apId: string; card: HTMLElement; sel: number; options: Array<{ label: string; sub: string; ok: boolean; always: boolean }> };
+  type ApprUi = { plan?: Record<string,string>; reviewing?: boolean; apId: string; card: HTMLElement; sel: number; options: Array<{ label: string; sub: string; ok: boolean; always: boolean }> };
   const apprCards = new Map<string, ApprUi>();
 
   function apprOptionRow(ui: ApprUi, idx: number): HTMLElement {
@@ -804,19 +892,19 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
 
   function confirmAppr(ui: ApprUi): void {
     const opt = ui.options[ui.sel];
-    if (!opt) return;
+    if (!opt || (opt.ok && ui.reviewing)) return;
+    if (opt.ok && ui.plan) {
+      ui.reviewing = true;
+      void manageIntegration({op:"confirmSource",id:ui.apId,plan:ui.plan}).then(()=>{
+        if (ui.card.isConnected) deps.onApprove(ui.apId,true,false);
+      }).catch(()=>{
+        ui.card.querySelector(".wb-appr-tool")?.append(el("div","wb-appr-tool-note",t("approval.stale")));
+      });
+      return;
+    }
     deps.onApprove(ui.apId, opt.ok, opt.always);
   }
 
-  // Folder induk path untuk label "selalu izinkan" — HARUS sama dengan
-  // allow_key di assistant.rs: "sub/a.txt" → "sub", "a.txt" → "." (akar).
-  function fileToolFolder(ap: ApprovalView): string {
-    if (ap.tool !== "write_file" && ap.tool !== "edit_file" && ap.tool !== "delete_file") return "";
-    const p = String(ap.args?.path ?? "").trim().replace(/\\/g, "/");
-    if (!p || p.endsWith("/")) return ".";
-    const i = p.lastIndexOf("/");
-    return i > 0 ? p.slice(0, i) : ".";
-  }
 
   // Pintasan hanya berlaku di kartu yang sedang difokuskan. Tab tetap bisa
   // keluar dari kartu dan Enter pada tombol navigasi tidak menyetujui izin.
@@ -840,39 +928,28 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     if (ap.captcha) {
       return [
         { label: t("wb.appr.captchaResume"), sub: "", ok: true, always: false },
-        { label: t("as.deny"), sub: "", ok: false, always: false },
+        { label: t("wb.appr.stop"), sub: "", ok: false, always: false },
       ];
     }
     if (ap.login) {
       return [
         { label: t("wb.appr.loginResume"), sub: "", ok: true, always: false },
-        { label: t("as.deny"), sub: "", ok: false, always: false },
+        { label: t("wb.appr.stop"), sub: "", ok: false, always: false },
       ];
     }
     if (ap.plan) {
       return [
         { label: t("wb.appr.approvePlan"), sub: "", ok: true, always: false },
-        { label: t("as.deny"), sub: "", ok: false, always: false },
+        { label: t("wb.appr.stop"), sub: "", ok: false, always: false },
       ];
     }
-    const kindLabel = toolKindLabel(ap.tool, false);
     const mutating = deps.toolLevel(ap.tool) === "mutating" || ap.tool === "run_command";
     const opts: ApprUi["options"] = [{ label: t("as.allow"), sub: t("wb.appr.once"), ok: true, always: false }];
-    // Selalu izinkan memakai label semantik tool — key as.approve.always
-    // menerima {what}; fallback wb.appr.alwaysPlain bila tak ada variabel.
-    if (mutating) {
-      // Sinkron dgn allow_key server (assistant.rs): write/edit/delete_file
-      // di-scope per folder induk path — tampilkan foldernya supaya user tahu
-      // cakupan izinnya, bukan mengira satu tool terbuka ke seluruh workdir.
-      const folder = fileToolFolder(ap);
-      let label = t("as.approve.always", { what: kindLabel });
-      if (folder && !label.includes("{what}")) {
-        const inFolder = t("wb.appr.alwaysIn", { what: kindLabel, folder });
-        if (!inFolder.includes("{what}") && !inFolder.includes("{folder}")) label = inFolder;
-      }
+    // Cakupan harus sama dengan pemeriksaan di core.
+    if (mutating && ["write_file","edit_file","delete_file","run_command"].includes(ap.tool)) {
       opts.push({
-        label: label.includes("{what}") ? t("wb.appr.alwaysPlain") : label,
-        sub: t("wb.appr.alwaysSub"), ok: true, always: true,
+        label: t("approval.session"),
+        sub: t(ap.tool==="run_command"?"approval.command":"approval.file"), ok:true, always:true
       });
     }
     opts.push({ label: t("as.deny"), sub: "", ok: false, always: false });
@@ -907,6 +984,18 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
       toolHeadEl.appendChild(s);
     }
     toolCard.appendChild(toolHeadEl);
+    if (["write_file","edit_file","delete_file","run_command","git_diff"].includes(ap.tool)){
+      toolCard.appendChild(el("div","wb-appr-tool-note",t("approval.root",{path:[currentDirectory,args.path].filter(Boolean).join(" · ") || t("wb.workdir.none")})));
+      if (ap.tool==="git_diff") toolCard.appendChild(el("pre", "", "git --no-pager --no-optional-locks -c core.fsmonitor=false -c core.hooksPath= diff --cached --name-status --no-ext-diff --no-textconv --no-renames --ignore-submodules=all --"));
+      if (ap.tool==="run_command") toolCard.appendChild(el("div","wb-appr-tool-note",t("approval.sandbox")));
+    }
+    if (ap.tool === "browser_screenshot") {
+      toolCard.appendChild(el("div", "wb-appr-tool-note", t("wb.captureApproval")));
+    } else if (ap.tool === "lumimi_setting") {
+      toolCard.appendChild(el("div", "wb-appr-tool-note", t("wb.settingApproval")));
+    } else if (["skill_read","mcp_list","mcp_call","desktop_action"].includes(ap.tool)) {
+      toolCard.appendChild(el("div", "wb-appr-tool-note", t("wb.externalApproval")));
+    }
     if (ap.plan && Array.isArray(args.todos) && args.todos.length) {
       for (const s of args.todos as PlanStep[]) {
         const row = el("div", "wb-todo-row");
@@ -919,7 +1008,11 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
       toolCard.appendChild(el("div", "wb-appr-tool-note", t("wb.appr.captchaHint")));
     } else if (ap.login) {
       toolCard.appendChild(el("div", "wb-appr-tool-note", t("wb.appr.loginHint")));
-    } else if (!ap.plan) {
+    } else if ((ap.tool === "edit_file" || ap.tool === "edit_lumimi") && typeof args.old === "string" && typeof args.new === "string") {
+      const before = args.old.split("\n").map((line: string) => "- " + line);
+      const after = args.new.split("\n").map((line: string) => "+ " + line);
+      toolCard.appendChild(el("pre", "", [...before, ...after].join("\n")));
+    } else if (!ap.plan && ap.tool !== "browser_screenshot") {
       const pre = el("pre");
       try { pre.textContent = JSON.stringify(args, null, 2); } catch { pre.textContent = String(args); }
       toolCard.appendChild(pre);
@@ -931,6 +1024,42 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
 
     const ui: ApprUi = { apId: ap.apId, card, sel: 0, options: approvalOptions(ap) };
     ui.options.forEach((_, idx) => optsWrap.appendChild(apprOptionRow(ui, idx)));
+    if (!isEmbedded() && ap.tool === "edit_lumimi") {
+      ui.reviewing = true;
+      toolCard.append(el("div","wb-appr-tool-note",t("approval.native")));
+      optsWrap.querySelectorAll("button").forEach((b,i)=>{b.disabled=ui.options[i].ok;});
+    }
+    if (isEmbedded() && ["write_file", "delete_file", "edit_file", "edit_lumimi", "browser_type"].includes(ap.tool) && !ap.login && !ap.captcha) {
+      ui.reviewing = true;
+      const note = el("div", "wb-appr-tool-note", t("wb.int.wait"));
+      toolCard.append(note);
+      const choices = Array.from(optsWrap.querySelectorAll("button"));
+      choices.forEach((b,i) => { b.disabled = ui.options[i].ok; });
+      void manageIntegration<{path?:string; before?:string|null; text?:string; plan?:Record<string,string>}>({op:"privatePreview",id:ap.apId}).then(data => {
+        if (!card.isConnected) return;
+        if (ap.tool === "browser_type") {
+          if (typeof data.text !== "string") throw new Error("preview");
+          note.textContent = t("approval.typing");
+          toolCard.append(el("pre", "", JSON.stringify(data.text)));
+        } else {
+          if (!data.path) throw new Error("preview");
+          note.textContent = data.path;
+          if (ap.tool === "edit_lumimi") {
+            if (!data.plan?.tests || !data.plan.backup || !data.plan.image) throw new Error("preview");
+            ui.plan = data.plan;
+            toolCard.append(el("div","wb-appr-tool-note",t("approval.testCopy")),
+              el("pre","",[data.plan.backup, data.plan.image, data.plan.tests].join("\n")));
+          }
+          if (ap.tool === "write_file" || ap.tool === "delete_file") {
+            const label = data.before == null ? "approval.creating" : "approval.before";
+            toolCard.append(el("div", "wb-appr-tool-note", t(label)));
+            if (data.before != null) toolCard.append(el("pre", "", data.before));
+          }
+        }
+        ui.reviewing = false;
+        choices.forEach(b => { b.disabled = false; });
+      }).catch(() => { note.textContent = t("approval.stale"); });
+    }
 
     const foot = el("div", "wb-appr-foot");
     const hint = el("span", "wb-appr-hint");
@@ -1004,6 +1133,13 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     wdTxt.textContent = t("wb.workdir.none");
     wdChip.append(wdIco, wdTxt);
     wdChip.addEventListener("click", () => {
+      if (isEmbedded()) {
+        wdChip.disabled = true;
+        void manageIntegration<{path:string|null}>({op:"pickFolder"}).then(({path})=>{
+          if (path && wdChip.isConnected) deps.onWorkdirCommit(path);
+        }).catch(()=>alert(t("wb.folderError"))).finally(()=>{wdChip.disabled=false;});
+        return;
+      }
       // Inline edit: chip diganti input sementara; Enter/blur commit.
       const inp = el("input") as HTMLInputElement;
       inp.type = "text";
@@ -1013,17 +1149,42 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
       wdChip.replaceWith(inp);
       inp.focus();
       const commit = () => {
+        if (!inp.isConnected) return;
         const v = inp.value.trim();
-        deps.onWorkdirCommit(v);
         inp.replaceWith(wdChip);
+        if (v) deps.onWorkdirCommit(v);
       };
       inp.addEventListener("keydown", (e) => {
         if (e.key === "Enter") { e.preventDefault(); commit(); }
-        if (e.key === "Escape") inp.replaceWith(wdChip);
+        if (e.key === "Escape") { inp.removeEventListener("blur",commit); inp.replaceWith(wdChip); }
       });
       inp.addEventListener("blur", commit);
     });
     lead.appendChild(wdChip);
+    if(isEmbedded()){
+      const find=el("button","wb-chip",t("wb.tool.find_files"));
+      find.type="button";
+      find.onclick=()=>filePicker(root,draft);
+      lead.append(find);
+    }
+    const setup = el("button", "wb-chip wb-int-open", t("wb.integrations"));
+    setup.type = "button";
+    setup.title = t("wb.integrationsHint");
+    setup.onclick = () => integrations.open();
+    const voice = el("button","wb-chip wb-voice");
+    voice.type = "button";
+    voice.title = t("wb.voice.hint");
+    const setVoice = (on:boolean) => {
+      voice.textContent = t(on?"wb.voice.on":"wb.voice.off");
+      voice.setAttribute("aria-pressed",String(on));
+    };
+    setVoice(deps.voice);
+    voice.onclick = () => {
+      const on = voice.getAttribute("aria-pressed")!=="true";
+      setVoice(on);
+      deps.onVoice(on);
+    };
+    lead.append(setup,voice);
 
     const tail = el("div", "wb-composer-tail");
     const send = el("button", "wb-send");
@@ -1044,6 +1205,7 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     const submit = () => {
       const v = input.value.trim();
       if (!v || composerBusy) return;
+      if (Array.from(v).length > 24000) { alert(t("wb.tooLong")); return; }
       input.value = "";
       grow();
       deps.onSend(v);
@@ -1053,7 +1215,11 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
       input.style.height = Math.min(input.scrollHeight, 200) + "px";
     };
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Escape" && !e.isComposing && send.dataset.kind === "stop") {
+        e.preventDefault();
+        deps.onCancel();
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         submit();
       }
@@ -1064,15 +1230,20 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
       else submit();
     });
 
+    let lastBusy = "";
     return {
       root, input, send,
       setWorkdir(v: string | null | undefined): void {
         wdTxt.textContent = v || t("wb.workdir.none");
         wdTxt.dataset.full = v || "";
+        currentDirectory=v||"";
         if (v) { wdTxt.style.direction = "rtl"; wdTxt.title = v; }
         else wdTxt.style.direction = "";
       },
       setBusy(busy: boolean, streaming: boolean, unavailable = false): void {
+        const key = `${busy}/${streaming}/${unavailable}`;
+        if (lastBusy === key) return;
+        lastBusy = key;
         if (unavailable) input.placeholder = t("worker.unavailable");
         else input.placeholder = t("wb.composer.ph", { name: deps.agentName });
         composerBusy = busy;
@@ -1142,7 +1313,10 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     return { head, body };
   }
 
+  let progressSignature = "";
   function setDock(o: {
+    budget?: {calls:number;limit:number};
+    permissions: string[];
     sv: StateView | null;
     plan: any[];
     queue: QueueEntryView[];
@@ -1152,9 +1326,30 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     filesTouched: number;
   }): void {
     if (!dockBody) return;
+    browserPane.hidden = activeTab !== "browser";
+    dockBody.hidden = !browserPane.hidden;
+    const signature = activeTab === "progress"
+      ? JSON.stringify([o.plan,o.queue,o.budget,o.permissions,o.filesTouched,o.sv?.state,o.sv?.what]) : "";
+    if (signature && signature === progressSignature) return;
+    progressSignature = signature;
+    if (activeTab === "browser") return;
     dockBody.replaceChildren();
     const sv = o.sv;
     if (activeTab === "progress") {
+      if (o.budget?.calls) {
+        const sec = dockSection(t("wb.calls"), `${o.budget.calls} / ${o.budget.limit}`);
+        dockBody.append(sec.head);
+      }
+      if (o.permissions.length) {
+        const sec = dockSection(t("wb.permissions"),String(o.permissions.length));
+        for (const key of o.permissions) sec.body.append(el("div","wb-permission",key));
+        if (isEmbedded()) {
+          const revoke = el("button","wb-setup",t("wb.revoke"));
+          revoke.onclick = deps.onRevoke;
+          sec.body.append(revoke);
+        }
+        dockBody.append(sec.head,sec.body);
+      }
       // Garis keadaan presence (di bawah stage, di atas tab).
       const done = (Array.isArray(o.plan) ? o.plan : []).filter((p) => p?.status === "done").length;
       const total = Array.isArray(o.plan) ? o.plan.length : 0;
@@ -1269,14 +1464,6 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
       }
       return;
     }
-    // browser: mount dikendalikan panel browser luar — pastikan tergantung.
-    if (activeTab === "browser") {
-      const pane = el("div", "wb-browser-pane");
-      if (browserMount && browserMount.querySelector("#as-browser-root")) {
-        pane.appendChild(browserMount.querySelector("#as-browser-root")!);
-      }
-      dockBody.appendChild(pane);
-    }
   }
 
   function setTabBadges(o: { review: number; queue: number }): void {
@@ -1292,13 +1479,14 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
     if (!m) {
       m = el("div");
       m.id = "as-browser-root";
-      browserMount.appendChild(m);
+      browserPane.appendChild(m);
     }
     return m;
   }
 
   // ── Scroll helpers ─────────────────────────────────────────────
   let pinned = true;
+  let previewQueued = false;
   streamWrap.addEventListener("scroll", () => {
     const near = streamWrap.scrollHeight - streamWrap.scrollTop - streamWrap.clientHeight < 80;
     pinned = near;
@@ -1319,10 +1507,22 @@ export function createWorkbenchView(root: HTMLElement, browserMount: HTMLElement
   function setStreamPinned(): void { pinned = true; }
 
   return {
+    preview(text:string) {
+      if (!text) { partial.textContent=""; partial.hidden=true; return; }
+      partial.hidden=false;
+      if (partial.firstChild instanceof Text) partial.firstChild.appendData(text);
+      else partial.textContent=text;
+      if (!previewQueued) {
+        previewQueued=true;
+        requestAnimationFrame(()=>{ previewQueued=false; if (partial.isConnected) stickBottom(); });
+      }
+    },
     renderItems, setHeader, setControls, focusWork, setEmpty, setDock, setTab, setTabBadges,
     composer, stickBottom, scrollToBottom, setStreamPinned,
     ensureBrowserMount, headerElapsed, headerDot,
     destroy(): void {
+      integrations.destroy();
+      agenda.destroy();
       capsule.remove();
       root.textContent = "";
       if (browserMount) browserMount.textContent = "";

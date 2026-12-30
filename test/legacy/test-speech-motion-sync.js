@@ -36,15 +36,15 @@ ok('speak QUEUED mengembalikan status', /if \(r\.status === "QUEUED"\) return "Q
 
 section('runSpeech(): jangkar sekali-guard, hanya saat claim aktif');
 ok('fireAudioStart sekali-guard', /let audioStarted = false;[\s\S]*?const fireAudioStart = \(\) => \{[\s\S]*?if \(audioStarted\) return;/.test(appSrc));
-ok('fireAudioStart hormati preempt (isActive)', /const fireAudioStart[\s\S]*?if \(!isActive\(\)\) return;/.test(appSrc));
+ok('fireAudioStart hormati preempt dan selesai', /const fireAudioStart[\s\S]*?if \(!isActive\(\) \|\| ttsDone\) return;/.test(appSrc));
 ok('tanpa model, bacaan langsung tetap memakai audio dan kelas lain tetap memicu audio-start', /if \(!state\.model && job\.cls !== "direct"\) \{\s*fireAudioStart\(\);/.test(appSrc));
 
 section('titik akurat: playing/onstart, BUKAN reveal/fetch/speak');
 ok('remote: onplaying memicu start', /audio\.onplaying = \(\) => \{[\s\S]*?fireStart\(\);/.test(appSrc));
-ok('remote: onplay cadangan memicu start', /audio\.onplay = \(\) => \{[\s\S]*?fireStart\(\);/.test(appSrc));
+ok('remote: play sebelum audio siap tidak memicu start', !/audio\.onplay\s*=/.test(appSrc));
 ok('browser: onstart memicu start', /u\.onstart = \(\) => \{[\s\S]*?onAudioStart/.test(appSrc));
 ok('browser: onboundary cadangan memicu start', /u\.onboundary = \(\) => \{[\s\S]*?onAudioStart/.test(appSrc));
-ok('doRemoteTTS meneruskan onAudioStart dan emosi', /async function doRemoteTTS\(text, markDone, sess, reveal, ttsLang, onAudioStart, emotion\)/.test(appSrc));
+ok('doRemoteTTS meneruskan onAudioStart dan emosi', /async function doRemoteTTS\(text, markDone, sess, ttsLang, onAudioStart, emotion\)/.test(appSrc));
 ok('emosi ikut pada sintesis utuh dan per potongan', appSrc.includes('fetchTTSAudio(text, ttsLang, sig, emotion)') &&
   appSrc.includes('fetchTTSAudio(segments[i], ttsLang, sig, emotion)'));
 ok('jalur satu-segmen meneruskan ke playTTSAudio', /playTTSAudio\(\s*blob,[\s\S]*?sess,\s*\n?\s*onAudioStart,?\s*\n?\s*\);/.test(appSrc));
@@ -54,7 +54,7 @@ const delivered = [];
 const sandbox = {
   window: {}, state: { model: null }, currentModelConfig: () => ({}),
   ttsRemoteActive: () => true, setTimeout: () => 1, clearTimeout: () => {},
-  doRemoteTTS: (text, _done, _sess, _reveal, _lang, _start, emotion) => delivered.push([text, emotion]),
+  doRemoteTTS: (text, _done, _sess, _lang, _start, emotion) => delivered.push([text, emotion]),
 };
 const stageSpeech = appSrc.slice(appSrc.indexOf('  function speak(text, onDone, opts)'), appSrc.indexOf('  // Executor policy:'));
 vm.runInNewContext(`${stageSpeech}
@@ -64,6 +64,41 @@ vm.runInNewContext(`${stageSpeech}
 `, sandbox);
 ok('bacaan langsung dan balasan Chat sampai ke sintesis', JSON.stringify(delivered) ===
   JSON.stringify([["bacaan langsung", null], ["balasan Chat", "senang"]]));
+
+section('pergantian gestur mengikuti kemajuan waktu audio');
+const audio = { paused: false, duration: 14, playbackRate: 1, currentTime: 0, src: 'simulasi' };
+const speaking = { model: {}, talking: true, aiLock: true, ttsAudio: audio };
+const played = [];
+let finish;
+const clipStart = appSrc.indexOf('function playSpeechClip(');
+const clipEnd = appSrc.indexOf('},', appSrc.indexOf('playEmotionClip(emotion);', clipStart));
+const playClip = vm.runInNewContext(`(${appSrc.slice(clipStart,clipEnd+1)})`, {
+  state: speaking, clipIsPlaying: () => false, performance: {now: () => audio.currentTime * 1000},
+  motionRegistry: {speechMotion: () => ({id: `pose-${played.length}`, duration: 4})},
+  motionRuntime: {
+    isPlaying: () => !!finish,
+    play: (id, opts) => {
+      played.push(id);
+      finish = () => { finish = null; opts.onDone(); };
+      return true;
+    },
+  },
+});
+playClip('normal', 'Halo', 14000);
+audio.currentTime = 5;
+speaking.continueSpeechGesture(audio);
+finish();
+for (let i=0; i<10; i++) speaking.continueSpeechGesture(audio);
+ok('audio berhenti maju: tidak menumpuk gestur', played.length === 1);
+audio.currentTime = 6;
+speaking.continueSpeechGesture(audio);
+ok('ada ruang setelah jeda: pilih gestur berikutnya', played.length === 2);
+audio.currentTime = 11;
+speaking.continueSpeechGesture(audio);
+finish();
+audio.currentTime = 13;
+speaking.continueSpeechGesture(audio);
+ok('sisa audio terlalu pendek: tidak mulai gestur baru', played.length === 2);
 
 section('scheduler: mengalah ke motion runtime saat talking');
 ok('yield ke motionRuntime.isPlaying (bukan cuma clip)', /motionRuntime[\s\S]*?\.isPlaying\(\)/.test(appSrc));

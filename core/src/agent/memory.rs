@@ -44,12 +44,18 @@ pub fn remember(root: &Path, key: &str, value: &str) -> String {
     if k.is_empty() || v.is_empty() {
         return "ERROR: key dan value wajib diisi".into();
     }
-    let mut entries: Vec<Value> = load_all(root).into_iter().filter(|e| e.get("key").and_then(|x| x.as_str()) != Some(k.as_str())).collect();
+    let mut entries = load_all(root);
+    if entries.iter().any(|e| e["key"] == k && e["value"] == v) {
+        return format!("Memory [{k}] sudah sama, tanpa penulisan");
+    }
+    entries.retain(|e| e["key"] != k);
     entries.push(json!({ "key": k, "value": v, "ts": now_ms() }));
     while entries.len() > MAX_ENTRIES {
         entries.remove(0);
     }
-    let _ = save_all(root, &entries);
+    if save_all(root, &entries).is_err() {
+        return "ERROR: memori gagal disimpan".into();
+    }
     let head = take_chars(&v, 80);
     let ell = if v.chars().count() > 80 { "…" } else { "" };
     format!("Tersimpan di memory: [{k}] {head}{ell}")
@@ -123,6 +129,7 @@ mod tests {
         assert_eq!(recall(&root, None), "(memory kosong)");
         let msg = remember(&root, "nama_user", "Farel");
         assert!(msg.contains("Farel"));
+        assert!(remember(&root, "nama_user", "Farel").contains("tanpa penulisan"));
         remember(&root, "proyek", "live2d-agent");
         assert!(recall(&root, Some("nama")).contains("Farel"));
         assert!(recall(&root, Some("zzz")).contains("tidak ada"));

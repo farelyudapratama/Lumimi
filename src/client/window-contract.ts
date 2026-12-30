@@ -56,9 +56,11 @@ declare global {
     LipSync?: typeof LipSync;
     __agentPanel?: { start(focusWorker?: boolean): Destroy };
     __restoreTaskDraft?: (text: string) => void;
+    __modeRuntime?: { readonly active:string; switchMode(mode:string):Promise<void> };
     __handleAgenda?: (text: string) => Promise<string | null>;
     __isAgenda?: (text: string) => boolean;
     __offerAssistant?: (text: string) => void;
+    __openAssistantDraft?: (text: string) => Promise<boolean>;
     __chatRecovery?: (message?: string, retry?: () => void, original?: string) => void;
     __shellProjek?: { start(): Destroy };
     __browserPanel?: { start(): Destroy };

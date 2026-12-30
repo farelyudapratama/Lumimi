@@ -1517,9 +1517,24 @@ async fn first_server_voice(client: &reqwest::Client, base: &str) -> Option<Stri
 // ── Cache audio TTS (in-memory) ──
 // Kunci = hash(config TTS + teks). Segmen per-kalimat yang di-prefetch
 // klien tidak memanggil API berbayar dua kali; TTL 30 menit, maks 200 entri.
-static TTS_CACHE: OnceLock<Mutex<HashMap<String, (Vec<u8>, String, Instant)>>> = OnceLock::new();
+type AudioCache = HashMap<String, (Vec<u8>, String, Instant)>;
+static TTS_CACHE: OnceLock<Mutex<AudioCache>> = OnceLock::new();
 const TTS_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const TTS_CACHE_MAX: usize = 200;
+const TTS_CACHE_BYTES: usize = 16 * 1024 * 1024;
+
+fn cache_audio(cache: &mut AudioCache, key: String, audio: &(Vec<u8>, String), limit: usize) {
+    if audio.0.len() > limit { return; }
+    cache.retain(|k, (_, _, at)| k != &key && at.elapsed() < TTS_CACHE_TTL);
+    let mut used: usize = cache.values().map(|(bytes, _, _)| bytes.len()).sum();
+    while cache.len() >= TTS_CACHE_MAX || used > limit - audio.0.len() {
+        let Some(oldest) = cache.iter().min_by_key(|(_, (_, _, at))| *at).map(|(k, _)| k.clone()) else { break };
+        if let Some((bytes, _, _)) = cache.remove(&oldest) {
+            used -= bytes.len();
+        }
+    }
+    cache.insert(key, (audio.0.clone(), audio.1.clone(), Instant::now()));
+}
 
 fn tts_cache_key(cfg: &TtsConfig, text: &str) -> String {
     // pitch/rate/nasal ikut dikunci — nilai DSP berubah = audio berubah.
@@ -1559,13 +1574,7 @@ pub async fn tts_audio_cached(
     let out = tts_audio_for(paths, cfg, text).await?;
     let cell = TTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(mut guard) = cell.lock() {
-        if guard.len() >= TTS_CACHE_MAX {
-            // Evict entri terlama (satu saja, murah).
-            if let Some(oldest) = guard.iter().min_by_key(|(_, (_, _, at))| *at).map(|(k, _)| k.clone()) {
-                guard.remove(&oldest);
-            }
-        }
-        guard.insert(key, (out.0.clone(), out.1.clone(), Instant::now()));
+        cache_audio(&mut guard, key, &out, TTS_CACHE_BYTES);
     }
     Ok(out)
 }
@@ -2139,6 +2148,17 @@ mod tests {
         assert!(cfg.endpoint.is_empty() && cfg.voice.is_empty());
         assert_eq!(cfg.api_key, "baru");
         assert!(tts_config_from_value(&stored, &json!({"voice":""})).voice.is_empty());
+    }
+
+    #[test]
+    fn cache_audio_dibatasi_byte() {
+        let mut cache = AudioCache::new();
+        let audio = (vec![0; 6], "audio/wav".into());
+        cache_audio(&mut cache, "a".into(), &audio, 10);
+        cache_audio(&mut cache, "b".into(), &audio, 10);
+        cache_audio(&mut cache, "besar".into(), &(vec![0; 11], String::new()), 10);
+        assert_eq!(cache.len(), 1);
+        assert!(cache.contains_key("b"));
     }
 
     #[test]

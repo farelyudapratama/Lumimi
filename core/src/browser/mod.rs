@@ -284,6 +284,8 @@ const SPAWN_ARGS: &[&str] = &[
     "--remote-debugging-address=127.0.0.1",
     "--no-first-run",
     "--no-default-browser-check",
+    "--disk-cache-size=33554432",
+    "--media-cache-size=16777216",
     "--disable-session-crashed-bubble",
     "--new-window",
     "about:blank",
@@ -520,7 +522,100 @@ impl BrowserManager {
         self.current_snapshot_id = None;
         self.captcha = None;
         self.login = None;
-        Ok(())
+        let loader = result["loaderId"].as_str();
+        for delay in [100,350,1000] {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            if let Ok(page) = self.observation().await {
+                if loader.map_or(page["url"] == normalized, |id|page["loader"]==id) && page["ready"]==true {
+                    return Ok(());
+                }
+            }
+        }
+        Err("Perlu diperiksa. Halaman tujuan belum dapat dikonfirmasi, jangan ulangi navigasi otomatis.".into())
+    }
+
+    // Dunia terisolasi mencegah getter buatan halaman menggantikan pemeriksaan.
+    async fn world(&self) -> Result<(i64,Value),String> {
+        let c=self.require_client()?;
+        let tree=c.send("Page.getFrameTree",json!({}),3000).await?;
+        let frame=&tree["frameTree"]["frame"];
+        let w=c.send("Page.createIsolatedWorld",json!({"frameId":frame["id"],"worldName":"lumimi.verify"}),3000).await?;
+        Ok((w["executionContextId"].as_i64().ok_or("Konteks verifikasi tidak tersedia")?,frame.clone()))
+    }
+
+    async fn observation(&mut self) -> Result<Value,String> {
+        self.verify_current_page().await?;
+        let (context,frame)=self.world().await?;
+        if !frame["url"].as_str().is_some_and(|s|s==self.url && web_origin(s).is_some()) {
+            return Err("Halaman berubah saat pemeriksaan".into());
+        }
+        let r=self.require_client()?.send("Runtime.evaluate",json!({
+            "contextId":context,"returnByValue":true,"expression":r#"(()=>{
+                const b=document.body;
+                if(!b)return null;
+                const labels=[...b.querySelectorAll('h1,h2,h3,dialog[open],[role=dialog],[role=alert]')]
+                    .filter(e=>e.getClientRects().length).slice(0,32).map(e=>e.innerText?.slice(0,128));
+                const state=[...b.querySelectorAll(':checked,[aria-expanded=true],[aria-selected=true],[aria-pressed=true],details[open]')]
+                    .slice(0,128).map(e=>[e.id,e.localName,e.getAttribute('aria-label')]);
+                return {ready:document.readyState!=='loading' && !!b.childElementCount,hidden:document.hidden,
+                    labels,state,content:b.innerText.slice(0,4096)};
+            })()"#
+        }),3000).await?;
+        let mut out=r["result"]["value"].clone();
+        if !out.is_object() {return Err("Halaman belum tersedia".into());}
+        out["url"]=frame["url"].clone();
+        out["loader"]=frame["loaderId"].clone();
+        Ok(out)
+    }
+
+    async fn check_change(&mut self, before:Value, expected:Option<&str>)->Result<(),String>{
+        self.current_snapshot_id=None;
+        for delay in [120,350,800] {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            if let Ok(after)=self.observation().await {
+                if verified_effect(&before,&after,expected) {return Ok(());}
+            }
+        }
+        Err("Perlu diperiksa. Aksi telah dikirim tanpa perubahan halaman yang terverifikasi. Jangan ulangi otomatis.".into())
+    }
+
+    // Chrome dapat membuang event mouse ketika tab tersembunyi. Tentukan
+    // satu metode di awal, jangan pernah menyusulkan klik kedua saat hasil
+    // metode pertama tidak diketahui.
+    async fn check_node(&self, backend:i64, point:Option<(f64,f64)>, typed:Option<&str>)->Result<NodeCheck,String>{
+        let (context,_)=self.world().await?;
+        let c=self.require_client()?;
+        let resolved=c.send("DOM.resolveNode",json!({"backendNodeId":backend,"executionContextId":context}),3000).await?;
+        let object=resolved["object"]["objectId"].as_str().ok_or("Target tidak tersedia")?;
+        let call=c.send("Runtime.callFunctionOn",json!({
+            "objectId":object,"returnByValue":true,
+            "arguments":[{"value":point},{"value":typed}],
+            "functionDeclaration":r#"function(point,typed){
+                if(!this.isConnected || this.matches(':disabled,[aria-disabled=true]'))return false;
+                if(point) {
+                    if(!this.contains(document.elementFromPoint(...point)) || this.closest('[inert],[aria-disabled=true]'))return false;
+                    if(!document.hidden)return true;
+                    if(!this.matches('button,summary,input[type=button],input[type=submit],input[type=checkbox],input[type=radio]'))return "hidden";
+                    HTMLElement.prototype.click.call(this);
+                    return "activated";
+                }
+                if(this!==document.activeElement || this.readOnly ||
+                    !this.matches('textarea,input:not([type]),input[type=text],input[type=search],input[type=url],input[type=email],[contenteditable=true]'))return false;
+                if(/password|one-time-code|passcode|otp|secret|token|cc-|sandi/i.test([this.autocomplete,this.name,this.id,this.placeholder].join(' ')))return false;
+                if(typed===null)return true;
+                const v=this.value??this.innerText;
+                const end=this.selectionEnd??v.length;
+                return v.slice(end-typed.length,end)===typed;
+            }"#
+        }),3000).await;
+        let _=c.send("Runtime.releaseObject",json!({"objectId":object}),1000).await;
+        let reply=call?;
+        let result=&reply["result"]["value"];
+        if result=="activated" && point.is_some() {Ok(NodeCheck::Activated)}
+        else if result=="hidden" {Err("Tab tersembunyi. Tampilkan tab sebelum mengklik target ini.".into())}
+        else if result==true {Ok(NodeCheck::Ready)}
+        else if typed.is_some() {Err("Perlu diperiksa. Isi kolom tidak cocok, Enter dibatalkan. Jangan ketik ulang otomatis.".into())}
+        else {Err("Target tertutup, sensitif, atau kehilangan fokus. Periksa halaman lagi.".into())}
     }
 
     async fn verify_current_page(&mut self) -> Result<(), String> {
@@ -529,11 +624,11 @@ impl BrowserManager {
         if live.is_empty() || live == "about:blank" {
             return Ok(());
         }
-        // Host sama = origin sudah diotorisasi saat navigasi. Lewati resolve
+        // Origin sama sudah diotorisasi saat navigasi. Lewati resolve
         // DNS ulang di setiap inspect/click/type — dulu tiap verifikasi
         // me-resolve ulang, dan DNS yang sempat gagal dilaporkan salah
         // sebagai "origin tidak diizinkan" (false alarm "browser tidak aman").
-        if host_dari(&live) == host_dari(&self.url) {
+        if web_origin(&live).is_some_and(|o| Some(o) == web_origin(&self.url)) {
             if live != self.url {
                 self.url = live;
                 self.current_snapshot_id = None;
@@ -636,10 +731,8 @@ fn gate_privat(d: &UrlDecision, grants: &OriginGrants) -> Result<(), String> {
     Ok(())
 }
 
-/// Host dari URL mentah tanpa validasi penuh — pembanding cepat utk
-/// verifikasi halaman aktif. URL tak ter-parse → string kosong.
-fn host_dari(raw: &str) -> String {
-    url::Url::parse(raw).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default()
+fn web_origin(raw: &str) -> Option<url::Origin> {
+    url::Url::parse(raw).ok().filter(|u| matches!(u.scheme(), "http" | "https")).map(|u| u.origin())
 }
 
 /// Terjemahkan errorText CDP jadi penyebab yang jujur & singkat. Kode mentah
@@ -804,6 +897,20 @@ pub async fn tabs(action: &str, index: Option<usize>) -> Result<Value, String> {
     }
 }
 
+// Batas arsip bukti, tanpa menghapus berkas pengguna. Pratinjau tetap di RAM.
+fn save_capture(dir: &Path, path: &Path, bytes: &[u8], limit: u64) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut used = bytes.len() as u64;
+    for entry in std::fs::read_dir(dir)? {
+        used = used.saturating_add(entry?.metadata()?.len());
+    }
+    if used > limit {
+        return Err(std::io::Error::other("Batas screenshot tercapai. Pindahkan bukti lama dari data/browser/screenshots."));
+    }
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    file.write_all(bytes)
+}
+
 /// browser_screenshot — tangkap halaman aktif ke file (bukti visual + bahan
 /// verifikasi). Return {ok, path, width, height, bytes}.
 pub async fn screenshot_tool(root: &Path) -> Result<Value, String> {
@@ -812,7 +919,9 @@ pub async fn screenshot_tool(root: &Path) -> Result<Value, String> {
     let dir = root.join("data").join("browser").join("screenshots");
     std::fs::create_dir_all(&dir).map_err(|e| format!("gagal membuat folder screenshot: {e}"))?;
     let path = dir.join(format!("s_{ts}.{ext}"));
-    std::fs::write(&path, &bytes).map_err(|e| format!("gagal menyimpan screenshot: {e}"))?;
+    static CAPTURE: Mutex<()> = Mutex::const_new(());
+    let _guard = CAPTURE.lock().await;
+    save_capture(&dir, &path, &bytes, 64 * 1024 * 1024).map_err(|e| format!("gagal menyimpan screenshot: {e}"))?;
     Ok(json!({
         "ok": true,
         "path": path.display().to_string(),
@@ -930,16 +1039,32 @@ pub async fn history(action: &str) -> Result<(), String> {
             let target_idx = if action == "back" { idx - 1 } else { idx + 1 };
             let entry = if target_idx >= 0 { entries.get(target_idx as usize) } else { None };
             let eid = entry.and_then(|e| e.get("id")).and_then(|v| v.as_i64()).ok_or_else(|| format!("tidak ada riwayat {action}"))?;
+            let raw=entry.and_then(|e|e["url"].as_str()).ok_or("Alamat riwayat tidak tersedia")?;
+            m.authorize(raw).await?;
             m.require_client()?.send("Page.navigateToHistoryEntry", json!({ "entryId": eid }), 10_000).await?;
             m.current_snapshot_id = None;
             m.captcha = None;
-            Ok(())
+            for delay in [100,350,1000] {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                if let Ok(page)=m.observation().await {
+                    let history=m.require_client()?.send("Page.getNavigationHistory", json!({}),3000).await?;
+                    if history["currentIndex"]==target_idx && page["ready"]==true && page["url"]==raw{return Ok(());}
+                }
+            }
+            Err("Perlu diperiksa. Riwayat halaman tidak dapat dikonfirmasi".into())
         }
         "reload" => {
+            let before=m.observation().await?;
             m.require_client()?.send("Page.reload", json!({ "ignoreCache": false }), 10_000).await?;
             m.current_snapshot_id = None;
             m.captcha = None;
-            Ok(())
+            for delay in [100,350,1000] {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                if let Ok(page)=m.observation().await{
+                    if page["loader"]!=before["loader"] && page["ready"]==true{return Ok(());}
+                }
+            }
+            Err("Perlu diperiksa. Muat ulang tidak dapat dikonfirmasi".into())
         }
         _ => Err("action harus back, forward, atau reload".into()),
     }
@@ -953,6 +1078,7 @@ pub async fn inspect(cursor: usize, max_chars: usize, snapshot_id: Option<&str>)
     }
     m.require_client()?;
     m.verify_current_page().await?;
+    m.read_title().await;
     let (url, title) = (m.url.clone(), m.title.clone());
     let result = m.require_client()?.send("Accessibility.getFullAXTree", json!({ "depth": -1 }), 15_000).await?;
     let nodes = result.get("nodes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
@@ -997,12 +1123,29 @@ fn resolve_node(m: &mut BrowserManager, snapshot_id: &str, ref_id: &str) -> Resu
     m.snapshots.resolve(ref_id, Some(snapshot_id), Some(&url)).map_err(|e: RefErr| e.message().to_string())
 }
 
-pub async fn click(snapshot_id: &str, ref_id: &str) -> Result<(), String> {
+#[derive(Debug,PartialEq)]
+enum NodeCheck { Ready, Activated }
+
+fn verified_effect(before:&Value,after:&Value,expected:Option<&str>)->bool{
+    if !observed_change(before,after){return false;}
+    let Some(text)=expected else{return true;};
+    let appears=|page:&Value|page["content"].as_str().is_some_and(|v|v.contains(text))
+      || page["labels"].as_array().into_iter().flatten().any(|v|v.as_str().is_some_and(|label|label.contains(text)));
+    !text.trim().is_empty() && !appears(before) && appears(after)
+}
+
+fn observed_change(before:&Value,after:&Value)->bool {
+    after["ready"]==true && ["url","loader","labels","state","content"].iter().any(|&key|before[key]!=after[key])
+}
+
+pub async fn click(snapshot_id: &str, ref_id: &str,expected:Option<&str>) -> Result<(), String> {
+    if expected.is_some_and(|text|text.trim().is_empty()||text.len()>256){return Err("Teks verifikasi tidak valid".into());}
     let mut m = mgr().lock().await;
     m.require_client()?;
     m.verify_current_page().await?;
     let node = resolve_node(&mut m, snapshot_id, ref_id)?;
     let backend = node.backend_dom_node_id.ok_or("elemen tidak punya target DOM")?;
+    m.require_client()?.send("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId":backend}), 10_000).await?;
     let model = m.require_client()?.send("DOM.getBoxModel", json!({ "backendNodeId": backend }), 10_000).await?;
     let quad = model.get("model").and_then(|mm| mm.get("border").or_else(|| mm.get("content"))).and_then(|v| v.as_array()).cloned().unwrap_or_default();
     if quad.len() < 8 {
@@ -1011,7 +1154,15 @@ pub async fn click(snapshot_id: &str, ref_id: &str) -> Result<(), String> {
     let g = |i: usize| quad[i].as_f64().unwrap_or(0.0);
     let x = (g(0) + g(2) + g(4) + g(6)) / 4.0;
     let y = (g(1) + g(3) + g(5) + g(7)) / 4.0;
-    m.dispatch_point(x, y).await
+    let before=m.observation().await?;
+    if expected.is_some_and(|s|before["content"].as_str().is_some_and(|v|v.contains(s))){
+        return Err("Teks tujuan sudah ada sebelum klik. Periksa halaman dahulu.".into());
+    }
+    match m.check_node(backend,Some((x,y)),None).await? {
+        NodeCheck::Ready => m.dispatch_point(x, y).await?,
+        NodeCheck::Activated => {}
+    }
+    m.check_change(before,expected).await
 }
 
 pub async fn click_point(nx: f64, ny: f64) -> Result<(), String> {
@@ -1028,7 +1179,10 @@ pub async fn click_point(nx: f64, ny: f64) -> Result<(), String> {
     if w <= 0.0 || h <= 0.0 {
         return Err("ukuran viewport browser tidak tersedia".into());
     }
-    m.dispatch_point(nx * w, ny * h).await
+    let before=m.observation().await?;
+    if before["hidden"]==true {return Err("Tampilkan tab browser sebelum mengklik koordinat.".into());}
+    m.dispatch_point(nx * w, ny * h).await?;
+    m.check_change(before,None).await
 }
 
 pub async fn type_text(snapshot_id: &str, ref_id: &str, value: &str, press_enter: bool) -> Result<(), String> {
@@ -1042,10 +1196,17 @@ pub async fn type_text(snapshot_id: &str, ref_id: &str, value: &str, press_enter
     let backend = node.backend_dom_node_id.ok_or("elemen tidak punya target DOM")?;
     let c = m.require_client()?;
     c.send("DOM.focus", json!({ "backendNodeId": backend }), 10_000).await?;
+    m.check_node(backend,None,None).await?;
     c.send("Input.insertText", json!({ "text": value }), 10_000).await?;
+    m.current_snapshot_id=None;
+    m.check_node(backend,None,Some(value)).await?;
     if press_enter {
+        let before=m.observation().await?;
+        m.check_node(backend,None,Some(value)).await?;
+        let c=m.require_client()?;
         c.send("Input.dispatchKeyEvent", json!({ "type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13 }), 10_000).await?;
         c.send("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13 }), 10_000).await?;
+        return m.check_change(before,None).await;
     }
     Ok(())
 }
@@ -1185,7 +1346,7 @@ pub async fn agent_exec(root: &Path, name: &str, args: &Value) -> String {
         "browser_click" => match (sreq("snapshotId"), sreq("ref")) {
             (Ok(s), Ok(r)) => {
                 let note = captcha_note().await;
-                click(&s, &r).await.map(|_| {
+                click(&s, &r,args["expectedText"].as_str()).await.map(|_| {
                     let mut v = json!({ "ok": true, "snapshotId": s, "ref": r });
                     if let Some(k) = note.get("captcha") { v["captcha"] = k.clone(); v["captchaHint"] = note["captchaHint"].clone(); }
                     v.to_string()
@@ -1251,6 +1412,29 @@ pub fn public_args(name: &str, args: &Value) -> Value {
 mod tests {
     use super::*;
     use crate::browser::policy::normalize_browser_url;
+
+    #[test]
+    fn verifikasi_tidak_menerima_layar_tetap_atau_belum_siap() {
+        let first=json!({"ready":true,"content":"sebelum"});
+        assert!(!observed_change(&first,&first));
+        let unrelated=json!({"ready":true,"content":"jam berubah 20:01"});
+        assert!(!verified_effect(&first,&unrelated,Some("dikirim")));
+        assert!(verified_effect(&first,&json!({"ready":true,"content":"pesan dikirim"}),Some("dikirim")));
+        assert!(!verified_effect(&first,&json!({"ready":true,"content":"sebelum dan sesudah"}),Some("sebelum")));
+        assert!(!observed_change(&first,&json!({"ready":false,"content":"sesudah"})));
+        assert!(observed_change(&first,&json!({"ready":true,"content":"sesudah"})));
+    }
+
+    #[test]
+    fn batas_arsip_tidak_menghapus_bukti() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let first = dir.join("s_1.png");
+        save_capture(dir, &first, b"abc", 3).unwrap();
+        assert!(save_capture(dir, &dir.join("s_2.png"), b"x", 3).is_err());
+        assert!(save_capture(dir, &first, b"x", 10).is_err());
+        assert_eq!(std::fs::read(&first).unwrap(), b"abc");
+    }
 
     #[test]
     fn pilih_target_page() {
@@ -1365,11 +1549,12 @@ mod tests {
     }
 
     #[test]
-    fn host_dari_url_mentah() {
-        assert_eq!(host_dari("https://news.google.com/home?hl=id"), "news.google.com");
-        assert_eq!(host_dari("http://192.168.1.5:8080/x"), "192.168.1.5");
-        assert_eq!(host_dari("chrome-error://chromewebdata"), "chromewebdata");
-        assert_eq!(host_dari("bukan url"), "");
+    fn origin_harus_sama_termasuk_port_dan_protokol() {
+        assert_eq!(web_origin("https://news.google.com/home?hl=id"), web_origin("https://news.google.com/"));
+        assert_ne!(web_origin("http://192.168.1.5:8080/x"), web_origin("http://192.168.1.5/"));
+        assert_ne!(web_origin("http://localhost/"), web_origin("https://localhost/"));
+        assert!(web_origin("chrome-error://chromewebdata").is_none());
+        assert!(web_origin("bukan url").is_none());
     }
 
     #[test]

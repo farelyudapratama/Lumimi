@@ -4,17 +4,14 @@
  *
  * Semua bagian murni (parser & keputusan fallback) dipisah supaya bisa
  * di-unit-test tanpa DOM/jaringan. Protokol koneksi dua-kasus:
- *   - Kasus A: SSE gagal SEBELUM event pertama → loop server kemungkinan
- *     belum jalan. Cek status fresh: busy=false → kirim ulang sekali via
- *     POST /ask; busy=true → request sudah sampai → follow (bus).
+ *   - Kasus A: hanya 404/405 memastikan endpoint SSE tidak tersedia.
+ *     Koneksi putus saat server sudah selesai juga bisa memberi busy=false.
  *   - Kasus B: SSE putus setelah ≥1 event → loop server pasti masih jalan →
  *     JANGAN pernah kirim ulang, langsung follow.
- * Defense-in-depth server (task identity Worker §9): POST /ask saat slot
- * dipegang task lain → task BARU DI-PARK (antrean FIFO-20, penuh ditolak
- * eksplisit) — dobel-eksekusi mustahil dan antrean balas `done{parked}`.
  */
 
 export type AsSseEvent =
+  | { type: "preview"; text: string }
   | { type: "delta"; text: string }
   | { type: "tool_call"; name: string; args: any }
   | { type: "tool_result"; name: string; text: string }
@@ -69,9 +66,10 @@ export function drainSse(buffer: string): { events: AsSseEvent[]; rest: string }
 export function decideFallback(o: {
   receivedAnyEvent: boolean;
   busyNow: boolean;
+  httpStatus?: number;
 }): "resend" | "follow" {
   if (o.receivedAnyEvent) return "follow"; // Kasus B
-  return o.busyNow ? "follow" : "resend"; // Kasus A
+  return !o.busyNow && (o.httpStatus === 404 || o.httpStatus === 405) ? "resend" : "follow";
 }
 
 /**

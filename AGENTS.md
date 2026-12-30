@@ -8,9 +8,11 @@
 > perbaiki dokumennya.**
 
 > **Branding (rename dieksekusi 2026-09-24).** Produk bernama **Lumimi**. Identitas
-> build sudah ikut: `productName` Tauri = `Lumimi`, binary `Lumimi.exe`, crate shell
+> build sudah ikut: `productName` Tauri = `Lumimi`, binary `Lumimi.exe` di Windows
+> dan `Lumimi` di Linux, crate shell
 > `lumimi` (dibangun `-p lumimi`), `identifier` `com.lumimi.app`, `name` di
-> `package.json` = `lumimi`, folder rilis `dist/Lumimi/` plus `dist/Lumimi-Setup.exe`.
+> `package.json` = `lumimi`. Lihat [build dan distribusi](docs/BUILD-AND-DISTRIBUTION.md)
+> untuk output per OS.
 > Yang sengaja TETAP: crate internal `live2d-core` dan `live2d-engine` (nama teknis,
 > bukan brand), dan kelas speech `companion`/`companion_proactive` (istilah perilaku
 > di `speech-policy.ts`, bukan nama produk).
@@ -22,8 +24,8 @@ Aplikasi Live2D yang dikendalikan oleh AI: karakter Cubism 4/5 **apa pun** di
 bergerak (directive → MotionRuntime), bersuara (TTS), proaktif saat idle, membaca
 mood dari webcam, dan punya mode dasar `stage` plus 3 mode (VTuber, Assistant,
 Pet). Backend **Rust** (`core/`, axum HTTP loopback) di-host **in-process di dalam
-shell Tauri** (`agent-shell/`): produk = **satu exe satu proses** (`Lumimi.exe`;
-dobel-klik menyalakan server dan jendela sekaligus). Inti logika **TypeScript**
+shell Tauri** (`agent-shell/`): jendela dan server berjalan dalam **satu
+executable, satu proses** di Windows dan Linux preview. Inti logika **TypeScript**
 (`src/`) dibundel menjadi lima entry frontend (lihat peta kode). Driver
 panggung utama dan sebagian UI ada di `static/js/app.js` (dijaga guard).
 **Bun = alat build/dev saja** (bundle, test, tsc), bukan runtime. Renderer satu
@@ -43,8 +45,9 @@ dan permission gate di `core/src/agent/`). Jangan tertukar: itu kode produk, buk
 | 4 | [`docs/MODES.md`](docs/MODES.md) | menyentuh mode, runtime, atau teardown |
 | 5 | [`docs/ARSITEKTUR-TARGET.md`](docs/ARSITEKTUR-TARGET.md) | menyentuh kontrak perilaku (concurrency, speech ownership, proactive gate, lifecycle request) — HANYA §§1–18 + §§32–34 + §36; sisanya arsip |
 | 6 | [`docs/ARCHITECTURE-TAURI-RUST.md`](docs/ARCHITECTURE-TAURI-RUST.md) | menyentuh **apa pun** terkait backend Rust / shell Tauri / transport (IPC per-domain untuk domain yang sudah migrasi; HTTP loopback = adapter eksternal + jembatan transisi) |
-| 6 | `docs/STATUS-CUBISM5-EFEK.md` (LOKAL, di-gitignore — handoff sesi pribadi, bukan acuan contributor) | **awal sesi lokal**: baca entri teratas bila file ada · **akhir sesi**: tambah entri baru (tetap lokal, jangan di-push) |
 | 7 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | debugging perilaku yang dilaporkan user |
+| 8 | [`docs/BUILD-AND-DISTRIBUTION.md`](docs/BUILD-AND-DISTRIBUTION.md) | menyentuh setup, CI, build native, atau packaging |
+| — | `docs/STATUS-CUBISM5-EFEK.md` (LOKAL, di-gitignore — handoff sesi pribadi, bukan acuan contributor) | **awal sesi lokal**: baca entri teratas bila file ada · **akhir sesi**: tambah entri baru (tetap lokal, jangan di-push) |
 
 ## Perintah & definisi "selesai"
 
@@ -54,12 +57,12 @@ bun run build          # WAJIB sebelum run: static/js/bundle.js di-gitignore
 bun run test           # unit TS di test/ dan guard legacy
 bun run test:unit      # hanya unit test TS
 bun run test:guards    # hanya guard legacy
-bunx tsc --noEmit      # type-check (harus bersih)
-cargo test --workspace # test workspace Rust, bagian gate
+bun run tsc --noEmit    # TypeScript dari bun.lock
+cargo test --workspace --locked # test workspace Rust, bagian gate
 ```
 
-**Selesai** = build bersih + `tsc` bersih + `bun run test` hijau + `cargo test
---workspace` hijau. Tidak ada test yang memanggil jaringan (endpoint LLM di-stub
+**Selesai** = build bersih + `tsc` bersih + `bun run test` hijau +
+`cargo test --workspace --locked` hijau. Tidak ada test yang memanggil jaringan (endpoint LLM di-stub
 ke provider `mock`) dan tidak ada test yang menulis `data/config.json`;
 pertahankan begitu. `bun test` di-scope ke `test/` (bukan root) supaya file
 `.test.js` milik ekstensi browser di `data/browser/profile/` tidak ikut
@@ -72,7 +75,7 @@ ter-scan — jangan kembalikan ke `bun test` polos.
 ```bash
 bun run setup:core     # WAJIB sekali: unduh Cubism Core ke static/ (dist TIDAK mengunduhnya)
 bun run setup:ort      # disarankan: ONNX Runtime host ke engines/runtime/ (tanpa ini diunduh otomatis saat TTS pertama)
-bun run dist           # bundle frontend + cargo build --release -p lumimi + rakit dist/Lumimi/ + installer
+bun run dist           # bundle frontend + cargo build --release -p lumimi + rakit paket OS host
 ```
 
 Windows: hasil `dist/Lumimi/` (portable: `Lumimi.exe` + `static/` + BACA-SAYA.txt) dan, bila
@@ -142,10 +145,10 @@ Jebakan yang harus diingat:
 5. **Keamanan & privasi.** `data/config.json` tidak pernah disajikan via HTTP;
    bind loopback default; batas body per endpoint; guard path traversal; **frame
    webcam TIDAK PERNAH di-upload** (inferensi kamera 100% lokal, aturan tak
-   berubah). **Audio mic.** STT `auto` di panggung memakai Whisper in-process
-   lewat loopback ketika tersedia, dengan fallback inferensi browser. Pet
-   mengirim WAV ke `/api/stt` dan `auto` di server memakai native. Provider
-   cloud hanya dipakai bila user memilihnya secara sadar.
+   berubah). **Audio mic.** Chat dan Pet memakai Whisper in-process lewat
+   loopback saat jalur native tersedia. Jika tidak, setelan `auto`/`local`
+   memilih inferensi Whisper di browser/webview. Provider cloud hanya dipakai
+   bila user memilihnya secara sadar.
 
 ## Aturan kerja
 
@@ -266,7 +269,7 @@ src/client/i18n/             core i18n zero-dep + kamus id/en
 src/client/pet/              interaksi kursor, reaksi, doze, chat suara Pet
 src/build.ts                 keluaran ke static/js/: bundle.js, i18n.js,
                              live2d-view.mjs, harness-motion.mjs, pet.js
-src/dist.ts                  bun run dist, rakit dist/Lumimi/ (exe + static)
+src/dist.ts                  bun run dist, rakit paket Windows atau Linux sesuai host
 src/cli/agent.ts             bun run agent, REPL Assistant di terminal
 src/live2d/                  renderer satu jalur: Pixi 8 + Cubism 5-r.5 (teruji Core 6.0.1)
   view/                      Live2DView (facade + backend tulis) + framing + entry

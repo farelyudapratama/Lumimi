@@ -3,14 +3,17 @@ import { transport } from "../transport";
 import { options, desktopAction } from "../transport/daily";
 import { maySuggest } from "../agent/daily-session";
 import { newRoutine, weeklyStats, newDeadlines } from "./routines";
+import { fromWall, localZone, missedCount, wallTime } from "./agenda-time";
 import {
   agendaTime,
+  calendarDraft,
   asEntry,
   changeAgenda,
   clearLegacy,
   complete,
   commitmentDraft,
   currentAgenda,
+  delivery,
   openItems,
   readLegacy,
   validateEntry,
@@ -137,37 +140,80 @@ export function mountAgenda() {
     title.maxLength = 2000;
     const date = element("input");
     date.type = "datetime-local";
-    if (item.due !== null) date.value = dateValue(item.due);
+    const zone = element("select");
+    const zones = (Intl as any).supportedValuesOf?.("timeZone") as string[] | undefined;
+    for (const id of new Set([item.zone || localZone(),localZone(),"UTC",...(zones ?? [])]))
+      zone.add(new Option(id,id));
+    if (item.due !== null) date.value = wallTime(item.due,zone.value);
     const repeat = element("select");
     for (const r of ["none", "daily", "weekdays", "weekly"]) repeat.add(new Option(t("daily." + r), r));
     repeat.value = item.recurrence;
+    const week = element("div", "", "agenda-week");
+    const dayOf = () => new Date(date.value.slice(0,10)+"T00:00Z").getUTCDay();
+    const days = Array.from({length:7},(_,day)=>{
+      const label = element("label", new Date(2023,0,1+day).toLocaleDateString(getLang(), {weekday:"short"}));
+      const box = element("input");
+      box.type = "checkbox";
+      box.checked = item.days?.includes(day) ?? day === dayOf();
+      label.prepend(box);
+      week.append(label);
+      return box;
+    });
+    const selected = () => days.flatMap((box,i)=>box.checked ? [i] : []);
+    const reminder = item.kind === "reminder" && !item.revision;
+    if (reminder) {
+      date.required = true;
+      form.append(element("h3", t("agenda.confirmTitle")), element("small", t("agenda.destination")));
+    }
     const preview = element("small");
     const sync = () => {
       if (!date.value) repeat.value = "none";
       repeat.disabled = !date.value || item.kind === "focus" || item.kind === "timer";
-      preview.textContent = date.value ? agendaTime(new Date(date.value).getTime()) : t("daily.notes");
+      zone.disabled = !date.value;
+      week.hidden = repeat.value !== "weekly";
+      if (!date.value) { preview.textContent = t("daily.notes"); return; }
+      try {
+        const {due,shifted} = fromWall(date.value.slice(0,16), zone.value);
+        preview.textContent = new Date(due).toLocaleString(getLang(),{timeZone:zone.value,
+          weekday:"long",day:"numeric",month:"long",year:"numeric",hour:"2-digit",minute:"2-digit",
+          timeZoneName:"short"}) + (shifted ? " · "+t("agenda.shifted") : "");
+      } catch { preview.textContent = t("daily.future"); }
     };
-    date.oninput = sync;
+    date.oninput = () => {
+      if (selected().length <= 1) days.forEach((box,i)=>box.checked = dayOf()===i);
+      sync();
+    };
+    repeat.onchange = zone.onchange = sync;
     sync();
     for (const [key, input] of [
       ["daily.title", title],
       ["daily.when", date],
       ["daily.repeat", repeat],
+      ["agenda.zone", zone],
     ] as const) {
       const label = element("label", t(key));
       label.append(input);
       form.append(label);
     }
-    const submit = element("button", t("daily.save"), "mini-btn");
+    const submit = element("button", t(reminder ? "agenda.approve" : "daily.save"), "mini-btn");
     submit.type = "submit";
     form.append(
-      preview,
+      week, preview,
       submit,
       button(t("daily.cancel"), () => dialog.close()),
     );
     form.onsubmit = async (event) => {
       event.preventDefault();
-      const due = date.value ? new Date(date.value).getTime() : null;
+      if (submit.disabled) return;
+      let due: number|null = null;
+      try {
+        if (date.value) due = fromWall(date.value.slice(0,16),zone.value).due;
+      } catch { preview.textContent = t("daily.future"); return; }
+      if ((repeat.value === "weekly" && !selected().includes(dayOf())) ||
+          (repeat.value === "weekdays" && [0,6].includes(dayOf()))) {
+        preview.textContent = t("agenda.dayMismatch");
+        return;
+      }
       if (!title.value.trim() || (due !== null && due <= Date.now())) {
         preview.textContent = t("daily.future");
         return;
@@ -183,11 +229,14 @@ export function mountAgenda() {
           scheduled: due,
           kind: due === null ? "note" : item.kind === "note" ? "reminder" : item.kind,
           recurrence: repeat.value as Repeat,
+          zone: due === null ? null : zone.value,
+          days: repeat.value === "weekly" ? selected() : null,
           localTime: date.value.slice(11, 16) || null,
         },
       });
       if (result) {
         dialog.close();
+        if (reminder && due !== null) show(t("agenda.set",{title:savedTitle,time:agendaTime(due)}));
         onSaved?.(savedTitle);
       } else preview.textContent = t("daily.conflict");
       submit.disabled = false;
@@ -205,17 +254,33 @@ export function mountAgenda() {
     line.dataset.entry = item.id;
     const title = element("span", banner ? t("agenda.due", { title: item.title }) : item.title);
     line.append(title);
+    if (item.state === "open" && item.delivery === false) title.append(element("small",t("agenda.uncertain")));
+    if (item.state === "open" && item.due !== null && item.due < Date.now()-60000 && item.kind === "reminder") {
+      title.append(element("small", t("agenda.missed",{count:missedCount(item,Date.now())})));
+      line.append(button(t("agenda.now"),()=>void apply({op:"save",item:{...item,due:Date.now()+1000}})),
+        button(t("agenda.skip"),()=>void apply({op:"save",item:complete(item,Date.now())})));
+    }
     if (!banner) {
       if (item.due !== null)
         title.append(
           element(
             "small",
-            agendaTime(item.due) + (item.recurrence === "none" ? "" : " · " + t("daily." + item.recurrence)),
+            agendaTime(item.due) + (item.recurrence === "none" ? "" : " · " + t("daily." + item.recurrence))
+              + (item.zone ? " · " + wallTime(item.due,item.zone).slice(11) + " " + item.zone : ""),
           ),
         );
       if (item.state === "open") {
         const editButton = button(t("worker.edit"), () => edit(item));
         line.append(editButton);
+        if (item.kind === "reminder" && item.due !== null) {
+          const due = item.due;
+          line.append(button("Google Calendar", async () => {
+            if (!confirm(t("agenda.googleConsent", {title:item.title, time:agendaTime(due)}))) return;
+            const url = calendarDraft(item.title,due);
+            if (!transport.isEmbedded()) window.open(url, "_blank", "noopener,noreferrer");
+            else if (!await transport.openLink(url).catch(() => false)) alert(t("agenda.googleFailed"));
+          }));
+        }
       }
       const remove = button("×", () => {
         if (confirm(t("daily.deleteOne", { title: item.title }))) void apply({ op: "remove", item });
@@ -225,6 +290,10 @@ export function mountAgenda() {
     }
     if (item.state === "open") {
       if (item.due !== null && item.due <= Date.now()) {
+        if (item.kind === "reminder") line.append(button(t("daily.assistant"), () => {
+          panel.open = false;
+          void window.__openAssistantDraft?.(item.title);
+        }));
         line.append(snooze(item));
         if (!banner && item.kind === "reminder")
           line.append(
@@ -255,12 +324,42 @@ export function mountAgenda() {
   }
   let deadlines = new Set<string>();
   let clock = 0;
+  const sentToPet = new Set<string>();
+  const keyOf = (item:Entry) => JSON.stringify([item.id,item.due]);
+  const alertRows = (due:Entry[]) => {
+    const visible = due.filter(item=>!sentToPet.has(keyOf(item)));
+    notice.classList.toggle("hidden", !visible.length);
+    notice.replaceChildren(...visible.map(i=>row(i,true)));
+  };
+  async function notifyNew(fresh:Entry[]) {
+    const accepted: Entry[] = [];
+    for (const item of fresh) {
+      const claim = await delivery(item,"claim");
+      if (claim.pet) sentToPet.add(keyOf(item));
+      if (claim.accepted) accepted.push(item);
+    }
+    alertRows(openItems(currentAgenda().items).filter(i=>i.due!==null && i.due<=Date.now()));
+    if (!accepted.length) return;
+    const privateAlert = document.hidden || document.querySelector('#mode-switch [data-mode="vtuber"].active');
+    const displayed = !privateAlert || await desktopAction("notify", t("desk.due", {count:accepted.length}));
+    if (displayed) for (const item of accepted) await delivery(item,"confirm");
+  }
+  if (transport.isEmbedded()) {
+    const listen = (window as any).__TAURI__?.event?.listen;
+    if (listen) void listen("open-agenda",async ()=>{
+      await window.__modeRuntime?.switchMode("chat");
+      panel.open = true;
+      summary.focus();
+    });
+  }
   function draw(data: Journal, due: Entry[]) {
     if (routines.open) updateWeek(data);
     const changed = newDeadlines(due, deadlines);
+    const fresh = due.filter(i=>!deadlines.has(keyOf(i)));
     deadlines = changed.current;
+    for (const key of sentToPet) if (!deadlines.has(key)) sentToPet.delete(key);
     if (changed.count && transport.isEmbedded()) {
-      void desktopAction("notify", t("desk.due", { count: changed.count })).catch(() => {});
+      void notifyNew(fresh).catch(()=>show(t("agenda.uncertain")));
     }
     const now = Date.now(),
       today = localDay(now);
@@ -326,8 +425,7 @@ export function mountAgenda() {
     }
     clearTimeout(clock);
     if (focus) tick();
-    notice.classList.toggle("hidden", !due.length);
-    notice.replaceChildren(...due.map((i) => row(i, true)));
+    if (!transport.isEmbedded() || !changed.count) alertRows(due);
     if (options.briefing && todo.length && !due.length && localStorage.getItem("lumimi.briefing") !== today) {
       show(report(data));
       localStorage.setItem("lumimi.briefing", today);
@@ -342,7 +440,10 @@ export function mountAgenda() {
     if (seconds > 0 && !document.hidden) clock = window.setTimeout(tick, 1000);
   }
   window.addEventListener("daily:pick", (e) => {
-    edit(asEntry({ id: crypto.randomUUID(), ...(e as CustomEvent).detail }));
+    const draft = (e as CustomEvent).detail;
+    const item = asEntry({id:crypto.randomUUID(),title:draft.title,due:draft.due});
+    if (["weekly","daily"].includes(draft.recurrence)) item.recurrence = draft.recurrence;
+    edit(item);
   });
   window.addEventListener("daily:message", async event => {
     const { text, row } = (event as CustomEvent<{ text: string; row: HTMLElement }>).detail;

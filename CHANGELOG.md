@@ -9,6 +9,29 @@
 > belum pernah punya trace rilis (nol tag). Rilis pertama yang ditandai
 > karena itu mulai dari `0.1.0`.
 
+## [Belum dirilis]
+
+### Ditambahkan
+- **Preview Linux native** — satu workspace dengan Windows, WebKitGTK, root data
+  XDG untuk paket terpasang, ONNX Runtime CPU, dan Pet berjendela biasa secara
+  bawaan. Overlay X11 bersifat opsional. Ada paket portable, `.deb`, RPM dan
+  AppImage preview, serta CI terpisah per OS.
+- **Paket gerak Lumine dan DeepSeek-chan** — 40 koreografi bersama, dengan
+  adaptasi per rig yang diverifikasi lewat hash; DeepSeek-chan memiliki
+  total 82 klip paket, termasuk pantomim dan interaksi properti.
+
+### Diperbaiki
+- Renderer mengenali penggerak sudut yang ditimpa fisika tanpa mengalahkan
+  override pengguna. Director memuat hingga 96 deskripsi gerak.
+- Browser Assistant memulihkan sesi saat WebSocket CDP putus tanpa meninggalkan
+  proses Chromium lama.
+- Perakitan paket portable melindungi data pengguna; build menolak artefak
+  executable yang salah OS atau arsitektur.
+
+### Verifikasi
+- Lihat [status port Linux](docs/STATUS-LINUX-PORT.md) untuk hasil uji native
+  Windows, hasil Linux yang tersedia, dan batas preview.
+
 ## [0.2.1] — 2026-12-27
 
 ### Diperbaiki

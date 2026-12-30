@@ -160,22 +160,40 @@ Runtime berada di `core/src/agent/assistant.rs`.
   Jika menunggu approval, kartu dibuang dan slot langsung dilepas. Saat idle,
   teks dijalankan sebagai tugas baru.
 
-- Tools (registry di `core/src/agent/loop_.rs` (TOOLS), **29 tool**; level = data,
-  bukan if-else di loop): 14 tool coding (`list_dir`, `read_file`, `search_code`,
+- Registry `TOOLS` di `core/src/agent/loop_.rs` memuat **35 tool**:
+  15 tool kerja (`list_dir`, `read_file`, `search_code`,
   `git_diff`, `write_file`, `edit_file`, `delete_file`, `run_command`,
-  `update_plan`, `remember`, `recall`, `memory_recall`, `run_history`,
+  `lumimi_setting`, `update_plan`, `remember`, `recall`, `memory_recall`, `run_history`,
   `spawn_subagent`) + 11 tool browser CDP
   (`browser_status/open/navigate/inspect/click/type/history/screenshot/tabs/close/grant_private`)
-  + 4 tool motion (`motion_analyze/validate/save/verify`).
+  + 4 tool motion (`motion_analyze/validate/save/verify`) dan 5 tool integrasi
+  (`extensions_list`, `skill_read`, `mcp_list`, `mcp_call`, `desktop_action`).
+  Lihat [menyiapkan integrasi](ASSISTANT-INTEGRATIONS.md).
   Level `safe` jalan otomatis; `mutating` ditahan server sampai approval user.
 - Protokol LLM memakai direktif teks atau native function-calling pada jalur
   provider yang mendukungnya. Parser menoleransi JSON longgar dan memberi tahu
   model ketika argumen dipulihkan dari payload terpotong.
 - Hasil tool masuk ke konteks untuk iterasi berikutnya. Loop membatasi
-  iterasi hingga 25 per eksekusi atau resume, dengan anggaran per tugas.
+  iterasi hingga 25 per eksekusi atau resume dan 60 panggilan AI per tugas
+  termasuk subagent. Instruksi dibatasi 24.000 karakter. Saat memangkas
+  konteks, core mempertahankan tujuan pengguna terbaru.
+- Panel menampilkan teks dahulu. Koneksi OpenAI, Groq dan kompatibel dengan
+  `stream: true` dapat menampilkan pratinjau SSE `preview` ketika model
+  mengawali jawaban dengan `FINAL:`. Pratinjau bersifat sementara. Panel
+  menggantinya dengan jawaban akhir dan tidak menyimpannya ke riwayat.
+  Tanpa penanda atau dukungan streaming, teks tampil saat jawaban lengkap.
+  Jika koneksi terputus, panel mengikuti status tanpa mengulang tindakan.
+  Pengalihan POST hanya berlaku untuk endpoint SSE yang mengembalikan 404/405.
+- **Bacakan kesimpulan** aktif secara bawaan. Sakelar **Teks saja** tersimpan
+  di profil webview dan hanya memengaruhi Assistant. Panel memakai reaksi
+  visual selama bekerja, tanpa panggilan AI untuk komentar. Sesudah teks
+  tampil, karakter dapat membacakan maksimal dua kalimat awal dari paragraf
+  pembuka. Kartu izin tidak dibacakan.
 
 - Jika rencana sudah disusun untuk tugas berjalan, rencana harus disetujui
   sebelum mutasi pertama. Gerbang izin tool tetap berlaku setelahnya.
+  Menolak rencana, login atau captcha menghentikan tugas. Menolak satu
+  alat memberi kesempatan kepada Asisten untuk mencoba langkah lain.
 - Approval: `POST /api/assistant/approve {id, approve, always}` — mengeksekusi
   tool lalu melanjutkan reasoning; menolak memasukkan pesan "User MENOLAK".
   Varian streaming `POST /api/assistant/approve-stream` (SSE) mengirim
@@ -192,6 +210,18 @@ Runtime berada di `core/src/agent/assistant.rs`.
   seketika). Command line yang dicatat ke store observability dimasked pola
   rahasianya (token panjang, `--api-key=…`). Tetap: shell = akses penuh
   mesin — hanya izinkan perintah yang kamu pahami.
+- `lumimi_setting` mengubah satu pengaturan Companion (`tone`, `goal`,
+  `briefing`, `suggestions`, `quietStart`, `quietEnd`) atau inisiatif
+  (`idleSpeak`, `awaySpeak`, `returnSpeak`) tanpa folder kerja. Model tidak
+  menerima isi `config.json`. Izin berlaku sekali. Mulai ulang agar seluruh
+  tampilan memakai nilai yang baru.
+- `browser_screenshot` menyimpan bukti maksimal 64 MiB; batas penuh
+  menolak penyimpanan baru tanpa menghapus berkas pengguna. Profil browser
+  meminta Chromium membatasi cache disk 32 MiB dan cache media 16 MiB.
+- Status ringkas Chat (panel aktif, status Assistant/VTuber/Pet) hanya memuat
+  fakta layanan. Chat dan Pet desktop berbagi sesi. Penyerahan tugas ke
+  Assistant membawa konteks terpilih ke sesi kerja terpisah. Sesi baru dan
+  perpindahan folder melepas izin sesi yang lama.
 - Anggaran LLM per tugas 60 panggilan (termasuk subagent); batch
   `spawn_subagent` sendiri di-cap **24 panggilan gabungan** supaya
   delegasi besar tidak melapiskan budget orchestrator.
@@ -233,6 +263,9 @@ otak mati.
 | `Catat beli kopi` | Catatan tanpa waktu |
 | `Ingetin gue minum 10 menit lagi` | Pengingat satu kali |
 | `Ingatkan rapat besok jam 15.30` | Pengingat dengan jam lokal |
+| `Ingatkan rapat Senin jam 9` | Senin terdekat saat jam 9 belum lewat |
+| `Ingatkan rapat setiap Senin jam 9.30` | Pengingat mingguan |
+| `Ingatkan rapat tanggal 2028-02-29 jam 9` | Tanggal lengkap (tahun-bulan-hari) dan jam lokal |
 | `Fokus 25 menit` | Pengingat istirahat |
 | `Agenda` | Daftar yang belum selesai, diurutkan berdasarkan tenggat |
 
@@ -244,6 +277,10 @@ lokal. **Urungkan** berlaku tujuh detik bila belum ada perubahan lain.
 Timer fokus dihitung dari tenggat absolut. Fokus, jam tenang, mode siaran
 dan izin Worker menahan sapaan spontan. Pengingat yang diminta tetap tampil.
 Jam tenang memakai waktu lokal dan bisa melintasi tengah malam.
+Saat pengingat jatuh tempo, **Buka di Assistant** mengisi draf untuk ditinjau.
+Pengingat tidak otomatis mengirim tugas ke AI. Tombol **Google Calendar**
+meminta konfirmasi sebelum membuka satu acara di browser utama. Durasi awal
+30 menit; tinjau dan simpan di Google. Pengulangan dan perubahan tidak disinkronkan.
 
 Di Chat, kalimat seperti `Aku harus mengirim laporan besok` bisa memunculkan
 **Tambahkan ke Agenda** di bawah pesan pengguna. Pengenalan pola ini lokal,
@@ -279,6 +316,10 @@ Enter menyimpan satu catatan lokal dan Esc membatalkan. Klik kiri ikon
 baki untuk memulihkan jendela. Klik kanan untuk memilih catatan atau keluar.
 Pengingat Windows menampilkan jumlah tenggat baru tanpa isi agenda.
 Keluar sepenuhnya menghentikan penjadwal sampai peluncuran berikutnya.
+
+**Integrasi Linux** menyediakan startup opsional dan notifikasi lewat
+`notify-send` bila sesi desktop mendukungnya. Linux preview belum punya baki
+atau pintasan global. Menutup jendela utama mengakhiri aplikasi.
 
 ## Afinitas per karakter
 
@@ -430,7 +471,8 @@ Indonesia atau Inggris, atau mendeteksi otomatis.
   mengakhiri rekaman (bawaan 1,5 detik).
 - `speech/transcription.ts` memilih Whisper native bila tersedia untuk
   `auto` atau `local`, dan Whisper di browser bila belum tersedia. `browser`
-  selalu memakai jalur kedua. Kode dan model browser perlu diunduh saat
+  selalu memakai jalur kedua. Chat dan Pet berbagi pemilih jalur tersebut;
+  paket standar tidak membawa fitur `engine-stt`. Kode dan model browser perlu diunduh saat
   pertama dipakai. `static/js/whisper-worker.js` menjalankan inferensi di
   thread terpisah. Pembatalan menghentikan worker, sedangkan transkripsi
   sukses mempertahankannya sampai dua menit tanpa pemakaian berikutnya.

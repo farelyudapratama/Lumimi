@@ -10,7 +10,7 @@ type EyeCurves = { both: number[]; left?: number[]; right?: number[]; smileL?: n
 type Curves = Record<string, number[] | undefined>;
 type Clip = {
   id: string; duration: number; tags: string[]; curves: Curves;
-  reaction?: string; eyes?: EyeCurves; accents?: Curves;
+  reaction?: string; speech?: string[]; eyes?: EyeCurves; accents?: Curves;
 };
 type Adaptation = {
   scale?: Record<string, number>;
@@ -31,7 +31,7 @@ const packs: Adaptation[] = [
 ];
 
 export type PackRig = { roles: Record<string, string>; ranges: Record<string, ParamRange> };
-type PackMotion = MotionAsset & { reaction?: string; heartParam?: string };
+type PackMotion = MotionAsset & { reaction?: string; speech?: string[]; heartParam?: string };
 
 export function packMotions(hash: string, t: (key: string) => string, rig?: PackRig): PackMotion[] {
   const pack = packs.find(p => p.mocSha256 === hash);
@@ -86,7 +86,7 @@ export function packMotions(hash: string, t: (key: string) => string, rig?: Pack
       id, name, description: name, tags: clip.tags, source: "builtin",
       duration: clip.duration, tracks, priority: 60, aiEnabled: true,
     }, { requireTracks: true });
-    if (result.ok) assets.push({ ...result.asset, reaction: clip.reaction, heartParam });
+    if (result.ok) assets.push({ ...result.asset, reaction: clip.reaction, speech: clip.speech, heartParam });
     else console.warn("[motion]", id, result.errors);
   }
   return assets;

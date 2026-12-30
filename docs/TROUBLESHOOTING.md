@@ -3,6 +3,17 @@
 Masalah umum dan solusinya. Detail arsitektur: [`AGENTS.md`](../AGENTS.md) untuk
 kontributor, README untuk ringkasan produk.
 
+- **Aplikasi tidak terbuka setelah dipasang?** Pastikan paket dan
+  arsitekturnya cocok. Windows memerlukan WebView2; paket Linux memerlukan
+  GTK3, WebKitGTK 4.1 dan library yang kompatibel dengan distro. Lihat
+  [build dan distribusi](BUILD-AND-DISTRIBUTION.md).
+- **Profil Linux terlihat kosong setelah pindah dari portable?** Portable
+  memakai root di samping executable. Paket terpasang memakai
+  `$XDG_DATA_HOME/lumimi` (bawaan `~/.local/share/lumimi`). Lihat
+  [tabel lokasi data](ARCHITECTURE-TAURI-RUST.md#2-shell-dan-server-dalam-satu-executable).
+- **Build paket menolak output lama?** `bun run dist` melindungi output
+  yang sudah berisi profil atau perubahan. Gunakan checkout bersih untuk
+  membuat paket berikutnya.
 - **Chat tidak membalas?** Ketik `Agenda` untuk memeriksa alur lokal.
   Jika daftar muncul, Chat siap dipakai meski belum ada model Live2D.
   Untuk percakapan AI, pilih **Minta jawaban AI**. Jika yang terlihat
@@ -22,6 +33,10 @@ kontributor, README untuk ringkasan produk.
   periksa pengaturan notifikasi Windows. Agenda dalam aplikasi tetap
   menampilkan tenggat. Sebelum memindahkan instalasi portable, matikan
   startup dan simpan. Aktifkan kembali dari lokasi baru.
+- **Pengingat Linux tidak muncul di luar Lumimi?** Cek pengaturan notifikasi,
+  `notify-send` (paket `libnotify-bin` di Debian/Ubuntu), dan sesi D-Bus
+  desktop. Agenda tetap dapat dilihat dari dalam aplikasi. Linux preview
+  belum mendukung baki dan pintasan global.
 - **Agenda lama belum muncul?** Buka profil asal. Impor pertama memeriksa
   `lumimi.agenda.v1.*` dan menyimpan ID lama. Untuk profil berbeda, pilih
   **Chat → Agenda → Data agenda → Ekspor agenda** lalu impor JSON di
@@ -64,12 +79,12 @@ kontributor, README untuk ringkasan produk.
   2026-09-25): bug protokol prioritas framework membuat `_currentPriority` lengket — rebuild
   `bun run build` dan refresh. Klip `Meta.Loop` dihentikan otomatis saat clipUntil habis supaya
   auto-idle kembali.
-- **Fetch gagal?** Browser dev memakai `location.origin`. Di `Lumimi.exe`,
+- **Fetch gagal?** Browser dev memakai `location.origin`. Di aplikasi desktop,
   cek port aktual, handshake `/api/version`, dan hasil `initLoopback` dari
   [transport](../src/client/transport/index.ts). Port bisa bergeser saat
   `8310` terpakai.
 - **Model CJK 404?** `safeJoin` men-decode `%E7%A5%9E` jadi `神宫白子`, ditangani `core/src/static_serve.rs`.
-- **Impor karakter gagal?** Di Lumimi.exe tombol **Pilih folder** memakai
+- **Impor karakter gagal?** Di aplikasi desktop tombol **Pilih folder** memakai
   dialog folder NATIVE lewat IPC (`import_model_dialog`): folder DISALIN
   langsung di disk ke `data/model/<nama>/` — tanpa upload base64 lewat
   WebView. Folder wajib memuat `*.model3.json`; nama model diambil dari stem
@@ -77,7 +92,8 @@ kontributor, README untuk ringkasan produk.
   upload jalan lewat JSON base64 ke `/api/model/upload` atau `/api/model/import-zip`
   dengan batas body 512 MB khusus dua rute itu. Untuk kegagalan upload
   folder besar, periksa respons HTTP dan ukuran payload base64. Di shell,
-  gunakan dialog folder native.
+  gunakan dialog folder native. Jika dialog tidak muncul pada Linux, periksa
+  layanan `xdg-desktop-portal` dan backend portal untuk sesi desktop.
 - **Alamat bind server?** Default `127.0.0.1`. Variabel `HOST` mengubah
   alamat bind Axum. `HOST=0.0.0.0` membuka listener ke antarmuka jaringan,
   termasuk API lokal yang tidak memakai autentikasi pengguna.
@@ -112,14 +128,17 @@ kontributor, README untuk ringkasan produk.
   tetapi sapaan belum muncul, periksa izin sapaan, sesi fokus, pengaturan
   Inisiatif, dan koneksi AI.
 - **Mikrofon tidak menangkap suara?** Pilih **Mic → Uji mic** di Chat atau
-  **Bicara → Uji mic** di Pet. Izinkan mikrofon di pengaturan privasi Windows
-  atau browser. Jika indikator tidak bergerak, coba perangkat lain. Akhiri
+  **Bicara → Uji mic** di Pet. Periksa izin mikrofon di OS atau browser.
+  Jika indikator tidak bergerak, coba perangkat lain. Akhiri
   rekaman di jendela lain sebelum merekam lagi.
 - **Bahasa transkrip keliru?** Untuk Whisper di browser, ubah **Bahasa
   ucapan** ke bahasa yang akan digunakan atau pilih **Deteksi otomatis**.
   Di Chat biarkan kirim otomatis tidak dicentang agar bisa menyunting teks.
 - **Pet sulit diklik?** Di jendela utama pilih **Pet → Matikan klik tembus**.
   **Kembali ke Chat** membiarkan Pet terbuka. Untuk menutupnya pilih **Tutup Pet**.
+- **Tombol klik-tembus tidak ada di Linux?** Jendela Pet biasa, termasuk di
+  Wayland, tidak mengaktifkan klik-tembus. Overlay preview hanya tersedia
+  pada sesi X11 berkompositor dengan `LUMIMI_X11_OVERLAY=1` dan sensor aktif.
 - **STT native tidak tersedia?** `GET /api/media/status` menunjukkan
   `stt.compiled` dan `stt.available`. Whisper native di shell perlu
   `cargo build --release -p lumimi --features engine-stt`, CMake,

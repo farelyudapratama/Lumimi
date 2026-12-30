@@ -4,7 +4,7 @@
 > [`src/live2d/view/`](../../src/live2d/view) dan
 > [`Live2DRenderer.ts`](../../src/live2d/Live2DRenderer.ts). Core 6.0.1 di
 > bawah adalah versi yang diuji. `setup:core` mengambil Core dari CDN
-> bila file lokal belum tersedia.
+> bila file lokal belum tersedia atau tidak kompatibel.
 >
 > SDK diunduh dari situs resmi Live2D
 > (`CubismSdkForWeb-5-r.5.zip`) dan diekstrak ke direktori temp lokal.

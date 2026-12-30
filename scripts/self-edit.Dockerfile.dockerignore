@@ -1,0 +1,11 @@
+**
+!package.json
+!bun.lock
+!Cargo.toml
+!Cargo.lock
+!core/Cargo.toml
+!core/src/lib.rs
+!engine/Cargo.toml
+!engine/src/lib.rs
+!agent-shell/Cargo.toml
+!agent-shell/src/main.rs

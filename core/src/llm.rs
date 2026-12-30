@@ -229,9 +229,10 @@ fn laya_hanya_untuk_keputusan() {
 }
 
 /// Satu kontrak jawaban keputusan untuk mesin lokal serta POST /v1/systemone.
-pub async fn call_systemone(conn: &Value, state: &Value, questions: &Value) -> Result<Value, LlmError> {
+pub async fn call_systemone(path: &std::path::Path, conn: &Value, state: &Value, questions: &Value) -> Result<Value, LlmError> {
     if embedded_laya(conn) {
-        return crate::media::laya::decide(state,questions).await.map_err(|e| LlmError::new(0,e));
+        let id = conn["id"].as_str().unwrap_or_default();
+        return crate::media::laya::decide(path,Some(id),state,questions).await.map_err(|e| LlmError::new(0,e));
     }
     remote_systemone(conn,state,questions,None).await
 }
@@ -275,9 +276,9 @@ pub(crate) async fn remote_systemone(conn:&Value,state:&Value,questions:&Value,a
 
 /// Probe koneksi SystemOne untuk tombol "Test" — pertanyaan noul trivial.
 /// Return nama model yang menjawab (mis. "jev-1.13.0").
-pub async fn systemone_probe(conn: &Value) -> Result<String, LlmError> {
+pub async fn systemone_probe(path: &std::path::Path, conn: &Value) -> Result<String, LlmError> {
     let q = json!({ "sanity": { "type": "noul", "instructions": "Sinyal uji koneksi. Jawab ya." } });
-    let j = call_systemone(conn, &json!("ping"), &q).await?;
+    let j = call_systemone(path, conn, &json!("ping"), &q).await?;
     Ok(j.get("model").and_then(|v| v.as_str()).unwrap_or("ok").to_string())
 }
 
@@ -446,9 +447,12 @@ pub async fn call_llm_tools(conn: &Value, messages: &[ChatMessage], client_syste
         ));
     }
 
-    let client = client_builder(conn)
-        .timeout(std::time::Duration::from_secs(timeout_s.max(1)))
-        .build()
+    let mut live = conn["stream"] == true && !tools.is_empty()
+        && matches!(provider.as_str(), "openai-compatible" | "groq" | "openai")
+        && crate::agent::answer_stream::PANEL.try_with(|_| ()).is_ok();
+    let timeout = std::time::Duration::from_secs(timeout_s.max(1));
+    let builder = client_builder(conn);
+    let client = if live { builder.read_timeout(timeout) } else { builder.timeout(timeout) }.build()
         .map_err(|e| LlmError::new(0, e.to_string()))?;
 
     if provider == "openai-compatible" || provider == "groq" || provider == "openai" {
@@ -463,6 +467,10 @@ pub async fn call_llm_tools(conn: &Value, messages: &[ChatMessage], client_syste
                 b
             }
         };
+        let sys = if live {
+            crate::agent::answer_stream::reset();
+            format!("{sys}\nPrefix only your final user-facing answer with FINAL: followed by a space. Never use this prefix for tools, planning or reasoning. Call one tool per turn.")
+        } else { sys };
         let msgs_val = build_chat_messages(messages, &sys);
         let key = no_tools_key(conn);
         // `tools` native: kirim bila ada katalog & koneksi tidak pernah menolak.
@@ -478,7 +486,7 @@ pub async fn call_llm_tools(conn: &Value, messages: &[ChatMessage], client_syste
                 "messages": msgs_val,
                 "temperature": temp,
                 "max_tokens": max_t_now,
-                "stream": false
+                "stream": live
             });
             if with_tools {
                 body["tools"] = json!(tools);
@@ -491,8 +499,16 @@ pub async fn call_llm_tools(conn: &Value, messages: &[ChatMessage], client_syste
                 .map_err(|e| LlmError::new(0, e.to_string()))?;
             let status = resp.status().as_u16();
             let retry_after = retry_after_of(&resp);
+            if live && status < 400 && resp.headers().get("content-type")
+                .and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/event-stream")) {
+                return crate::agent::answer_stream::read(resp).await;
+            }
             let text = resp.text().await.unwrap_or_default();
             if status >= 400 {
+                if live && matches!(status, 400 | 422) && text.to_lowercase().contains("stream") {
+                    live = false;
+                    continue;
+                }
                 // 1) Generation native tool-call ditolak provider tapi JSON-nya
                 //    dilampirkan → selamatkan, jangan buang giliran model.
                 if let Some(reply) = salvage_tool_call_from_error(&text) {
@@ -1038,7 +1054,11 @@ async fn retry_call(
             Admit::Cancelled => return Err(LlmError::new(499, "dibatalkan".into())),
         };
         *attempt += 1;
-        let res = call_llm_tools(conn, messages, client_system, &[], tools, min_max_tokens, timeout_s).await;
+        let res = tokio::select! {
+            biased;
+            _ = crate::llm_sched::wait_cancel(cancel) => return Err(LlmError::new(499, "dibatalkan".into())),
+            res = call_llm_tools(conn, messages, client_system, &[], tools, min_max_tokens, timeout_s) => res,
+        };
         drop(permit);
         let err = match res {
             Ok(reply) => return Ok(reply),
@@ -1132,7 +1152,7 @@ async fn route_request(config_path:&Path, role:&str, messages:&[ChatMessage], cl
                     o.insert("lastError".into(), json!(""));
                     o.insert("rateLimitedUntil".into(), Value::Null);
                 }
-                let _ = config::save_connections(config_path, conns, json!(active_id));
+                let _ = config::save_connection_status(config_path, &cfg, &conns);
                 return Ok(LlmOk { reply, used: id });
             }
             Err(e) => {
@@ -1163,7 +1183,7 @@ async fn route_request(config_path:&Path, role:&str, messages:&[ChatMessage], cl
             }
         }
     }
-    let _ = config::save_connections(config_path, conns, json!(active_id));
+    let _ = config::save_connection_status(config_path, &cfg, &conns);
     let msg = if reasons.is_empty() {
         "Semua connection gagal".to_string()
     } else {
@@ -1184,8 +1204,6 @@ pub async fn llm_for_vision(
 ) -> Result<LlmOk, (u16, String)> {
     let cfg = config::load(config_path);
     let mut conns: Vec<Value> = cfg.get("connections").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    let active_id = cfg.get("activeId").and_then(|v| v.as_str()).map(String::from);
-
     let order: Vec<usize> = (0..conns.len()).filter(|&i| {
         enabled(&conns[i])
             && config::normalize_roles(&conns[i].get("roles").cloned().unwrap_or(Value::Null)).iter().any(|r| r == ROLE_MOTION_VISION)
@@ -1211,7 +1229,7 @@ pub async fn llm_for_vision(
                     o.insert("lastError".into(), json!(""));
                     o.insert("rateLimitedUntil".into(), Value::Null);
                 }
-                let _ = config::save_connections(config_path, conns, json!(active_id));
+                let _ = config::save_connection_status(config_path, &cfg, &conns);
                 return Ok(LlmOk { reply, used: id });
             }
             Err(e) => {
@@ -1227,7 +1245,7 @@ pub async fn llm_for_vision(
             }
         }
     }
-    let _ = config::save_connections(config_path, conns, json!(active_id));
+    let _ = config::save_connection_status(config_path, &cfg, &conns);
     Err((502, last_err))
 }
 

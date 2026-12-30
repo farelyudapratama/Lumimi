@@ -329,6 +329,9 @@ pub async fn handle_decide(config_path: &Path, body: &Value) -> Value {
 
     let caps = body.get("capabilities").cloned().unwrap_or(json!({}));
     let state = body.get("state").cloned().unwrap_or(json!({}));
+    // Setelah lama tanpa interaksi, gerakan memakai siklus lokal agar
+    // tick idle tidak terus membangunkan model ONNX atau memicu cloud cadangan.
+    let resting = state["idleMs"].as_u64().unwrap_or(0) >= 60_000;
 
     let actions = cap_strings(&caps, "actions", DEFAULT_ACTIONS);
     let gazes = cap_strings(&caps, "gazes", DEFAULT_GAZES);
@@ -349,6 +352,9 @@ pub async fn handle_decide(config_path: &Path, body: &Value) -> Value {
     // ini. Keputusan tetap lewat map_answers → validate: garansi kosakata +
     // clamp identik dengan jalur LLM.
     if managed {
+        if resting && matches!(crate::config::load(config_path)["decisions"]["mode"].as_str(), Some("laya" | "fallback")) {
+            return json!({"decision":null,"engine":false});
+        }
         let (questions, emo, gaze, ids) = build_questions(&caps);
         return match crate::decisions::ask(config_path,&state,&questions,false).await {
             Some(r) if r["answers"]["action"]["choice"].is_string() => json!({
@@ -359,8 +365,11 @@ pub async fn handle_decide(config_path: &Path, body: &Value) -> Value {
         };
     }
     if let Some(conn) = find_systemone_conn(config_path) {
+        if resting && llm::embedded_laya(&conn) {
+            return json!({"decision":null,"engine":false});
+        }
         let (questions, emo_opts, gaze_opts, motion_ids) = build_questions(&caps);
-        return match llm::call_systemone(&conn, &state, &questions).await {
+        return match llm::call_systemone(config_path, &conn, &state, &questions).await {
             Ok(resp) => {
                 let answers = resp.get("answers").cloned().unwrap_or(json!({}));
                 json!({

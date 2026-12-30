@@ -13,6 +13,7 @@ import {
 } from "../transport/daily";
 import { element, button } from "./agenda-view";
 import { workerStatus, workerState } from "../agent/worker-status";
+import { capabilities } from "../agent/capabilities";
 import type { RolePlan } from "./llm-connections-model";
 
 function field(key: string, control: HTMLElement) {
@@ -163,6 +164,7 @@ export function healthPanel() {
       );
     } else lines.push(t("daily.failed"));
     if (device.status === "fulfilled" && device.value) lines.push(hardware(device.value));
+    if (worker.status === "fulfilled") lines.push(capabilities(worker.value,true));
     result.textContent = lines.join("\n");
     check.disabled = false;
   });
@@ -190,6 +192,8 @@ export function desktopPanel() {
     tray = toggle("desk.tray"),
     notify = toggle("desk.notify"),
     keys = toggle("desk.keys");
+  const trayImpact = element("p", t("impact.tray"));
+  tray.parentElement!.after(trayImpact);
   const apply = (info: DesktopInfo) => {
     if (info.supported === false) {
       panel.hidden = true;
@@ -205,6 +209,7 @@ export function desktopPanel() {
     }
     startup.checked = info.startup;
     tray.checked = info.prefs.tray;
+    trayImpact.hidden = !capability.tray;
     notify.checked = info.prefs.notifications;
     keys.checked = info.prefs.shortcuts;
     for (const [item, available] of [[startup, capability.startup], [tray, capability.tray], [keys, capability.shortcuts], [notify, capability.notifications]] as const) {

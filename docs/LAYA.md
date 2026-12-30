@@ -35,6 +35,28 @@ prompt chat tetap mengikuti pengaturan chat. Jam tenang, fokus dan batas
 frekuensi tetap berlaku. Di VTuber, aktifkan pemilihan komentar atau filter
 sesuai kebutuhan. Pemilihan menilai hingga empat kandidat setelah blocklist.
 
+### Mematikan Laya dan memeriksa RAM
+
+Di **Koneksi AI**, matikan semua baris Laya. Kalau tidak pernah membuat
+baris Laya, buka **System One → Aturan saja → Simpan pilihan**. Keduanya
+melepas sesi Laya segera setelah pemuatan atau perhitungan yang sedang
+berjalan selesai. Batas idle 60 detik hanya berlaku saat Laya masih aktif.
+Model tetap tersimpan di disk. SuperTonic dapat tetap memakai ONNX Runtime.
+
+Saat seluruh koneksi Laya mati, pilihan global **Laya** dan **Laya → Jev**
+yang pernah disimpan memakai **Aturan saja**. Mengaktifkan lagi satu baris
+mengembalikan pilihan tersebut, kecuali jika sudah menyimpan pilihan lain.
+Menghapus baris Laya terakhir juga mengganti kedua pilihan itu secara
+permanen dengan **Aturan saja**. Mode **Ikuti peran koneksi** tetap mengikuti
+peran koneksi lain yang aktif.
+
+Untuk memeriksa, pilih **Laya**, simpan dan tunggu **Laya siap**. Amati
+memori proses utama Lumimi di Task Manager. Matikan koneksinya, lalu periksa
+bahwa memori turun, tombol uji pada baris yang mati tidak aktif, dan
+**System One** menampilkan **Aturan saja**. Tutup aplikasi dan buka kembali.
+Pastikan koneksi tetap mati. Memori WebView2 dan tekstur karakter dihitung
+terpisah dari sesi Laya.
+
 ### Gambar Jev (eksperimental)
 
 Hanya tersedia saat **Jev** dipilih langsung. Pilih PNG, WebP atau JPEG

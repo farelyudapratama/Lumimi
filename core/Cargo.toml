@@ -50,6 +50,12 @@ url = "2"
 # butuh cmake+libclang; TTS (ort) tidak.
 live2d-engine = { path = "../engine", default-features = false }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 default = []
 # Aktifkan untuk STT native in-process (butuh cmake + LLVM):

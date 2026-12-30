@@ -577,6 +577,19 @@ export class Live2DRenderer {
     return this.userModel.startMotionGroup(group, index, priority);
   }
   /** Hentikan semua motion native — klip loop tak pernah selesai sendiri. */
+  transitionPose(seconds?: number): void {
+    this.userModel?.transitionPose(seconds);
+  }
+
+  setSteppedParams(ids: string[]): void {
+    const user = this.userModel;
+    if (!user) return;
+    user.steppedIndices.clear();
+    const model = user.getModel();
+    for (let i = 0; i < model.getParameterCount(); i++)
+      if (ids.includes(model.getParameterId(i).getString())) user.steppedIndices.add(i);
+  }
+
   stopNativeMotions(): void {
     this.userModel?.stopNativeMotions();
   }

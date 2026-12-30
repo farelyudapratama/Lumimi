@@ -49,7 +49,11 @@ mod pet_native;
 #[path = "pet_fallback.rs"]
 mod pet_native;
 mod daily;
+mod io_activity;
 mod links;
+mod google;
+#[cfg(windows)]
+mod assistant_windows;
 #[cfg(windows)]
 mod desktop;
 #[cfg(target_os = "linux")]
@@ -173,6 +177,47 @@ struct Launch {
     /// memilih port sendiri (pick_port). Argumen "pet" lama diabaikan: pet
     /// kini window kedua se-proses (via /api/pet/*), bukan proses terpisah.
     explicit_url: Option<String>,
+}
+
+#[tauri::command]
+async fn assistant_integrations(
+    window: tauri::WebviewWindow,
+    paths: tauri::State<'_, live2d_core::paths::AppPaths>,
+    cmd: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" { return Err("window".into()); }
+    if cmd["op"] == "pickFolder" {
+        let picked = tauri::async_runtime::spawn_blocking(|| rfd::FileDialog::new().pick_folder())
+            .await.map_err(|_| "dialog")?;
+        return Ok(serde_json::json!({"path":picked}));
+    }
+    if cmd["op"] == "confirmSource" {
+        return live2d_core::agent::assistant::confirm_source(cmd["id"].as_str().ok_or("id")?, &cmd["plan"]).await;
+    }
+    if cmd["op"] == "privatePreview" {
+        return live2d_core::agent::assistant::private_preview(cmd["id"].as_str().ok_or("id")?).await;
+    }
+    if cmd["op"]=="interrupted" {
+        return Ok(serde_json::json!(live2d_core::agent::store::interrupted()?));
+    }
+    if cmd["op"]=="dismissInterrupted" {
+        live2d_core::agent::store::dismiss_interrupted(cmd["id"].as_i64().ok_or("id")?)?;
+        return Ok(serde_json::json!(true));
+    }
+    if cmd["op"]=="findFiles" {
+        let state=live2d_core::agent::assistant::status().await;
+        return live2d_core::agent::discovery::find(&paths.root,std::path::Path::new(state["workDir"].as_str().unwrap_or("")),cmd["query"].as_str().unwrap_or("")).await;
+    }
+    if cmd["op"] == "revoke" {
+        live2d_core::agent::assistant::revoke_permissions().await;
+        return Ok(serde_json::json!({"ok":true}));
+    }
+    let invalidate=matches!(cmd["op"].as_str(),Some("remove"|"server"|"skill")) ||
+        (cmd["op"]=="enable" && cmd["enabled"]==false);
+    let plugin=cmd["plugin"].as_str().unwrap_or_default().to_owned();
+    let result=live2d_core::agent::extensions::manage(&paths.root,cmd).await?;
+    if invalidate {live2d_core::agent::assistant::cancel_plugin(&plugin).await;}
+    Ok(result)
 }
 
 fn parse_args() -> Launch {
@@ -351,6 +396,8 @@ fn main() {
         None => pick_port(&token),
     };
     let host_port = format!("127.0.0.1:{port}");
+    #[cfg(windows)]
+    let _ = live2d_core::agent::extensions::DESKTOP.set(assistant_windows::action);
     ensure_server(&host_port, port, &token, &paths);
     // Tunggu server bind (maks 15 dtk) SEBELUM jendela dibuat — kasus normal.
     let ready = {
@@ -379,12 +426,16 @@ fn main() {
         .manage(None::<String>)
         .invoke_handler(tauri::generate_handler![
             daily::companion_session,
+            daily::pet_worker,
+            io_activity::sample_writes,
+            assistant_integrations,
             daily::agenda_command,
             daily::companion_settings,
             desktop::desktop_control,
             core_version,
             list_models,
             links::open_link,
+            google::google_workspace,
             server_port,
             server_token,
             pet_model,

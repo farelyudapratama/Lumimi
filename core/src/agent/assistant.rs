@@ -39,6 +39,7 @@ struct UndoRec {
     abs_path: PathBuf,
     /// None = file belum ada sebelum mutasi (revert = hapus file).
     prev_content: Option<String>,
+    expected: Option<String>,
     ts: i64,
     reverted: bool,
 }
@@ -99,9 +100,6 @@ pub struct Runtime {
     active_task: Option<Value>, // {taskId, prompt, status} — untuk status panel
     next_task_seq: u64,        // penomor taskId
     undo_seq: u64,             // penomor id undo (id unik walau ms sama)
-    /// Jenis tugas berjalan dari classify_task() — dipakai run_loop menentukan
-    /// versi ucap laporan akhir (greeting tidak diucapkan ulang).
-    task_type: String,
 }
 
 impl Default for Runtime {
@@ -134,7 +132,6 @@ impl Default for Runtime {
             active_task: None,
             next_task_seq: 0,
             undo_seq: 0,
-            task_type: String::new(),
         }
     }
 }
@@ -145,7 +142,9 @@ fn rt() -> &'static Mutex<Runtime> {
 }
 
 fn push_msg(r: &mut Runtime, role: &str, content: &str) {
-    r.history.push(json!({ "role": role, "content": content }));
+    let mut message=json!({ "role": role, "content": content });
+    if let Some(task)=&r.active_task{message["taskId"]=task["taskId"].clone();}
+    r.history.push(message);
     trim_history(&mut r.history);
 }
 
@@ -156,26 +155,20 @@ fn push_msg(r: &mut Runtime, role: &str, content: &str) {
 const MAX_HISTORY_CHARS: usize = 120_000;
 
 /// Pangkas history ke MAX_HISTORY + anggaran MAX_HISTORY_CHARS sambil
-/// MEMPERTAHANKAN pesan user pertama (tujuan tugas). Pemotongan dilaporkan
+/// MEMPERTAHANKAN pesan user terbaru (tujuan tugas). Pemotongan dilaporkan
 /// ke bus agar tidak terjadi diam-diam.
 fn trim_history(history: &mut Vec<Value>) {
-    if history.len() > MAX_HISTORY {
-        let keep_first = history.first().map(|m| m.get("role").and_then(|x| x.as_str()) == Some("user")).unwrap_or(false);
-        let head = if keep_first { 1 } else { 0 };
-        let drop = history.len() - MAX_HISTORY;
-        history.drain(head..head + drop);
-        bus::emit("context_trimmed", &format!("{drop} pesan lama dibuang (tujuan tugas dipertahankan)"));
-    }
     let size = |m: &Value| m.get("content").and_then(|c| c.as_str()).map(|s| s.len()).unwrap_or(0);
     let mut total: usize = history.iter().map(|m| size(m)).sum();
-    if total > MAX_HISTORY_CHARS {
-        let keep_first = history.first().map(|m| m.get("role").and_then(|x| x.as_str()) == Some("user")).unwrap_or(false);
-        let head = if keep_first { 1 } else { 0 };
+    if total > MAX_HISTORY_CHARS || history.len() > MAX_HISTORY {
         let mut dropped = 0usize;
-        // Selalu sisakan pesan pertama (tujuan) + satu pesan terbaru.
-        while history.len() > head + 1 && total > MAX_HISTORY_CHARS {
+        let mut goal = history.iter().rposition(|m| m["role"] == "user");
+        while history.len() > MAX_HISTORY || total > MAX_HISTORY_CHARS {
+            let head = usize::from(goal == Some(0));
+            if history.len() <= head + 1 { break; }
             total -= size(&history[head]);
             history.remove(head);
+            goal = goal.map(|i| i.saturating_sub(1));
             dropped += 1;
         }
         if dropped > 0 {
@@ -231,30 +224,18 @@ fn pause_run(r: &Runtime) {
     }
 }
 
-/// Kunci allowlist sesi: per-tool, KECUALI run_command yang dikelompokkan
-/// per perintah dan write/edit/delete_file yang dikelompokkan per FOLDER
-/// induk path — "selalu izinkan" pada satu file bukan berarti path apa pun
-/// di workdir ikut terbuka selama sesi (dulu kunci hanya nama tool: satu
-/// persetujuan membuka seluruh workdir). Eksekusi tetap lewat safe_path,
-/// jadi path di luar workdir tetap ditolak apa pun kuncinya.
-fn allow_key(name: &str, args: &Value) -> String {
-    if name == "run_command" {
-        let cmd = args.get("command").and_then(|v| v.as_str()).unwrap_or("").trim();
-        if !cmd.is_empty() {
-            return format!("run_command:{cmd}");
-        }
+/// Sesi berlaku untuk aksi dan isi yang sama. Perubahan snapshot memerlukan izin baru.
+fn allow_key(name:&str,args:&Value,change:Option<&FileChange>)->Option<String>{
+    use sha2::{Digest,Sha256};
+    match name {
+        "run_command" => args["command"].as_str().map(|cmd|format!("run_command:{}",cmd.trim())),
+        "write_file"|"edit_file"|"delete_file" => {
+            let change=change?;
+            let digest=Sha256::digest(json!([change.identity(),args]).to_string().as_bytes());
+            Some(format!("{name}:{}#{digest:x}",change.rel))
+        },
+        _=>None
     }
-    if matches!(name, "write_file" | "edit_file" | "delete_file") {
-        let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("").trim().replace('\\', "/");
-        // "sub/a.txt" → "sub"; "a.txt" → "." (akar workdir). Path ".." lolos
-        // di kunci tapi tetap ditolak safe_path saat eksekusi.
-        let dir = match p.rfind('/') {
-            Some(i) if i > 0 => p[..i].to_string(),
-            _ => ".".to_string(),
-        };
-        return format!("{name}:{dir}");
-    }
-    name.to_string()
 }
 
 /// Kontrak plan-approval (Fase 2, murni): gate hanya untuk rencana yang
@@ -271,7 +252,7 @@ fn plan_gate_required(r: &Runtime) -> bool {
 /// `<tool_call>` sebagai teks — jangan sampai muncul di transkrip user.
 fn strip_tool_directive(text: &str) -> String {
     let text = loop_::strip_reasoning(text);
-    text.lines()
+    text.trim_start().strip_prefix("FINAL:").unwrap_or(&text).lines()
         .filter(|l| {
             let t = l.trim_start();
             !loop_::TOOLS.iter().any(|tool| t.starts_with(&format!("TOOL: {}", tool.name)) || t.to_lowercase().starts_with("tool:"))
@@ -289,7 +270,7 @@ fn strip_tool_directive(text: &str) -> String {
 /// kaki loop.
 pub async fn bind_session(data_dir: &Path, id: &str) -> Result<Value, String> {
     let mut r = rt().lock().await;
-    if r.busy {
+    if r.busy || r.paused || !r.approvals.is_empty() {
         return Err("tugas sedang berjalan — sesi tidak bisa diganti sekarang".into());
     }
     let msgs = sessions::messages(data_dir, id)
@@ -301,9 +282,16 @@ pub async fn bind_session(data_dir: &Path, id: &str) -> Result<Value, String> {
             role == "user" || role == "assistant"
         })
         .collect();
-    if hist.len() > MAX_HISTORY {
-        let drop = hist.len() - MAX_HISTORY;
-        hist.drain(0..drop);
+    trim_history(&mut hist);
+    if r.session_id != id {
+        r.allowed.clear();
+        r.llm_calls = 0;
+        if !r.session_id.is_empty() {
+            r.work_dir.clear();
+            r.undo.clear();
+            r.notes_files.clear();
+            r.plan.clear();
+        }
     }
     r.session_id = id.to_string();
     r.history = hist;
@@ -326,6 +314,10 @@ pub async fn is_busy() -> bool {
 pub async fn unbind_session() {
     let mut r = rt().lock().await;
     r.session_id.clear();
+    r.allowed.clear();
+    r.work_dir.clear();
+    r.undo.clear();
+    r.notes_files.clear();
     r.history.clear();
 }
 
@@ -343,7 +335,10 @@ pub async fn start(work_dir: &str, model: &str, role_map: Value) -> Value {
     r.running = true;
     r.busy = false;
     let _ = r.cancel_tx.send(false);
-    if !work_dir.is_empty() {
+    if !work_dir.is_empty() && work_dir != r.work_dir {
+        r.allowed.clear();
+        r.undo.clear();
+        r.notes_files.clear();
         r.work_dir = work_dir.to_string();
     }
     r.model = model.trim().to_string();
@@ -361,9 +356,45 @@ pub async fn start(work_dir: &str, model: &str, role_map: Value) -> Value {
     json!({ "ok": true, "workDir": r.work_dir, "model": r.model, "warning": warning })
 }
 
-/// Status untuk panel/probe. activeTask/parkedTasks masih stub (task-identity
-/// Worker belum diport) — panel degrade anggun (satu ask sinkron per waktu).
+/// Cabut izin sesi untuk panggilan berikutnya.
+pub async fn revoke_permissions() {
+    super::discovery::reset();
+    rt().lock().await.allowed.clear();
+}
+
+/// Pratinjau privat hanya melalui IPC jendela utama, tidak lewat SSE atau status.
+pub async fn confirm_source(id:&str, plan:&Value)->Result<Value,String>{
+    let mut r=rt().lock().await;
+    let ap=r.approvals.iter_mut().find(|a| a["id"]==id && a["tool"]=="edit_lumimi")
+        .ok_or("Izin sumber kedaluwarsa")?;
+    if !plan.is_object() || &ap["checked"]!=plan { return Err("Rencana pengujian berbeda".into()); }
+    ap["confirmed"]=json!(true);
+    Ok(json!(true))
+}
+
+pub async fn private_preview(id: &str) -> Result<Value, String> {
+    let (pending, wd) = {
+        let r = rt().lock().await;
+        let ap = r.approvals.iter().find(|a| a["id"] == id).ok_or("Izin sudah berakhir")?;
+        (ap.clone(), PathBuf::from(&r.work_dir))
+    };
+    let args = &pending["args"];
+    match pending["tool"].as_str() {
+        Some("browser_type") => Ok(json!({"text": args["text"].as_str().ok_or("Teks tidak sah")?})),
+        Some("write_file" | "delete_file" | "edit_file" | "edit_lumimi") => {
+            let change = snapshot_before(&wd, pending["tool"].as_str().unwrap_or(""), args)?
+                .ok_or("Perubahan tidak ada")?;
+            if change.identity() != pending["checked"] {
+                return Err("Target telah berubah".into());
+            }
+            Ok(json!({"path": change.abs, "before": change.prev, "plan": change.plan.as_ref().map(|p|p.preview())}))
+        }
+        _ => Err("Tidak ada pratinjau privat".into()),
+    }
+}
+
 pub async fn status() -> Value {
+    let mode = crate::mode::status();
     let r = rt().lock().await;
     let pending: Vec<Value> = r.approvals.iter().map(|ap| {
         let name = ap.get("tool").and_then(|x| x.as_str()).unwrap_or("");
@@ -376,21 +407,37 @@ pub async fn status() -> Value {
             "ts": ap.get("ts").cloned().unwrap_or(Value::Null),
         })
     }).collect();
+    // Hitungan untuk Chat dan Pet hanya berasal dari tugas aktif. Jangan
+    // sebarkan teks rencana, argumen atau riwayat lewat kanal antarjendela.
+    let mut active = r.active_task.clone().unwrap_or(Value::Null);
+    if active.is_object() && r.ask_seq > 0 && r.plan_seq == r.ask_seq && !r.plan.is_empty() {
+        let done = r.plan.iter().filter(|step| step["status"]=="done").count();
+        active["progress"] = json!({"done":done,"total":r.plan.len()});
+    }
     let mut allowlist: Vec<String> = r.allowed.iter().cloned().collect();
     allowlist.sort();
     json!({
         "running": r.running,
+        "environment": {
+            "version":env!("CARGO_PKG_VERSION"), "os":std::env::consts::OS,
+            "arch":std::env::consts::ARCH, "mode":mode["active"],
+            "desktop":super::extensions::DESKTOP.get().is_some()
+        },
+        "vtuberRunning": mode["vtuber"]["running"],
+        "petRunning": mode["pet"]["running"],
         "busy": r.busy,
         "workDir": r.work_dir,
         "sessionId": r.session_id,
         "historyCount": r.history.len(),
+        "budget": {"calls":r.llm_calls,"limit":MAX_LLM_CALLS_PER_TASK},
         "pendingApprovals": pending,
         "allowlist": allowlist,
         "plan": r.plan,
         "notes": { "filesTouched": r.notes_files },
         "lastEvent": if r.running { bus::last_event() } else { Value::Null },
-        "tools": loop_::TOOLS.iter().map(|t| json!({ "name": t.name, "level": t.level })).collect::<Vec<_>>(),
-        "activeTask": r.active_task.clone().unwrap_or(Value::Null),
+        "tools": loop_::TOOLS.iter().map(|t| json!({ "name": t.name, "level": t.level,
+            "availability":loop_::availability(t.name, &r.work_dir, &r.model) })).collect::<Vec<_>>(),
+        "activeTask": active,
         "parkedTasks": [],
     })
 }
@@ -514,6 +561,9 @@ pub async fn reset() -> Value {
         return json!({ "ok": false, "error": "masih memproses tugas — riwayat tidak bisa dikosongkan saat task berjalan" });
     }
     r.history.clear();
+    r.allowed.clear();
+    r.plan.clear();
+    r.llm_calls = 0;
     json!({ "ok": true })
 }
 
@@ -524,7 +574,23 @@ pub async fn reset() -> Value {
 ///   menggantung + lepas slot langsung; tak ada lagi yang mengonsumsi sinyal,
 ///   dulu flag ini menggantung sampai user memaksa approve/reject.
 pub async fn cancel() -> Value {
+    cancel_target(None).await
+}
+
+pub async fn cancel_plugin(plugin:&str){
+    let target={
+        let r=rt().lock().await;
+        if plugin.is_empty() || !r.approvals.iter().any(|a|a["args"]["plugin"]==plugin) {return;}
+        r.active_task.as_ref().and_then(|t|t["taskId"].as_str()).map(String::from)
+    };
+    if let Some(id)=target {cancel_target(Some(&id)).await;}
+}
+
+pub async fn cancel_target(task_id: Option<&str>) -> Value {
     let mut r = rt().lock().await;
+    if task_id.is_some() && task_id != r.active_task.as_ref().and_then(|t| t["taskId"].as_str()) {
+        return json!({"ok":true,"accepted":false,"stale":true});
+    }
     if !r.running {
         return json!({ "ok": true, "accepted": false });
     }
@@ -586,16 +652,25 @@ pub async fn revert(id: &str) -> Result<String, String> {
         let u = &r.undo[idx];
         (u.abs_path.clone(), u.prev_content.clone(), u.rel_path.clone())
     };
+    let target = tools::mutation_path(Path::new(&r.work_dir), &rel)?;
+    if target != abs || tools::snapshot_text(&target)? != r.undo[idx].expected {
+        return Err("Undo dibatalkan karena target atau isi berkas telah berubah".into());
+    }
     let msg = match &prev {
         None => {
-            let _ = std::fs::remove_file(&abs);
+            if r.undo[idx].expected.is_some() {
+                std::fs::remove_file(&abs).map_err(|e| format!("Undo gagal: {e}"))?;
+            }
             format!("Dikembalikan: {rel} dihapus (sebelumnya belum ada).")
         }
         Some(content) => {
-            std::fs::write(&abs, content).map_err(|e| e.to_string())?;
+            tools::replace_text(&abs, content, r.undo[idx].expected.as_deref())?;
             format!("Dikembalikan: {rel} ke isi sebelum mutasi agent ({} char).", content.chars().count())
         }
     };
+    if tools::snapshot_text(&target)? != prev {
+        return Err("Verifikasi Undo gagal".into());
+    }
     r.undo[idx].reverted = true;
     bus::emit("verification_result", &format!("revert: {rel}"));
     Ok(msg)
@@ -603,12 +678,10 @@ pub async fn revert(id: &str) -> Result<String, String> {
 
 /// Hasil ask/approve.
 pub struct AskResult {
+    pub task_id:Option<String>,
     pub ok: bool,
     pub reply: String,
-    /// Versi jawaban yang LAZY DIUCAPKAN companion: sudah tersanitasi
-    /// (tanpa markdown/kode/path) dan gepuk pendek. Kosong = tidak perlu
-    /// diucapkan (tugas greeting — ack awal sudah menjadi balasannya;
-    /// kegagalan/cancel — panel cukup menampilkan teksnya).
+    /// Kesimpulan singkat sesudah teks tampil. Kosong saat menunggu izin.
     pub speak: String,
     pub paused: bool,
     pub error: Option<String>,
@@ -788,7 +861,7 @@ pub fn sanitize_speech(text: &str) -> String {
     if n > SPEECH_MAX_CHARS {
         let cut: String = s.chars().take(SPEECH_MAX_CHARS).collect();
         match cut.rfind(['.', '!', '?', '…']) {
-            Some(p) if p >= SPEECH_MAX_CHARS / 2 => cut[..=p].to_string(),
+            Some(p) if p >= SPEECH_MAX_CHARS / 2 => cut[..p + cut[p..].chars().next().unwrap().len_utf8()].to_string(),
             _ => cut.trim_end().to_string() + "…",
         }
     } else {
@@ -798,12 +871,34 @@ pub fn sanitize_speech(text: &str) -> String {
     .to_string()
 }
 
+fn spoken_conclusion(text: &str) -> String {
+    let prose = text.split("```").next().unwrap_or("").lines()
+        .map(str::trim).skip_while(|l| l.is_empty() || l.starts_with('#'))
+        .take_while(|l| !l.is_empty() && !l.starts_with(['|', '#']))
+        .collect::<Vec<_>>().join(" ");
+    let clean = sanitize_speech(&prose);
+    let mut words = Vec::new();
+    let mut sentences = 0;
+    for word in clean.split_whitespace() {
+        if word.contains("://") || word.contains('@') || word.contains("TOKEN=") { break; }
+        words.push(word);
+        if word.ends_with(['.', '?', '!', '。', '？', '！']) {
+            sentences += 1;
+            if sentences == 2 { break; }
+        }
+    }
+    words.join(" ")
+}
+
 /// Jalankan loop dari history saat ini sampai final / paused / batas iterasi.
 /// Runtime di-lock per-langkah (lepas saat await LLM) supaya status bisa dibaca.
 /// `data_dir` = lokasi store sesi untuk persist transcript.
 async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult {
     let lang = lang_of(config_path);
-    let (work_dir, model_name) = { let r = rt().lock().await; (r.work_dir.clone(), r.model.clone()) };
+    let (work_dir, model_name, task_id) = {
+        let r = rt().lock().await;
+        (r.work_dir.clone(), r.model.clone(), r.active_task.as_ref().and_then(|t|t["taskId"].as_str()).map(String::from))
+    };
     let wd = PathBuf::from(&work_dir);
     let mut cancel_rx = cancel_receiver().await;
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -851,7 +946,7 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
                     sessions::append(data_dir, &sid, &[json!({"role":"assistant","content":"Dibatalkan oleh user."})]);
                 }
                 bus::emit("error", "dibatalkan: oleh user");
-                return AskResult { ok: true, reply: "Dibatalkan oleh user.".into(), speak: String::new(), paused: false, error: None };
+                return AskResult { task_id:None, ok: true, reply: "Dibatalkan oleh user.".into(), speak: String::new(), paused: false, error: None };
             }
         }
         if !spend_llm_call().await {
@@ -862,11 +957,11 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
             finish_run(&mut r, "stopped", Some(&msg));
             r.busy = false;
             r.active_task = None;
-            return AskResult { ok: false, reply: String::new(), speak: String::new(), paused: false, error: Some(msg) };
+            return AskResult { task_id:None, ok: false, reply: String::new(), speak: String::new(), paused: false, error: Some(msg) };
         }
         bus::emit("thinking_start", "");
         // rakit messages dari history (tool → user "[hasil tool] …").
-        let messages: Vec<ChatMessage> = {
+        let mut messages: Vec<ChatMessage> = {
             let r = rt().lock().await;
             r.history.iter().map(|m| {
                 let role = m.get("role").and_then(|x| x.as_str()).unwrap_or("user");
@@ -878,12 +973,30 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
                 }
             }).collect()
         };
+        // Detail rencana dan bukti tidak selalu ada di history yang dipangkas.
+        // Masukkan sebagai data satu giliran, tanpa menambah tulisan ke disk.
+        {
+            let r = rt().lock().await;
+            let left = (MAX_ITERATIONS - _turn - 1).min(MAX_LLM_CALLS_PER_TASK.saturating_sub(r.llm_calls) as usize);
+            if r.plan_seq == r.ask_seq && !r.plan.is_empty() || left <= 3 {
+                let plan = if r.plan_seq == r.ask_seq { r.plan.as_slice() } else { &[] };
+                messages.push(ChatMessage { role:"user".into(), content:format!(
+                    "[Status tugas, data saja] Rencana: {}. Sisa panggilan setelah ini: {left}. Jika habis, laporkan hasil terverifikasi dan pekerjaan tersisa.",
+                    json!(plan)) });
+            }
+        }
         let system = format!("{}{}", loop_::build_system(&lang, &work_dir, &model_name), memory::memory_prompt_block(root));
 
         // Panggilan LLM cancel-aware: /cancel menghentikan request yang
         // menggantung secara real-time (dulu loop cuma membaca flag antar-
         // langkah — LLM yang nge-hang tetap jalan sampai selesai).
-        let reply = match llm::llm_for_role_cancelable(config_path, "assistant", &messages, &system, &loop_::tool_defs_json(), &mut cancel_rx).await {
+        let tools = loop_::tool_defs_json();
+        let request = llm::llm_for_role_cancelable(config_path, "assistant", &messages, &system, &tools, &mut cancel_rx);
+        let Ok(response) = tokio::time::timeout_at(task_deadline.into(), request).await else {
+            timed_out = true;
+            break;
+        };
+        let reply = match response {
             Ok(ok) => ok.reply,
             Err((499, _)) => {
                 // Dibatalkan saat menunggu LLM — bukan error provider.
@@ -899,7 +1012,7 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
                     sessions::append(data_dir, &sid, &[json!({"role":"assistant","content":"Dibatalkan oleh user."})]);
                 }
                 bus::emit("error", "dibatalkan: oleh user");
-                return AskResult { ok: true, reply: "Dibatalkan oleh user.".into(), speak: String::new(), paused: false, error: None };
+                return AskResult { task_id:None, ok: true, reply: "Dibatalkan oleh user.".into(), speak: String::new(), paused: false, error: None };
             }
             Err((_, msg)) => {
                 bus::emit("error", &msg);
@@ -911,11 +1024,12 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
                 finish_run(&mut r, "failed", Some(&msg));
                 r.busy = false;
                 r.active_task = None;
-                return AskResult { ok: false, reply: String::new(), speak: String::new(), paused: false, error: Some(msg) };
+                return AskResult { task_id:None, ok: false, reply: String::new(), speak: String::new(), paused: false, error: Some(msg) };
             }
         };
 
-        let detected = loop_::detect_tool_call(&reply);
+        // Jawaban eksplisit boleh memuat contoh sintaks tool sebagai teks.
+        let detected = if reply.trim_start().starts_with("FINAL:") { None } else { loop_::detect_tool_call(&reply) };
         let (name, args, args_truncated) = match detected {
             None => {
                 // Model mendeskripsikan "sudah kusimpan" tapi tak pernah memanggil
@@ -944,7 +1058,7 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
                 // umpan-balik perbaikan format, BUKAN akhir senyap. Dulu balasan
                 // sampah ini jadi "jawaban final" — model lemah yang salah
                 // format terlihat berhenti mendadak tanpa kesempatan memperbaiki.
-                if loop_::count_tool_directives(&reply) > 0 {
+                if !reply.trim_start().starts_with("FINAL:") && loop_::count_tool_directives(&reply) > 0 {
                     parse_fails += 1;
                     empty_replies = 0;
                     if parse_fails >= PARSE_FAIL_STOP {
@@ -1070,7 +1184,9 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
         // (argumen boleh sedikit berbeda) dihentikan sebelum habis 25 langkah.
         run = if last_tool.as_deref() == Some(name.as_str()) { run + 1 } else { 1 };
         last_tool = Some(name.clone());
-        if run >= STUCK_SAME_TOOL_RUN {
+        // Membaca banyak berkas berbeda tetap kemajuan. Duplikasi identik
+        // masih dibatasi lewat seen dan seluruh giliran tetap punya anggaran.
+        if run >= STUCK_SAME_TOOL_RUN && !matches!(name.as_str(),"read_file"|"search_code"|"list_dir") {
             final_text = format!("Aku berhenti: tool {name} dipanggil {run} kali berturut-turut tanpa kemajuan. Coba perjelas instruksinya.");
             bus::emit("error", "macet: tool sama berulang");
             run_status = "stopped";
@@ -1105,19 +1221,37 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
             final_text = format!("{}\n\n⏳ Rencana kerja menunggu setujumu di panel — aku jeda sebelum mengubah apa pun.", strip_tool_directive(&reply));
             break;
         }
-        if level == Some("mutating") && !rt().lock().await.allowed.contains(&allow_key(&name, &args)) {
+        let snap = snapshot_before(&wd, &name, &args);
+        let permitted = match snap.as_ref().ok().and_then(|v|allow_key(&name,&args,v.as_ref())) {
+            Some(key)=>rt().lock().await.allowed.contains(&key),
+            None=>false,
+        };
+        if level==Some("mutating") && args_truncated {
+            final_text="Aksi diblokir karena argumen terpotong. Tinjau permintaan lengkap.".into();
+            run_status="stopped";
+            break;
+        }
+        if level == Some("mutating") && !permitted {
             // PERMISSION GATE — jeda, minta izin. Tool yang sudah di-allowlist
             // sesi (approve dengan "selalu izinkan") melewati blok ini dan
             // dieksekusi inline di bawah, dengan snapshot undo yang sama.
             bus::emit("permission_request", &name);
             let id = format!("ap_{}", crate::config::base36_pub(now_ms() as u128));
+            let checked = match &snap {
+                Ok(change) => change.as_ref().map(|c| c.identity()),
+                Err(e) => {
+                    final_text = format!("Aksi diblokir sebelum meminta izin: {e}");
+                    bus::emit("error", &final_text);
+                    break;
+                }
+            };
             let pub_args = loop_::public_tool_args(&name, &args);
             let mut r = rt().lock().await;
             while r.approvals.len() >= 8 {
                 r.approvals.remove(0);
                 bus::emit("error", "approval terlama dibuang: antrean izin penuh");
             }
-            r.approvals.push(json!({ "id": id, "tool": name, "args": args, "ts": now_ms() }));
+            r.approvals.push(json!({ "id": id, "tool": name, "args": args, "ts": now_ms(), "checked": checked }));
             push_msg(&mut r, "assistant", &strip_tool_directive(&reply));
             push_msg(&mut r, "tool", &format!("MENUNGGU PERSETUJUAN: {name} {} (id {id})", serde_json::to_string(&pub_args).unwrap_or_default().chars().take(300).collect::<String>()));
             pause_run(&mut r);
@@ -1187,15 +1321,18 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
         // Tool mutating yang lolos allowlist sesi juga tiba di sini — snapshot
         // undo wajib sama seperti jalur approve().
         let is_mutating = level == Some("mutating");
-        let snap = if is_mutating { snapshot_before(&wd, &name, &args) } else { None };
         let tool_started = std::time::Instant::now();
         // Label bus mengikuti kontrak panel (transcript.applyBus):
         //   tool_call_start → "name {json args…}"
         //   tool_call_end   → "name → hasil"
         // Dulu hanya nama telanjang — kartu aktivitas live tanpa isi & hasil.
-        bus::emit("tool_call_start", &format!("{name} {}", serde_json::to_string(&args).unwrap_or_default()));
-        let result = if loop_::is_browser_tool(&name) {
-            crate::browser::agent_exec(root, &name, &args).await
+        bus::emit("tool_call_start", &format!("{name} {}", loop_::public_tool_args(&name, &args)));
+        let result = if let Err(e) = &snap {
+            format!("ERROR: {e}")
+        } else if let Ok(Some(change))=&snap {
+            change.apply(&wd,*cancel_rx.borrow()).unwrap_or_else(|e|format!("ERROR: {e}"))
+        } else if loop_::is_browser_tool(&name) {
+            browser_step(root, &name, &args, &mut cancel_rx).await
         } else if loop_::is_motion_tool(&name) {
             let (model, role_map) = {
                 let r = rt().lock().await;
@@ -1219,6 +1356,11 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
                 }
             }
         }
+        // Ambil status browser sebelum memegang mutex runtime. Jeda interaktif
+        // harus tetap bisa dibaca dan dibatalkan dari panel.
+        let browser_notes = if loop_::is_browser_tool(&name) {
+            Some((crate::browser::captcha_note().await,crate::browser::login_note().await))
+        } else { None };
         let mut r = rt().lock().await;
         // Observability: catat eksekusi tool ke store (fail-soft) — argumen
         // lewat public_tool_args, isi file direraksi store::redact_args.
@@ -1232,18 +1374,21 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
             // Mutasi tereksekusi pada tugas ini → plan-approval dilucuti
             // (kontrak: gate hanya SEBELUM mutasi pertama).
             r.mutated = true;
-            if !result.starts_with("ERROR") {
-                if let Some((rel, abs, prev)) = snap {
-                    record_undo(&mut r, rel, abs, prev);
+            if !result.starts_with("ERROR") && !result.ends_with("tanpa penulisan") {
+                if let Ok(Some(snap)) = snap {
+                    record_undo(&mut r, snap);
                 }
             }
         }
+        if needs_review(&name,&result) {
+            run_status="stopped";
+            final_text=review_message(&name,&result);
+            break;
+        }
         // Captcha terdeteksi oleh inspect → jeda untuk user, bukan keputusan model.
-        if loop_::is_browser_tool(&name) {
-            let note = crate::browser::captcha_note().await;
+        if let Some((note,lnote)) = browser_notes {
             if let Some(kind) = note.get("captcha").and_then(|k| k.as_str()) {
                 let id = format!("ap_{}", crate::config::base36_pub(now_ms() as u128));
-                let mut r = rt().lock().await;
                 push_msg(&mut r, "assistant", &strip_tool_directive(&reply));
                 push_msg(&mut r, "tool", &format!("[{name}] {result}{result_suffix}"));
                 r.approvals.push(json!({ "id": id, "kind": "captcha", "tool": name, "args": { "captcha": kind }, "ts": now_ms() }));
@@ -1257,10 +1402,8 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
             // user langsung di jendela browser (tool type menolak field
             // rahasia). Setelah user login & menekan lanjut, loop memeriksa
             // ulang halaman dan tugas berlanjut dari state yang sama.
-            let lnote = crate::browser::login_note().await;
             if let Some(hint) = lnote.get("login").and_then(|k| k.as_str()) {
                 let id = format!("ap_{}", crate::config::base36_pub(now_ms() as u128));
-                let mut r = rt().lock().await;
                 push_msg(&mut r, "assistant", &strip_tool_directive(&reply));
                 push_msg(&mut r, "tool", &format!("[{name}] {result}{result_suffix}\n{hint}"));
                 r.approvals.push(json!({ "id": id, "kind": "login", "tool": name, "args": {}, "ts": now_ms() }));
@@ -1287,16 +1430,8 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
         };
     }
     let final_clean = strip_tool_directive(&final_text);
-    // Versi UCAPAN laporan akhir (aturan alur respons #3): sanitasi markdown/
-    // kode/path + gepuk kalimat. Tugas greeting tidak diucapkan lagi — ack
-    // klasifikasi sudah menjadi balasan sapaannya; jawaban penuh tetap di
-    // panel. Paused TETAP diucapkan: teksnya instruksi ke user (izin/captcha).
-    let task_type = { let r = rt().lock().await; r.task_type.clone() };
-    let speak = if task_type == "greeting" {
-        String::new()
-    } else {
-        sanitize_speech(&final_clean)
-    };
+    // Awal laporan berisi kesimpulan. Kartu izin tidak dibacakan sebagai hasil.
+    let speak = if paused { String::new() } else { spoken_conclusion(&final_clean) };
     if !paused {
         bus::emit("final_answer", "");
         // Run selesai untuk semua jalur non-pause (final normal, macet,
@@ -1319,10 +1454,20 @@ async fn run_loop(config_path: &Path, root: &Path, data_dir: &Path) -> AskResult
         // Jalur error LLM sudah return di atas — tidak menulis giliran gagal.
         let sid = r.session_id.clone();
         if !sid.is_empty() {
-            sessions::append(data_dir, &sid, &[json!({"role":"assistant","content":&final_clean})]);
+            sessions::append(data_dir, &sid, &[json!({"role":"assistant","content":&final_clean,"taskId":task_id})]);
         }
     }
-    AskResult { ok: true, reply: final_clean, speak, paused, error: None }
+    AskResult { task_id, ok: true, reply: final_clean, speak, paused, error: None }
+}
+
+fn needs_review(name:&str,result:&str)->bool {
+    result.starts_with("ERROR") && matches!(name,"browser_click"|"browser_type"|"browser_open"|"browser_navigate"|"browser_history"|"desktop_action"|"mcp_call"|"edit_lumimi")
+}
+fn review_message(name:&str,result:&str)->String {
+    if name=="mcp_call" {
+        return "Perlu diperiksa. Panggilan plugin gagal atau terputus. Periksa layanan sebelum menjalankan lagi.".into();
+    }
+    format!("Perlu diperiksa. {name} dihentikan tanpa percobaan ulang. {}",first_line(result,280))
 }
 
 fn clip_tool(s: &str) -> String {
@@ -1350,17 +1495,76 @@ fn first_line(s: &str, max: usize) -> String {
 /// Snapshot isi file SEBELUM tool mutasi (write/edit/delete). None utk tool
 /// non-file. Return (relPath, absPath, prevContent). prevContent None = file
 /// belum ada (revert = hapus).
-fn snapshot_before(work_dir: &Path, name: &str, args: &Value) -> Option<(String, PathBuf, Option<String>)> {
-    if !matches!(name, "write_file" | "edit_file" | "delete_file") {
-        return None;
+async fn browser_step(root: &Path, name: &str, args: &Value, cancel: &mut tokio::sync::watch::Receiver<bool>) -> String {
+    tokio::select! {
+        biased;
+        _ = crate::llm_sched::wait_cancel(cancel) =>
+            "ERROR: Browser dihentikan. Periksa efek yang sudah terjadi sebelum mengulang.".into(),
+        response = crate::browser::agent_exec(root, name, args) => response,
+    }
+}
+
+struct FileChange {
+    plan: Option<super::self_edit::Plan>,
+    rel: String,
+    abs: PathBuf,
+    prev: Option<String>,
+    expected: Option<String>,
+}
+
+impl FileChange {
+    fn apply(&self,dir:&Path,cancelled:bool)->Result<String,String>{
+        if self.plan.is_some(){return Err("Edit sumber hanya melalui pengujian terisolasi".into());}
+        if cancelled{return Err("Dibatalkan".into());}
+        if tools::mutation_path(dir,&self.rel)?!=self.abs || tools::snapshot_text(&self.abs)?!=self.prev{
+            return Err("Target atau isi berubah sejak peninjauan".into());
+        }
+        if self.expected==self.prev{return Ok(format!("Isi {} sudah sama, tanpa penulisan",self.rel));}
+        if let Some(value)=&self.expected{
+            if let Some(parent)=self.abs.parent(){std::fs::create_dir_all(parent).map_err(|e|e.to_string())?;}
+            if tools::mutation_path(dir,&self.rel)?!=self.abs{return Err("Target berubah".into());}
+            tools::replace_text(&self.abs,value,self.prev.as_deref())?;
+        }else{
+            std::fs::remove_file(&self.abs).map_err(|e|e.to_string())?;
+        }
+        if tools::snapshot_text(&self.abs)?!=self.expected{return Err("Perlu diperiksa. Hasil baca ulang berbeda".into());}
+        Ok(format!("Perubahan {} terverifikasi",self.rel))
+    }
+    // Ikat izin ke path final dan isi sebelum perubahan tanpa menyalin isi ke bus.
+    fn identity(&self) -> Value {
+        use sha2::{Digest, Sha256};
+        if let Some(plan)=&self.plan {return plan.preview();}
+        json!([self.abs, self.prev.as_ref().map(|s| format!("{:x}", Sha256::digest(s.as_bytes())))])
+    }
+}
+
+fn snapshot_before(work_dir: &Path, name: &str, args: &Value) -> Result<Option<FileChange>, String> {
+    if !matches!(name, "write_file" | "edit_file" | "delete_file" | "edit_lumimi") {
+        return Ok(None);
     }
     let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
     if rel.is_empty() {
-        return None;
+        return Err("Path kosong".into());
     }
-    let abs = tools::safe_path(work_dir, &rel).ok()?;
-    let prev = std::fs::read_to_string(&abs).ok();
-    Some((rel, abs, prev))
+    let abs = if name=="edit_lumimi" {tools::safe_path(work_dir,&rel)?} else {tools::mutation_path(work_dir, &rel)?};
+    let prev = tools::snapshot_text(&abs)?;
+    let field = |k: &str| args[k].as_str().ok_or_else(|| format!("Argumen {k} tidak valid"));
+    let expected = match name {
+        "write_file" => Some(field("content")?.to_owned()),
+        "edit_file" | "edit_lumimi" => {
+            let old=field("old")?;
+            let before=prev.as_deref().ok_or("File tidak ditemukan")?;
+            if old.is_empty() || before.matches(old).count()!=1{return Err("Pilih teks lama yang muncul tepat sekali".into());}
+            Some(before.replacen(old,field("new")?,1))
+        },
+        "delete_file" if prev.is_none()=>return Err("File tidak ditemukan".into()),
+        _ => None,
+    };
+    if expected.as_ref().is_some_and(|s|s.len()>4*1024*1024 || s.contains('\0')){return Err("Teks baru tidak dapat dipulihkan".into());}
+    let plan = if name=="edit_lumimi" {
+        Some(super::self_edit::plan(&abs,prev.as_deref().ok_or("Sumber hilang")?,expected.as_deref().ok_or("Diff kosong")?)?)
+    }else{None};
+    Ok(Some(FileChange { rel, abs, prev, expected, plan }))
 }
 
 /// Catat rekaman undo + tandai file tersentuh (notes). Cap MAX_UNDO (FIFO).
@@ -1368,12 +1572,17 @@ fn snapshot_before(work_dir: &Path, name: &str, args: &Value) -> Option<(String,
 /// pertama = kondisi ASLI sebelum rantai mutasi, satu-satunya revert yang
 /// bermakna (padanan execTool TS; tanpa ini revert pasca-mutasi-kedua
 /// mengembalikan state antara, bukan state asli).
-fn record_undo(r: &mut Runtime, rel: String, abs: PathBuf, prev: Option<String>) {
-    let dup = r.undo.iter().any(|u| u.abs_path == abs && !u.reverted);
-    if !dup {
+fn record_undo(r: &mut Runtime, change: FileChange) {
+    if change.plan.is_some(){return;} // Backup permanen. Undo biasa tidak boleh melewati tes.
+    let FileChange { rel, abs, prev, expected, .. } = change;
+    if let Some(u) = r.undo.iter_mut().find(|u| u.abs_path == abs && !u.reverted) {
+        // Suntingan pengguna memutus rantai Undo sebelumnya.
+        if u.expected != prev { u.prev_content = prev; }
+        u.expected = expected;
+    } else {
         r.undo_seq += 1;
         let id = format!("un_{}_{}", crate::config::base36_pub(now_ms() as u128), r.undo_seq);
-        r.undo.push(UndoRec { id, rel_path: rel.clone(), abs_path: abs, prev_content: prev, ts: now_ms(), reverted: false });
+        r.undo.push(UndoRec { id, rel_path: rel.clone(), abs_path: abs, prev_content: prev, expected, ts: now_ms(), reverted: false });
         if r.undo.len() > MAX_UNDO {
             let drop = r.undo.len() - MAX_UNDO;
             r.undo.drain(0..drop);
@@ -1393,7 +1602,11 @@ fn record_undo(r: &mut Runtime, rel: String, abs: PathBuf, prev: Option<String>)
 /// hanya dikirim saat start membeku usang).
 pub async fn set_model_context(model: &str, role_map: Value) {
     let mut r = rt().lock().await;
+    if r.busy || r.paused || !r.approvals.is_empty() {
+        return;
+    }
     if !model.trim().is_empty() {
+        if r.model != model.trim() { r.role_map = Value::Null; }
         r.model = model.trim().to_string();
     }
     if role_map.is_object() {
@@ -1406,6 +1619,10 @@ pub async fn set_model_context(model: &str, role_map: Value) {
 /// (dipakai hand-off chat/panggung — percakapan companion selalu berlabuh ke
 /// sesi run, terpisah dari pilihan manual rail).
 pub async fn ask(config_path: &Path, root: &Path, data_dir: &Path, text: &str, session: Option<&str>) -> AskResult {
+    if text.trim().is_empty() || text.chars().count() > 24000 {
+        return AskResult { task_id:None, ok:false, reply:String::new(), speak:String::new(), paused:false,
+            error:Some("Tulis instruksi sepanjang 1–24.000 karakter.".into()) };
+    }
     if session == Some("run") {
         // Bind GAGAL saat busy → ask di bawah menolak dengan pesan yang sama;
         // bind sukses = runtime berlabuh ke sesi run sebelum tugas jalan.
@@ -1428,10 +1645,10 @@ pub async fn ask(config_path: &Path, root: &Path, data_dir: &Path, text: &str, s
             } else {
                 "masih ada tugas yang sedang berjalan — tunggu selesai atau batalkan dulu".to_string()
             };
-            return AskResult { ok: false, reply: String::new(), speak: String::new(), paused: false, error: Some(msg) };
+            return AskResult { task_id:None, ok: false, reply: String::new(), speak: String::new(), paused: false, error: Some(msg) };
         }
         if !r.approvals.is_empty() {
-            return AskResult { ok: false, reply: String::new(), speak: String::new(), paused: false, error: Some("agent sedang menunggu keputusanmu di panel — setujui atau tolak dulu".into()) };
+            return AskResult { task_id:None, ok: false, reply: String::new(), speak: String::new(), paused: false, error: Some("agent sedang menunggu keputusanmu di panel — setujui atau tolak dulu".into()) };
         }
         r.running = true;
         r.busy = true;
@@ -1444,8 +1661,9 @@ pub async fn ask(config_path: &Path, root: &Path, data_dir: &Path, text: &str, s
         let sid = r.session_id.clone();
         r.run_id = None;
         r.run_seq = 0;
-        let t: String = text.chars().take(4000).collect();
-        let tid = format!("t_{}", r.next_task_seq);
+        let t = text.to_string();
+        r.run_id=store::begin_run(&sid,&t,&r.model);
+        let tid = r.run_id.map(|id|format!("run_{id}")).unwrap_or_else(||format!("local_{}_{}",now_ms(),r.next_task_seq));
         r.next_task_seq += 1;
         // Tugas baru = kontrak plan-approval di-reset: plan tugas lampau
         // tetap terlihat tapi tidak menggerbangi tugas ini.
@@ -1458,22 +1676,15 @@ pub async fn ask(config_path: &Path, root: &Path, data_dir: &Path, text: &str, s
         // tugas diketahui, lalu memberi ack sesuai konteks (#2). Salah ketik
         // klasifikasi hanya mengubah diksi ack, bukan eksekusi.
         let ctype = classify_task(&t);
-        r.task_type = ctype.to_string();
         r.active_task = Some(json!({ "taskId": tid, "prompt": t.chars().take(120).collect::<String>(), "status": "running" }));
         push_msg(&mut r, "user", &t);
         bus::emit("task_classified", ctype);
-        // Run observability dimulai SETELAH tugas dikenal — catat teks tugas
-        // agar run_history bisa menemukannya. Fail-soft.
-        {
-            let model_now = r.model.clone();
-            r.run_id = store::begin_run(&sid, &t, &model_now);
-        }
         // Persist giliran user ke sesi terikat SEBELUM loop (tugas jalan lama
         // pun sudah tercatat; approval resume menambah giliran final nanti).
         let sid = r.session_id.clone();
         drop(r);
         if !sid.is_empty() {
-            sessions::append(data_dir, &sid, &[json!({"role":"user","content":&t})]);
+            sessions::append(data_dir, &sid, &[json!({"role":"user","content":&t,"taskId":tid})]);
         }
     }
     run_loop(config_path, root, data_dir).await
@@ -1482,8 +1693,11 @@ pub async fn ask(config_path: &Path, root: &Path, data_dir: &Path, text: &str, s
 /// POST /api/assistant/modify {taskId?, text} — ganti tugas. Model core sinkron:
 /// tanpa antrean parked penuh, "modify" = batalkan tugas aktif (kooperatif) lalu
 /// jalankan pengganti di background. Return {ok, taskId, target}.
-pub async fn modify(config_path: &Path, root: &Path, data_dir: &Path, _task_id: &str, text: &str) -> Value {
-    let text: String = text.chars().take(4000).collect();
+pub async fn modify(config_path: &Path, root: &Path, data_dir: &Path, task_id: &str, text: &str) -> Value {
+    if text.chars().count() > 24000 {
+        return json!({"ok":false,"error":"Instruksi melebihi 24.000 karakter."});
+    }
+    let text = text.to_string();
     if text.trim().is_empty() {
         return json!({ "ok": false, "error": "teks task kosong" });
     }
@@ -1503,7 +1717,11 @@ pub async fn modify(config_path: &Path, root: &Path, data_dir: &Path, _task_id: 
         // - berjalan: set sinyal batal (dibaca loop/LLM/run_command real-time).
         {
             let mut r = rt().lock().await;
+            if !r.busy || (!task_id.is_empty() && r.active_task.as_ref().is_some_and(|t|t["taskId"]!=task_id)) {
+                return json!({"ok":false,"error":"Tugas aktif sudah berubah"});
+            }
             if r.paused {
+                finish_run(&mut r,"cancelled",Some("Diganti pengguna"));
                 r.approvals.clear();
                 r.busy = false;
                 r.paused = false;
@@ -1528,15 +1746,12 @@ pub async fn modify(config_path: &Path, root: &Path, data_dir: &Path, _task_id: 
             }
             let _ = ask(&cp, &rt_root, &rt_data, &replacement, None).await;
         });
-        let tid = {
-            let r = rt().lock().await;
-            format!("t_{}", r.next_task_seq)
-        };
-        json!({ "ok": true, "taskId": tid, "target": "active" })
+        // ID baru diterbitkan store saat tugas memperoleh slot.
+        json!({ "ok": true, "target": "active", "pending": true })
     } else {
         // Idle → jalankan sebagai tugas baru (foreground).
         let r = ask(config_path, root, data_dir, &text, None).await;
-        json!({ "ok": r.ok, "reply": r.reply, "speak": r.speak, "paused": r.paused, "target": "idle" })
+        json!({ "ok": r.ok, "taskId":r.task_id, "reply": r.reply, "speak": r.speak, "paused": r.paused, "target": "idle" })
     }
 }
 
@@ -1548,16 +1763,21 @@ pub async fn approve(config_path: &Path, root: &Path, data_dir: &Path, id: &str,
         let mut r = rt().lock().await;
         let idx = r.approvals.iter().position(|a| a.get("id").and_then(|x| x.as_str()) == Some(id));
         match idx {
-            Some(i) => Some(r.approvals.remove(i)),
+            Some(i) if approve_it && r.approvals[i]["tool"]=="edit_lumimi" && r.approvals[i]["confirmed"]!=true => {
+                return AskResult{task_id:None,ok:false,reply:String::new(),speak:String::new(),paused:true,
+                    error:Some("Edit sumber memerlukan persetujuan dari jendela utama Lumimi".into())};
+            }
+            Some(i) => {
+                r.paused = false;
+                Some(r.approvals.remove(i))
+            }
             None => None,
         }
     };
-    let pending = match pending {
+    let mut pending = match pending {
         Some(p) => p,
-        None => return AskResult { ok: false, reply: String::new(), speak: String::new(), paused: false, error: Some(format!("approval tidak dikenal: {id}")) },
+        None => return AskResult { task_id:None, ok: false, reply: String::new(), speak: String::new(), paused: false, error: Some(format!("approval tidak dikenal: {id}")) },
     };
-    // Loop akan dilanjutkan di bawah — keadaan pause berakhir di sini.
-    rt().lock().await.paused = false;
     let mut cancel_rx = cancel_receiver().await;
     let name = pending.get("tool").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let args = pending.get("args").cloned().unwrap_or(json!({}));
@@ -1567,15 +1787,39 @@ pub async fn approve(config_path: &Path, root: &Path, data_dir: &Path, id: &str,
     // Captcha & login: bukan eksekusi tool. "Lanjut" = inspect ulang halaman;
     // bila captcha/login masih ada, kartu dikembalikan dan loop tidak jalan.
     let kind = pending.get("kind").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    if !approve_it && matches!(kind.as_str(),"captcha"|"login"|"plan") {
+        let mut r = rt().lock().await;
+        let message = if kind == "plan" {
+            r.plan_seq = 0;
+            r.plan_ok = false;
+            push_msg(&mut r,"tool","User MENOLAK rencana kerja.");
+            "Aku menghentikan tugas karena rencananya kamu tolak."
+        } else { "Aku menghentikan tugas sesuai permintaanmu." };
+        push_msg(&mut r,"assistant",message);
+        finish_run(&mut r,"cancelled",None);
+        r.busy = false;
+        r.active_task = None;
+        bus::emit("permission_resolved","ditolak");
+        if !r.session_id.is_empty() {
+            sessions::append(data_dir,&r.session_id,&[json!({"role":"assistant","content":message})]);
+        }
+        return AskResult {task_id:None,ok:true,reply:message.into(),speak:String::new(),paused:false,error:None};
+    }
     if kind == "captcha" || kind == "login" {
         let result = crate::browser::agent_exec(root, "browser_inspect", &json!({})).await;
+        // Putaran pemeriksaan baru perlu kartu baru agar bisa diputuskan lagi.
+        pending["id"] = json!(format!("ap_{}_next",crate::config::base36_pub(now_ms() as u128)));
         if crate::browser::captcha_note().await.get("captcha").is_some() {
-            rt().lock().await.approvals.push(pending);
-            return AskResult { ok: false, reply: String::new(), speak: String::new(), paused: true, error: Some("captcha masih terdeteksi — selesaikan dulu di jendela browser".into()) };
+            let mut r = rt().lock().await;
+            r.paused = true;
+            r.approvals.push(pending);
+            return AskResult { task_id:None, ok: false, reply: String::new(), speak: String::new(), paused: true, error: Some("captcha masih terdeteksi — selesaikan dulu di jendela browser".into()) };
         }
         if crate::browser::login_note().await.get("login").is_some() {
-            rt().lock().await.approvals.push(pending);
-            return AskResult { ok: false, reply: String::new(), speak: String::new(), paused: true, error: Some("masih di halaman login — selesaikan login dulu di jendela browser (password/OTP diisi kamu sendiri), lalu tekan lanjut".into()) };
+            let mut r = rt().lock().await;
+            r.paused = true;
+            r.approvals.push(pending);
+            return AskResult { task_id:None, ok: false, reply: String::new(), speak: String::new(), paused: true, error: Some("masih di halaman login — selesaikan login dulu di jendela browser (password/OTP diisi kamu sendiri), lalu tekan lanjut".into()) };
         }
         let mut r = rt().lock().await;
         push_msg(&mut r, "tool", &format!("[browser_inspect] {result}"));
@@ -1585,36 +1829,50 @@ pub async fn approve(config_path: &Path, root: &Path, data_dir: &Path, id: &str,
         return run_loop(config_path, root, data_dir).await;
     }
 
-    // Plan approval (Fase 2): bukan eksekusi tool — hanya menandai rencana
-    // disetujui (approve) atau dilucuti (reject, agar task tidak menggantung)
-    // lalu resume loop. `always` tidak berlaku di sini (bukan allowlist tool).
-    if pending.get("kind").and_then(|x| x.as_str()) == Some("plan") {
+    // Persetujuan rencana tidak memberi izin eksekusi alat.
+    if kind == "plan" {
         let mut r = rt().lock().await;
         r.plan_ok = true;
-        if approve_it {
-            push_msg(&mut r, "tool", "User MENYETUJUI rencana kerja — lanjutkan eksekusi sesuai rencana.");
-        } else {
-            push_msg(&mut r, "tool", "User MENOLAK rencana kerja. Revisi pendekatan atau tanyakan user; jangan eksekusi rencana yang ditolak.");
-        }
+        push_msg(&mut r, "tool", "User MENYETUJUI rencana kerja — lanjutkan eksekusi sesuai rencana.");
         drop(r);
-        bus::emit("permission_resolved", &format!("{}: rencana kerja", if approve_it { "disetujui" } else { "ditolak" }));
+        bus::emit("permission_resolved", "disetujui: rencana kerja");
         return run_loop(config_path, root, data_dir).await;
     }
 
     bus::emit("permission_resolved", &format!("{}: {name}", if approve_it { "disetujui" } else { "ditolak" }));
 
     if approve_it {
-        if always {
-            let key = allow_key(&name, &args);
-            rt().lock().await.allowed.insert(key);
-            bus::emit("permission_resolved", &format!("diizinkan untuk sesi ini: {name}"));
-        }
-        // Snapshot undo SEBELUM tool mutasi file (write/edit/delete) dieksekusi.
-        let snap = snapshot_before(&wd, &name, &args);
-        bus::emit("tool_call_start", &format!("{name} {}", serde_json::to_string(&args).unwrap_or_default()));
+        let snap = snapshot_before(&wd, &name, &args).and_then(|change| {
+            if let (Some(c), Some(old)) = (&change, pending.get("checked")) {
+                if c.identity() != *old {
+                    return Err("Target berubah sejak permintaan izin. Tinjau ulang perubahan.".into());
+                }
+            }
+            Ok(change)
+        });
+        let grant=snap.as_ref().ok().filter(|_|always).and_then(|v|allow_key(&name,&args,v.as_ref()));
+        let private = super::extensions::once(&name);
+        let label = if private { json!({}) } else { loop_::public_tool_args(&name, &args) };
+        bus::emit("tool_call_start", &format!("{name} {label}"));
         let tool_started = std::time::Instant::now();
-        let result = if loop_::is_browser_tool(&name) {
-            crate::browser::agent_exec(root, &name, &args).await
+        let result = if let Err(e) = &snap {
+            format!("ERROR: {e}")
+        } else if let Ok(Some(change))=&snap {
+            if let Some(plan)=&change.plan {
+                plan.execute(change.prev.as_deref().unwrap_or(""),change.expected.as_deref().unwrap_or(""),&mut cancel_rx)
+                    .await.unwrap_or_else(|e|format!("ERROR: {e}"))
+            } else {
+                change.apply(&wd,*cancel_rx.borrow()).unwrap_or_else(|e|format!("ERROR: {e}"))
+            }
+        } else if name == "lumimi_setting" {
+            crate::config::approved_setting(config_path, &args).unwrap_or_else(|e| format!("ERROR: {e}"))
+        } else if private {
+            tokio::select! {
+                _ = cancel_rx.wait_for(|cancel| *cancel) => "ERROR: dibatalkan, periksa dampak sebelum mengulang".into(),
+                out = super::extensions::approved(root, &name, &args) => out.unwrap_or_else(|e| format!("ERROR: {e}")),
+            }
+        } else if loop_::is_browser_tool(&name) {
+            browser_step(root, &name, &args, &mut cancel_rx).await
         } else if loop_::is_motion_tool(&name) {
             let (model, role_map) = {
                 let r = rt().lock().await;
@@ -1624,25 +1882,42 @@ pub async fn approve(config_path: &Path, root: &Path, data_dir: &Path, id: &str,
         } else {
             loop_::exec_tool(root, &wd, &name, &args, &mut cancel_rx).await
         };
-        bus::emit("tool_call_end", &format!("{name} → {}", first_line(&result, 160)));
         let ok = !result.starts_with("ERROR");
+        if let Some(key)=grant.filter(|_|ok && !*cancel_rx.borrow()) {
+            rt().lock().await.allowed.insert(key);
+            bus::emit("permission_resolved", &format!("diizinkan untuk sesi ini: {name}"));
+        }
+        let logged = if !private { result.as_str() } else if ok { "ok" } else { "ERROR" };
+        bus::emit("tool_call_end", &format!("{name} → {}", first_line(logged, 160)));
         let mut r = rt().lock().await;
         {
             r.run_seq += 1;
             if let Some(rid) = r.run_id {
-                store::log_tool(rid, r.run_seq, &name, loop_::tool_level(&name).unwrap_or("safe"), &loop_::public_tool_args(&name, &args), &result, tool_started.elapsed().as_millis() as u64);
+                store::log_tool(rid, r.run_seq, &name, loop_::tool_level(&name).unwrap_or("safe"), &label, logged, tool_started.elapsed().as_millis() as u64);
             }
         }
         // Mutasi tereksekusi pada tugas ini → plan-approval dilucuti.
         if loop_::tool_level(&name) == Some("mutating") {
             r.mutated = true;
         }
-        if ok {
-            if let Some((rel, abs, prev)) = snap {
-                record_undo(&mut r, rel, abs, prev);
+        if ok && !result.ends_with("tanpa penulisan") {
+            if let Ok(Some(snap)) = snap {
+                record_undo(&mut r, snap);
             }
         }
         push_msg(&mut r, "tool", &format!("[{name}] {}", clip_tool(&result)));
+        if needs_review(&name,&result) {
+            let reply=review_message(&name,&result);
+            finish_run(&mut r,"stopped",Some(&reply));
+            r.busy=false;
+            r.paused=false;
+            r.active_task=None;
+            push_msg(&mut r,"assistant",&reply);
+            if !r.session_id.is_empty() {
+                sessions::append(data_dir,&r.session_id,&[json!({"role":"assistant","content":reply})]);
+            }
+            return AskResult {task_id:None,ok:true,reply,speak:String::new(),paused:false,error:None};
+        }
     } else {
         let mut r = rt().lock().await;
         push_msg(&mut r, "tool", &format!("User MENOLAK menjalankan {name}. Cari pendekatan lain atau tanyakan."));
@@ -1669,6 +1944,14 @@ mod tests {
         assert_eq!(classify_task("refactor fungsi parse"), "coding");
         assert_eq!(classify_task("jelaskan cara kerja promise"), "general");
         assert_eq!(classify_task(""), "general");
+    }
+
+    #[test]
+    fn kesimpulan_lisan_tanpa_rincian_teknis() {
+        assert_eq!(spoken_conclusion("# Audit\n\nAku periksa **tiga** berkas. Dua perlu revisi. Rinciannya berikut.\n\n```rs\nlet a=0;\n```"), "Aku periksa tiga berkas. Dua perlu revisi.");
+        assert_eq!(spoken_conclusion("```js\nalert(1)\n```"), "");
+        assert_eq!(strip_tool_directive("FINAL: Aku belum bisa membuka berkas."), "Aku belum bisa membuka berkas.");
+        assert!(sanitize_speech(&format!("{}…{}", "a".repeat(300), "b".repeat(100))).ends_with('…'));
     }
 
     #[test]
@@ -1713,6 +1996,33 @@ mod tests {
         let f = dir.join("config.json");
         std::fs::write(&f, r#"{"activeId":"m","connections":[{"id":"m","provider":"mock"}]}"#).unwrap();
         f
+    }
+
+    #[tokio::test]
+    async fn batal_login_dan_instruksi_panjang() {
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let cfg = mock_config(root);
+        let data = root.join("data");
+        stop().await;
+        start("", "", Value::Null).await;
+        let text = format!("{} akhir","a".repeat(6000));
+        assert!(ask(&cfg,root,&data,&text,None).await.ok);
+        assert!(rt().lock().await.history.iter().any(|m|m["content"]==text));
+        assert!(!ask(&cfg,root,&data,&"x".repeat(24001),None).await.ok);
+        for kind in ["login","captcha"] {
+            {
+                let mut r = rt().lock().await;
+                r.busy = true;
+                r.paused = true;
+                r.approvals.push(json!({"id":"test","kind":kind,"tool":"browser_inspect"}));
+            }
+            let result = approve(&cfg,root,&data,"test",false,false).await;
+            assert!(result.ok && !result.paused);
+            assert!(!is_busy().await);
+        }
+        stop().await;
     }
 
     #[tokio::test]
@@ -1804,6 +2114,15 @@ mod tests {
         // id asing → ditolak; history tak tersentuh.
         assert!(bind_session(&data, "s_hilang").await.is_err());
         assert_eq!(rt().lock().await.history.len(), 2);
+        {
+            let mut r = rt().lock().await;
+            r.work_dir = dir.to_string_lossy().to_string();
+            r.allowed.insert("edit_file:.".into());
+        }
+        bind_session(&data, &bid).await.unwrap();
+        let state = status().await;
+        assert_eq!(state["workDir"], "");
+        assert_eq!(state["allowlist"], json!([]));
         stop().await;
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1914,18 +2233,144 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn progres_tidak_mewarisi_rencana_sebelumnya() {
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
+        stop().await;
+        {
+            let mut r = rt().lock().await;
+            r.running = true;
+            r.active_task = Some(json!({"taskId":"run_3"}));
+            r.ask_seq = 3;
+            r.plan_seq = 2;
+            r.plan = vec![json!({"task":"privat","status":"done"}),json!({"status":"pending"})];
+        }
+        assert!(status().await["activeTask"]["progress"].is_null());
+        rt().lock().await.plan_seq=3;
+        assert_eq!(status().await["activeTask"]["progress"],json!({"done":1,"total":2}));
+        stop().await;
+    }
+
+    #[tokio::test]
+    async fn edit_sumber_tidak_bisa_disetujui_hanya_lewat_http() {
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
+        stop().await;
+        let wd = tempfile::tempdir().unwrap();
+        let dir = wd.path();
+        let cfg = mock_config(dir);
+        let plan = json!({"source":"lip-sync.ts", "before":"lama", "after":"baru"});
+        {
+            let mut r = rt().lock().await;
+            r.running = true;
+            r.busy = true;
+            r.paused = true;
+            r.approvals.push(json!({"id":"lumimi","tool":"edit_lumimi","checked":plan}));
+        }
+        let answer = approve(&cfg,dir,&dir.join("data"),"lumimi",true,true).await;
+        assert!(!answer.ok && answer.paused);
+        assert!(confirm_source("lumimi", &json!({"after":"berbeda"})).await.is_err());
+        assert!(confirm_source("lumimi",&plan).await.is_ok());
+        stop().await;
+        assert!(confirm_source("lumimi",&plan).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn pratinjau_privat_terikat_izin_dan_snapshot() {
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
+        stop().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("review.txt");
+        std::fs::write(&path, "isi awal").unwrap();
+        let args = json!({"path":"review.txt","content":"isi baru"});
+        let change = snapshot_before(dir.path(), "write_file", &args).unwrap().unwrap();
+        {
+            let mut r = rt().lock().await;
+            r.running = true;
+            r.work_dir = dir.path().to_string_lossy().into_owned();
+            r.approvals.push(json!({"id":"a","tool":"browser_type","args":{"text":"privat"}}));
+            r.approvals.push(json!({"id":"b","tool":"write_file","args":args,"checked":change.identity()}));
+        }
+        assert_eq!(private_preview("a").await.unwrap()["text"], "privat");
+        assert_eq!(private_preview("b").await.unwrap()["before"], "isi awal");
+        let public = status().await["pendingApprovals"].to_string();
+        assert!(!public.contains("privat") && !public.contains("isi awal"));
+        std::fs::write(&path, "perubahan pengguna").unwrap();
+        assert!(private_preview("b").await.is_err());
+        stop().await;
+        assert!(private_preview("a").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn skill_tidak_mewarisi_selalu_izinkan() {
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
+        stop().await;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("data/extensions/weekly");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), "Contoh panduan privat").unwrap();
+        let list=super::super::extensions::manage(root.path(),json!({"op":"list"})).await.unwrap();
+        super::super::extensions::manage(root.path(),json!({"op":"enable","plugin":"weekly","enabled":true,"revision":list["plugins"][0]["revision"]})).await.unwrap();
+        let cfg = mock_config(root.path());
+        {
+            let mut r = rt().lock().await;
+            r.running = true;
+            r.busy = true;
+            r.approvals.push(json!({"id":"skill","tool":"skill_read","args":{"plugin":"weekly"}}));
+        }
+        let out = approve(&cfg,root.path(),&root.path().join("data"),"skill",true,true).await;
+        assert!(out.ok);
+        let r = rt().lock().await;
+        assert!(r.allowed.is_empty());
+        assert!(r.history.iter().any(|m| m["role"]=="tool" && m["content"].as_str().unwrap_or("").contains("Contoh panduan privat")));
+        drop(r);
+        stop().await;
+    }
+
+    #[tokio::test]
+    async fn pengaturan_lumimi_izin_sekali_tanpa_folder() {
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
+        stop().await;
+        let wd = tmp_dir("setting");
+        let cfg = mock_config(&wd);
+        assert_eq!(loop_::tool_level("lumimi_setting"), Some("mutating"));
+        assert!(loop_::validate_args("lumimi_setting", &json!({"key":"apiKey","value":"x"})).is_some());
+        assert!(loop_::validate_args("lumimi_setting", &json!({"key":"goal","value":"100"})).is_some());
+        assert!(loop_::validate_args("lumimi_setting", &json!({"key":"quietStart","value":"25:00"})).is_some());
+        crate::config::approved_setting(&cfg, &json!({"key":"awaySpeak","value":"false"})).unwrap();
+        for consent in [false, true] {
+            {
+                let mut r = rt().lock().await;
+                r.running = true;
+                r.busy = true;
+                r.work_dir.clear();
+                r.approvals.push(json!({"id":"setting","tool":"lumimi_setting",
+                    "args":{"key":"tone","value":"warm"}}));
+            }
+            let res = approve(&cfg, &wd, &wd.join("data"), "setting", consent, true).await;
+            assert!(res.ok);
+            assert!(rt().lock().await.allowed.is_empty());
+            let saved: Value = serde_json::from_slice(&std::fs::read(&cfg).unwrap()).unwrap();
+            assert_eq!(saved["companion"]["tone"] == "warm", consent);
+            assert_eq!(saved["connections"][0]["provider"], "mock");
+            assert_eq!(saved["events"]["awaySpeak"], false);
+        }
+        stop().await;
+        let _ = std::fs::remove_dir_all(wd);
+    }
+
+    #[tokio::test]
     async fn izin_sesi_allowlist_dan_stop_mengosongkan() {
         let _g = bus::BUS_TEST_LOCK.lock().unwrap();
-        // Kunci allowlist: tool lain per nama, run_command per perintah,
-        // write/edit/delete_file per folder induk — menyetujui satu perintah
-        // / satu file tidak mengizinkan arbitrer lain dengan tool yang sama.
-        assert_eq!(allow_key("edit_file", &json!({})), "edit_file:.");
-        assert_eq!(allow_key("edit_file", &json!({ "path": "src/a.txt" })), "edit_file:src");
-        assert_eq!(allow_key("edit_file", &json!({ "path": "b.txt" })), "edit_file:.");
-        assert_eq!(allow_key("run_command", &json!({ "command": "  cargo test  " })), "run_command:cargo test");
-        assert_eq!(allow_key("run_command", &json!({})), "run_command");
+        assert!(allow_key("edit_file",&json!({}),None).is_none());
+        assert!(allow_key("browser_click",&json!({}),None).is_none());
+        assert_eq!(allow_key("run_command",&json!({"command":"  echo halo  "}),None).as_deref(),Some("run_command:echo halo"));
 
         let wd = tmp_dir("allowlist");
+        // Izin sesi hanya boleh diterbitkan untuk target yang bisa dipulihkan.
+        std::fs::write(wd.join("a.txt"), "x").unwrap();
+        let args=json!({"path":"a.txt","old":"x","new":"y"});
+        let before=snapshot_before(&wd,"edit_file",&args).unwrap().unwrap();
+        let key=allow_key("edit_file",&args,Some(&before)).unwrap();
+        assert_ne!(Some(key.clone()),allow_key("edit_file",&json!({"path":"a.txt","old":"x","new":"z"}),Some(&before)));
         start(&wd.to_string_lossy(), "", Value::Null).await;
         let id = format!("ap_test_{}", crate::config::base36_pub(now_ms() as u128));
         {
@@ -1938,9 +2383,14 @@ mod tests {
         let cfg = mock_config(&wd);
         let res = approve(&cfg, &wd, &wd.join("data"), &id, true, true).await;
         assert!(res.ok);
-        assert!(rt().lock().await.allowed.contains("edit_file:."), "approve + always harus memasukkan allowlist (kunci per folder)");
+        assert!(rt().lock().await.allowed.contains(&key));
+        assert!(before.apply(&wd,false).is_err());
+        assert_eq!(std::fs::read_to_string(wd.join("a.txt")).unwrap(), "y");
         let st = status().await;
-        assert!(st["allowlist"].as_array().unwrap().iter().any(|v| v == "edit_file:."), "status mengekspos allowlist");
+        assert!(st["allowlist"].as_array().unwrap().iter().any(|v| v == &key), "status mengekspos allowlist");
+        start(&wd.join("data").to_string_lossy(), "", Value::Null).await;
+        assert!(rt().lock().await.allowed.is_empty());
+        rt().lock().await.allowed.insert("edit_file:.".into());
 
         stop().await;
         assert!(rt().lock().await.allowed.is_empty(), "stop() = batas sesi, allowlist kosong lagi");
@@ -1995,7 +2445,7 @@ mod tests {
         assert!(rt().lock().await.history.iter().any(|m| m["content"].as_str().unwrap_or("").contains("MENYETUJUI rencana")));
         assert!(rt().lock().await.approvals.is_empty(), "kartu rencana selesai dikonsumsi");
 
-        // Reject → juga tidak menggantung (gate dilucuti, agent diarahkan revisi).
+        // Tolak → berhenti tanpa memberi izin atau meneruskan eksekusi.
         let id2 = format!("ap_test_{}", crate::config::base36_pub(now_ms() as u128));
         {
             let mut r = rt().lock().await;
@@ -2003,6 +2453,8 @@ mod tests {
         }
         let res_no = approve(&cfg, &wd, &wd.join("data"), &id2, false, false).await;
         assert!(res_no.ok);
+        assert!(!rt().lock().await.plan_ok);
+        assert!(!is_busy().await);
         assert!(!plan_gate_required(&*rt().lock().await), "reject melucuti gate (tidak ping-pong)");
         assert!(rt().lock().await.history.iter().any(|m| m["content"].as_str().unwrap_or("").contains("MENOLAK rencana")));
 
@@ -2104,6 +2556,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn undo_menolak_konflik_dan_snapshot_biner() {
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
+        let wd = tmp_dir("undo-conflict");
+        start(&wd.to_string_lossy(), "", Value::Null).await;
+        run_approved_tool(&wd, "write_file", json!({"path":"a.txt","content":"agen"})).await;
+        let id = undo_list().await[0]["id"].as_str().unwrap().to_owned();
+        std::fs::write(wd.join("a.txt"), "pengguna").unwrap();
+        assert!(revert(&id).await.is_err());
+        assert_eq!(std::fs::read_to_string(wd.join("a.txt")).unwrap(), "pengguna");
+        std::fs::write(wd.join("a.txt"), [255, 0]).unwrap();
+        assert!(snapshot_before(&wd, "delete_file", &json!({"path":"a.txt"})).is_err());
+        assert!(revert(&id).await.is_err());
+        assert_eq!(std::fs::read(wd.join("a.txt")).unwrap(), [255, 0]);
+        stop().await;
+        let _ = std::fs::remove_dir_all(wd);
+    }
+
+    #[tokio::test]
     async fn undo_cap_fifo() {
         // Cap MAX_UNDO (20, kontrak MODES.md): rekaman terlama dibuang.
         let _g = bus::BUS_TEST_LOCK.lock().unwrap();
@@ -2164,6 +2634,23 @@ mod tests {
         stop().await;
         assert_eq!(cancel().await["accepted"], false, "runtime mati → ditolak");
         let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[tokio::test]
+    async fn stop_dari_kartu_lama_tidak_membatalkan_tugas_baru() {
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
+        start("", "", Value::Null).await;
+        {
+            let mut r = rt().lock().await;
+            r.busy = true;
+            r.paused = true;
+            r.active_task = Some(json!({"taskId":"baru"}));
+        }
+        assert_eq!(cancel_target(Some("lama")).await["accepted"], false);
+        assert_eq!(status().await["busy"], true);
+        assert_eq!(cancel_target(Some("baru")).await["accepted"], true);
+        assert_eq!(status().await["busy"], false);
+        stop().await;
     }
 
     #[tokio::test]
@@ -2266,6 +2753,18 @@ mod tests {
         assert_eq!(st["pendingApprovals"].as_array().unwrap().len(), 0, "kartu pause dibuang modify");
         stop().await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tujuan_terbaru_tetap_ada_setelah_banyak_tool() {
+        let _g = bus::BUS_TEST_LOCK.lock().unwrap();
+        for n in [10, 4000] {
+            let mut h = vec![json!({"role":"user","content":"lama"}),json!({"role":"user","content":"aktif"})];
+            h.extend((0..80).map(|_|json!({"role":"tool","content":"x".repeat(n)})));
+            trim_history(&mut h);
+            assert_eq!(h[0]["content"],"aktif");
+            assert!(h.len() <= MAX_HISTORY);
+        }
     }
 
     #[test]

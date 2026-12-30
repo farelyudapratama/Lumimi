@@ -1,6 +1,7 @@
 /** Control plane Browser pada tab teknis; DOM aman tanpa innerHTML. */
 import type { BrowserState } from "../../shared/browser-types";
 import { apiUrl } from "../transport";
+import { backgroundPaused } from "../shell/write-monitor";
 import { t } from "../i18n/index";
 
 const DEFAULT_URL = "https://example.com";
@@ -39,7 +40,7 @@ async function post(path: string, body: object): Promise<any> {
 }
 
 function isVisible(root: HTMLElement): boolean {
-  return root.offsetParent !== null && !root.closest(".hidden");
+  return !document.hidden && root.offsetParent !== null && !root.closest(".hidden");
 }
 
 function mountBrowserPanel(root: HTMLElement): () => void {
@@ -109,6 +110,7 @@ function mountBrowserPanel(root: HTMLElement): () => void {
 
   let destroyed = false;
   let busy = false;
+  let previewRequest: AbortController | null = null;
   let running = false;
   let connected = false;
   let objectUrl: string | null = null;
@@ -159,15 +161,21 @@ function mountBrowserPanel(root: HTMLElement): () => void {
     }
   }
 
-  async function refreshScreenshot(): Promise<void> {
-    if (!isVisible(root) || destroyed || busy || !connected) return;
+  async function refreshScreenshot(afterAction = false): Promise<void> {
+    if (!afterAction && backgroundPaused()) return;
+    if (!isVisible(root) || destroyed || (busy && !afterAction) || !connected || previewRequest) return;
+    const request = new AbortController();
+    previewRequest = request;
     try {
-      const response = await fetch(apiUrl(`/api/browser/screenshot?format=jpeg&quality=70&_=${Date.now()}`), { cache: "no-store" });
+      const response = await fetch(apiUrl("/api/browser/screenshot?format=jpeg&quality=70"), {
+        cache: "no-store", signal: request.signal,
+      });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || `HTTP ${response.status}`);
       }
       const blob = await response.blob();
+      if (request.signal.aborted || !connected || !isVisible(root)) return;
       const next = URL.createObjectURL(blob);
       const previous = objectUrl;
       objectUrl = next;
@@ -180,16 +188,21 @@ function mountBrowserPanel(root: HTMLElement): () => void {
       timestamp.dateTime = new Date(raw).toISOString();
       timestamp.textContent = t("browser.previewAt", { time: new Date(raw).toLocaleTimeString() });
     } catch (error) {
+      if (request.signal.aborted) return;
       image.classList.remove("ready");
       placeholder.classList.remove("hidden");
       placeholder.textContent = t("browser.previewStale");
       timestamp.textContent = t("browser.previewDisconnected");
+    } finally {
+      if (previewRequest === request) previewRequest = null;
     }
   }
 
   async function run(action: () => Promise<any>): Promise<void> {
     if (busy) return;
     busy = true;
+    previewRequest?.abort();
+    previewRequest = null;
     root.classList.add("busy");
     try {
       const state = await action();
@@ -197,7 +210,7 @@ function mountBrowserPanel(root: HTMLElement): () => void {
       allow.classList.add("hidden");
       if (state && typeof state === "object" && "available" in state) setState(state as BrowserState);
       await refreshStatus();
-      await refreshScreenshot();
+      void refreshScreenshot(true);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const approval = /origin privat memerlukan persetujuan user/i.test(message);
@@ -259,6 +272,7 @@ function mountBrowserPanel(root: HTMLElement): () => void {
     void refreshScreenshot();
   }
   observer = new MutationObserver(syncPolling);
+  document.addEventListener("visibilitychange", syncPolling);
   observer.observe(root.parentElement ?? root, { attributes: true, attributeFilter: ["class", "style", "hidden"] });
   statusTimer = setInterval(() => void refreshStatus(), 2_000);
   screenshotTimer = setInterval(() => void refreshScreenshot(), 3_000);
@@ -266,6 +280,8 @@ function mountBrowserPanel(root: HTMLElement): () => void {
 
   return () => {
     destroyed = true;
+    previewRequest?.abort();
+    document.removeEventListener("visibilitychange", syncPolling);
     observer?.disconnect();
     if (statusTimer) clearInterval(statusTimer);
     if (screenshotTimer) clearInterval(screenshotTimer);

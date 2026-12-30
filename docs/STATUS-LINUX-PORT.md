@@ -1,4 +1,13 @@
-# Status port Linux — gate fase 1–5
+# Status port Linux dan verifikasi lintas platform
+
+**Terkini (26 Desember 2026):** port telah digabung ke `master`. Windows
+lulus build native debug, tes Rust, uji ONNX, dan smoke jendela/Pet.
+Linux tetap preview: hasil build serta uji headless dan paket dari sesi
+port tercatat di bawah; desktop native pada matriks distro belum
+diverifikasi penuh. Lihat [ringkasan integrasi](#integrasi-ke-master-2026-12-26)
+atau [panduan build dan distribusi](BUILD-AND-DISTRIBUTION.md).
+
+## Riwayat fase 1–5
 
 Tanggal 25 Desember 2026. Baseline master `4ac015a`, branch kerja `port/linux`.
 **Status awal fase 1: fondasi berhasil di-build dan diuji headless; gate
@@ -87,7 +96,7 @@ dbus-run-session -- xvfb-run -a python3 scripts/smoke-linux.py --binary target/d
 CI Linux memakai Ubuntu 24.04 dengan development library GTK/WebKitGTK,
 Xvfb, xauth, x11-utils dan DBus. Xvfb bukan bukti Wayland atau GPU nyata.
 
-## Gate native tertunda dari fase 1 (wajib sebelum rilis stabil)
+## Gate native yang dicatat pada fase 1 (historis)
 
 - Jalankan CI native Linux dan Windows dari branch ini (jangan merge master
   hanya untuk menjalankan test).

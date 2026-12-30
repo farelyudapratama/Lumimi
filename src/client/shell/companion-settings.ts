@@ -178,6 +178,7 @@ export function memoryPanel(ready: Promise<unknown>) {
   search.oninput = draw;
   tools.append(search, add);
   panel.append(element("h3", t("daily.remember")), setting("daily.pause", pause), feedback,
+    element("p", t("history.policy")),
     tools, status, retry, list, element("p", t("daily.memoryHelp")), forget);
   window.addEventListener("daily:review", reload);
   return panel;

@@ -1,5 +1,6 @@
-//! Sesi per proses. Hanya jendela utama mengubah konteks percakapan.
+//! Koordinator privat. Riwayat lokal hanya memuat giliran lengkap dan laporan.
 use serde_json::{json, Value};
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Default)]
@@ -10,9 +11,75 @@ struct Session {
     source: String,
     turns: Vec<Value>,
     summary: String,
+    restored: bool,
+    pending: Option<(String, String)>,
 }
 
 impl Session {
+    fn stored(&mut self, dir: &Path, cmd: &Value, remember: bool) -> Result<Value, String> {
+        let file = dir.join("conversation.sqlite3");
+        let op = cmd["op"].as_str().unwrap_or_default();
+        let open = || -> rusqlite::Result<rusqlite::Connection> {
+            let db = rusqlite::Connection::open(&file)?;
+            crate::storage::configure_db(&db)?;
+            db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS turns(role TEXT NOT NULL, content TEXT NOT NULL)",
+            )?;
+            Ok(db)
+        };
+        let error = |_: rusqlite::Error| "Riwayat percakapan lokal tidak dapat diakses".to_owned();
+        if op == "clear" {
+            if file.exists() {
+                open()
+                    .map_err(error)?
+                    .execute("DELETE FROM turns", [])
+                    .map_err(error)?;
+            }
+            self.pending = None;
+            self.restored = true;
+        }
+        if !self.restored {
+            if file.exists() && remember {
+                let db = open().map_err(error)?;
+                let mut query=db.prepare("SELECT role,content FROM (SELECT rowid,role,content FROM turns ORDER BY rowid DESC LIMIT 100) ORDER BY rowid").map_err(error)?;
+                self.turns=query.query_map([],|row|Ok(json!({"role":row.get::<_,String>(0)?,"content":row.get::<_,String>(1)?}))).map_err(error)?
+                    .collect::<rusqlite::Result<_>>().map_err(error)?;
+            }
+            self.restored = true;
+        }
+        let id = cmd["requestId"].as_str().unwrap_or_default();
+        let text = cmd["text"].as_str().unwrap_or_default().trim();
+        let mut result = self.apply(cmd)?;
+        if op == "begin" {
+            self.pending = remember.then(|| (id.to_owned(), text.chars().take(8192).collect()));
+        }
+        if matches!(op, "finish" | "report") && !text.is_empty() {
+            let user = if self.pending.as_ref().is_some_and(|p| p.0 == id) {
+                self.pending.take()
+            } else {
+                None
+            };
+            let save = remember && (op == "report" || user.is_some());
+            let commit = || -> rusqlite::Result<()> {
+                let mut db = open()?;
+                let tx = db.transaction()?;
+                if let Some((_, input)) = user {
+                    tx.execute("INSERT INTO turns VALUES ('user',?1)", [input])?;
+                }
+                tx.execute(
+                    "INSERT INTO turns VALUES ('assistant',?1)",
+                    [text.chars().take(8192).collect::<String>()],
+                )?;
+                tx.execute("DELETE FROM turns WHERE rowid <= (SELECT rowid FROM turns ORDER BY rowid DESC LIMIT 1 OFFSET 100)",[])?;
+                tx.commit()
+            };
+            if save && commit().is_err() {
+                result["storageError"] = json!(true);
+                crate::storage::warn("conversation-save");
+            }
+        }
+        Ok(result)
+    }
     fn apply(&mut self, cmd: &Value) -> Result<Value, String> {
         let op = cmd["op"].as_str().unwrap_or_default();
         let id = cmd["requestId"].as_str().unwrap_or_default();
@@ -77,18 +144,49 @@ impl Session {
     }
 }
 
-pub fn command(cmd: &Value) -> Result<Value, String> {
+pub fn command(dir: &Path, cmd: &Value) -> Result<Value, String> {
     static INSTANCE: OnceLock<Mutex<Session>> = OnceLock::new();
     INSTANCE
         .get_or_init(Default::default)
         .lock()
         .map_err(|_| "Sesi terkunci")?
-        .apply(cmd)
+        .stored(
+            dir,
+            cmd,
+            crate::config::load(&dir.join("config.json"))["companion"]["pauseMemory"] != true
+                && cmd["private"] != true,
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn riwayat_restart_jeda_dan_hapus() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Session::default();
+        for (i, save) in [(1, true), (2, false)] {
+            s.stored(dir.path(),&json!({"op":"begin","epoch":0,"source":"pet","requestId":"p","text":format!("tanya {i}")}),save).unwrap();
+            s.stored(
+                dir.path(),
+                &json!({"op":"finish","generation":i,"epoch":0,"requestId":"p","text":"jawab"}),
+                save,
+            )
+            .unwrap();
+        }
+        let mut next = Session::default();
+        next.stored(dir.path(), &json!({"op":"snapshot"}), true)
+            .unwrap();
+        assert_eq!(next.turns.len(), 2);
+        assert_eq!(next.turns[0]["content"], "tanya 1");
+        assert!(next.active.is_none());
+        next.stored(dir.path(), &json!({"op":"clear"}), false)
+            .unwrap();
+        let mut last = Session::default();
+        last.stored(dir.path(), &json!({"op":"snapshot"}), true)
+            .unwrap();
+        assert!(last.turns.is_empty());
+    }
     #[test]
     fn dua_jendela_retry_dan_clear() {
         let mut s = Session::default();

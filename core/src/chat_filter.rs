@@ -148,7 +148,7 @@ async fn decide_inner(config_path: &Path, user: &str, text: &str, extra_rules: &
             questions.as_object_mut().unwrap().remove("alasan");
             questions["verdict"]["criteria"] = json!({"proses":"aman untuk dibalas","tahan":"melanggar kebijakan"});
         }
-        return match llm::call_systemone(&conn, &state, &questions).await {
+        return match llm::call_systemone(config_path, &conn, &state, &questions).await {
             Ok(resp) => match resp.get("answers") {
                 Some(a) => match map_systemone_answers(a) {
                     Ok((reject, reason)) => {

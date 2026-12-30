@@ -29,11 +29,19 @@ tersedia dari origin lokal Tauri.
 Paket portable menyertakan `static/` di samping executable. Axum memakai
 folder itu untuk klien HTTP seperti browser dev, halaman OBS, dan harness
 motion. [`AppPaths`](../core/src/paths.rs) menentukan root dan lokasi data
-yang dipakai core. Shell menyimpan satu AppPaths pada state Tauri untuk IPC
-dan backend agar cwd tidak dideteksi ulang per command. Linux installed memilih root XDG writable dan aset static read-only terpisah;
-portable dengan marker .lumimi-portable atau LUMIMI_LAYOUT=portable dan dev
-tetap berdampingan. Model, sheet, motion, dan konfigurasi berada di
-`data/`. Memori kerja Agent berada di `.agent-memory/` di root aplikasi.
+yang dipakai core. Shell menyimpan satu `AppPaths` pada state Tauri untuk
+IPC dan backend. Model, sheet, motion, dan konfigurasi berada di `data/`;
+memori kerja Agent berada di `.agent-memory/`, relatif terhadap root aplikasi.
+
+| Lingkungan | Root aplikasi | Aset HTTP |
+|---|---|---|
+| Windows | Folder executable jika ada `static/index.html`; selain itu cwd | `static/` di root |
+| Linux portable | Folder executable bila ada `.lumimi-portable` atau `LUMIMI_LAYOUT=portable` | `static/` di samping executable |
+| Linux dev | Root repo saat dijalankan dari checkout | `static/` di repo |
+| Linux terpasang | `$XDG_DATA_HOME/lumimi` atau `~/.local/share/lumimi` | Aset paket di luar root data; paket sistem memakai `/usr/share/lumimi/static` |
+
+Di Linux, `LUMIMI_APP_ROOT` dan `LUMIMI_STATIC_DIR` dapat mengatur masing-masing
+lokasi secara eksplisit dengan path absolut. Lihat [build dan distribusi](BUILD-AND-DISTRIBUTION.md).
 
 Fitur browser Assistant dan harness visual motion dapat memakai browser
 Chromium terpisah sesuai kebutuhan.
@@ -54,7 +62,7 @@ chat, Agent, VTuber, dan media. Dalam browser dev, HTTP memakai
 | Lokasi backend | `server_port`, `server_token` | `initLoopback` dan verifikasi `GET /api/version` |
 | Mode aktif | `get_mode`, `set_mode` | `modeGet` dan `modeSet`, dengan jembatan `GET/POST /api/mode` |
 | Impor folder model | `import_model_dialog` | `modelImportDialog`, dialog native dan salin langsung oleh core. Browser memakai pemilih folder dan upload HTTP |
-| Jendela Pet | `pet_model`, `pet_no_activate` | Bootstrap membaca `pet_model`, yang saat ini kosong di shell. Shell mendaftarkan command pengaturan fokus dan membuka Pet tanpa fokus secara default. Buka/tutup Pet melalui `/api/pet/*` |
+| Jendela Pet | `pet_model`, `pet_no_activate` | Bootstrap membaca `pet_model`, yang saat ini kosong di shell. Windows membuka overlay tanpa fokus; backend Linux tidak menyediakan pengaturan no-activate. Buka/tutup Pet melalui `/api/pet/*` |
 
 ### Pemilihan port loopback
 
@@ -125,6 +133,11 @@ diperiksa sebelum membatalkan startup agar instalasi lain tetap utuh.
 Jendela `capture` memuat `capture.html` dan entry i18n. Jalur agenda
 jendela ini hanya menerima penyimpanan entri baru dengan revisi nol.
 
+Di Linux, `agent-shell/src/desktop_linux.rs` memakai command `desktop_control`
+yang sama. Respons membawa kemampuan platform; autostart memakai XDG dan
+notifikasi memerlukan `notify-send` serta D-Bus sesi. Baki, pintasan global,
+dan deteksi proses terdepan tidak tersedia di Linux preview.
+
 Operasi `models` dan `probe` di `companion_settings` tersedia bagi
 jendela utama. Keduanya memakai `core/src/local_ai.rs` dengan kebijakan
 loopback yang sama seperti Chat. Probe menguji respons streaming dan
@@ -187,6 +200,16 @@ remote. SystemOne yang cocok didahulukan dalam mode koneksi biasa. Lihat
   untuk pasangan penyedia dan alamat yang sama. UI mengirim kunci draf
   katalog di header `X-TTS-API-Key`. `POST /api/tts/test` menerima `sample`
   hingga 240 byte dan memakai kalimat bawaan jika kosong atau terlalu panjang.
+  Cache audio di RAM dibatasi 16 MiB dan 200 entri. Audio yang lebih besar
+  dari batas tetap dikirim tanpa disimpan dalam cache.
+- Saat [Laya](LAYA.md) dimatikan, penyimpanan pengaturan menunggu pelepasan
+  sesi di thread blocking. Permintaan yang antre memeriksa ulang izin sebelum
+  memuat model. ONNX Runtime tetap tersedia bagi TTS. Selama Laya aktif,
+  sesi dilepas setelah 60 detik tanpa inferensi. Sesudah 60 detik
+  tanpa gerakan kursor panggung atau ucapan, pemilih gerak idle yang memakai
+  Laya beralih ke siklus lokal agar sesi bisa dilepas. Fitur lain tetap dapat
+  memakai Laya. Permintaan pertama sesudah pelepasan memuat ulang model
+  dan dapat melewati batas waktu keputusan.
 - Batas `POST /api/sheet` sebesar 6 MiB menampung gambar latar hingga 3 MiB
   (4 MiB dalam base64) beserta parameter, catatan, dan preset.
 - Jaga kursor replay Assistant dan VTuber. Assistant memakai bus berurutan

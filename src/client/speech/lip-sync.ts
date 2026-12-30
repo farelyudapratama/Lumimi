@@ -16,6 +16,8 @@
  * yang gagal jatuh ke fallback osilasi dengan audio tetap terdengar normal.
  */
 
+export { SpeechPose } from "./speech-pose";
+
 export interface MouthTargetOpts {
   /** RMS di bawah nilai ini dianggap senyap (mulut tertutup). */
   gate?: number;

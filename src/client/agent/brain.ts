@@ -206,6 +206,7 @@ export class AgentBrain {
   history: ChatMessage[] = this.ctx.turns;
   // Hand-off tugas ke Agent berjalan? Chat tetap hidup selama agent bekerja.
   private handoffBusy = false;
+  private waitingTask?: {id:string;request:string;epoch:number};
   // Kompresi sesi & ekstraksi memori berjalan post-reply (latar), didebounce.
   private housekeepingTimer: ReturnType<typeof setTimeout> | null = null;
   private housekeepingBusy = false;
@@ -455,7 +456,36 @@ bila memang pas.`}
   private greeting?: AbortController;
   private memoryRevision = 0;
 
+  async discussResult(ref: string, result: string) {
+    if (this.busy || !result.trim()) throw new Error(t("handoff.unavailable"));
+    const epoch=this.epoch;
+    const limit=7400;
+    const content=Array.from(result);
+    const text=t("handoff.reference",{ref})+"\n"+content.slice(0,limit).join("")+
+      (content.length>limit ? "\n"+t("handoff.more") : "");
+    await window.__modeRuntime?.switchMode("chat");
+    if (this.busy || epoch!==this.epoch || window.__modeRuntime?.active!=="chat")
+      throw new Error(t("handoff.unavailable"));
+    await this.link?.run("report",{requestId:ref,text});
+    if (this.epoch!==epoch) return;
+    this.ctx.pushAssistant(text);
+    addChat("agent",text);
+    document.getElementById("bubble-input")?.focus();
+  }
+
   connect() {
+    window.addEventListener("conversation:storage-error",()=>addChat("agent",t("history.failed")));
+    window.addEventListener("assistant:completed",event=>{
+      const result=(event as CustomEvent<{taskId:string;reply:string}>).detail;
+      const pending=this.waitingTask;
+      if (!pending || pending.epoch!==this.epoch || result?.taskId!==pending.id || !result.reply) return;
+      this.waitingTask=undefined;
+      const clean=stripDirectives(result.reply);
+      const text=t("handoff.reference",{ref:pending.id})+"\n"+(clean.length>500?clean.slice(0,500)+"…":clean);
+      this.ctx.pushAssistant(text);
+      void this.link?.run("report",{requestId:pending.request,text}).catch(()=>addChat("agent",t("history.failed")));
+      addChat("agent",text);
+    });
     if (transport.isEmbedded()) {
       this.link = new SessionLink();
       void this.link.run("snapshot").then(snapshot => {
@@ -463,7 +493,14 @@ bila memang pas.`}
         this.ctx.turns.push(...snapshot.turns);
         this.ctx.summary = snapshot.summary;
         this.ctx.advanceExtract(snapshot.turns.length);
-      }).catch(console.warn);
+        const restore=()=>{
+          if (this.gen || this.epoch) return;
+          for (const turn of snapshot.turns)
+            addChat(turn.role==="user"?"user":"agent",turn.content);
+        };
+        if (window.__addChat) restore();
+        else window.addEventListener("chat:ready",restore,{once:true});
+      }).catch(()=>alert(t("history.failed")));
     }
     let policy = "";
     const skipPending = () => {
@@ -595,8 +632,12 @@ bila memang pas.`}
         const text = stripDirectives(raw);
         return tags ? text.replace(/\[[a-z]{2,20}\](?!\()/gi, "").trim() : text;
       };
+      const panel = typeof window !== "undefined" ? (window as any).__modeRuntime?.active : "";
+      const active = ["chat", "stage", "pet", "assistant", "vtuber"].includes(panel) ? panel : "unknown";
       const system =
         this.buildSystemPrompt("") +
+        `\nLumimi: pesan pribadi dari ${source}, panel=${active}. ${workerStatus.summary()}. ` +
+        "Status layanan bukan izin bertindak. Jangan mengaku tahu isi siaran atau hasil tugas yang belum dilaporkan.\n" +
         styleHint() +
         toneHint(advice?.tone) +
         affinity.style +
@@ -604,7 +645,9 @@ bila memang pas.`}
         sessionSummaryBlock(this.ctx.summary, olderUsed) +
         memoryBlock(revision === this.memoryRevision ? mem : []) +
         this.moodSuffix();
-      // Streaming SSE: teks tampil per delta. Tanpa timer total — stream
+      // Tanpa karakter, teks tampil per delta. Di panggung tunggu audio pertama.
+      const waitForVoice = source !== "pet" && !!l2d()?.isReady?.();
+      // Tanpa timer total — stream
       // dibatalkan hanya oleh merge (ctrl.abort) atau tombol Stop.
       const resp = await fetch(httpBase() + "/api/chat-stream", {
         method: "POST",
@@ -623,6 +666,7 @@ bila memang pas.`}
             if (this.gen !== myGen) return;
             if (ev.type === "delta") {
               streamed += ev.text;
+              if (waitForVoice) return;
               bubble ??= openStreamingChat("agent");
               bubble.update(display(streamed));
             } else if (ev.type === "done") {
@@ -674,11 +718,9 @@ bila memang pas.`}
         // Satu pemilik ekspresi: segmen semantik bila ada, director untuk teks biasa.
         const segments = script ?? await this.animateTextViaDirector(clean, this.capProfile, affinity.style);
         if (this.gen !== myGen || ctrl.signal.aborted) return; // digulingkan saat director pass
-        // Chat: respons PENUH masuk log sekali di depan — bukan per-segmen
-        // saat TTS-nya mulai (dulu: TTS berhenti di tengah → chat kepotong).
-        if (!bubble) addChat("agent", clean);
+        // Satu pesan utuh walau audio terpotong di tengah balasan.
         console.log("[agent] speaking reply with", segments.length, "animation segments");
-        this.playSegments(segments, "companion", { chatFull: true });
+        this.playSegments(segments, "companion", { chatFull: true, pendingText: bubble ? undefined : clean });
         this.afterReplyHousekeeping();
       } else {
         const msg = t("brain.confused");
@@ -778,7 +820,8 @@ bila memang pas.`}
       if (source === "pet") {
         addChat("agent", text);
         petReply(requestId, text);
-      } else void this.announce(text);
+      } else if(window.__modeRuntime?.active==="vtuber") addChat("agent",text);
+      else void this.announce(text);
     };
     const lang =
       typeof window !== "undefined" &&
@@ -835,6 +878,7 @@ bila memang pas.`}
       window.dispatchEvent(new CustomEvent("agent:session-changed"));
       if (d.paused) {
         // Loop agent berhenti menunggu approval tool mutating.
+        if(d.taskId)this.waitingTask={id:d.taskId,request:requestId,epoch};
         report(ack.paused);
       } else if (d.reply) {
         const clean = stripDirectives(d.reply);
@@ -961,9 +1005,10 @@ bila memang pas.`}
     interruptPeer("");
     if (this.housekeepingTimer) clearTimeout(this.housekeepingTimer);
     this.maintenance?.abort();
+    this.waitingTask=undefined;
     this.ctx.reset();
     topics.clear();
-    if (this.link) void this.link.run("clear").catch(console.warn);
+    if (this.link) void this.link.run("clear").catch(()=>alert(t("history.failed")));
     else if (typeof document !== "undefined" && document.getElementById("mode-chat")) {
       void transport.postJson("/api/companion/memory",{op:"invalidate"}).catch(console.warn);
     }
@@ -1099,15 +1144,19 @@ bila memang pas.`}
   private playSegments(
     segments: ParsedSegment[],
     cls: string = "companion",
-    opts?: { /** true: chat sudah ditulis penuh di depan (jangan per-segmen). */
+    opts?: { /** true: satu pesan utuh, bukan per segmen. */
       chatFull?: boolean;
+      pendingText?: string;
       reason?: string;
     },
   ): void {
     const L = l2d();
-    if (!L || !segments.length) return;
+    if (!L || !segments.length) {
+      if (opts?.pendingText) addChat("agent", opts.pendingText);
+      return;
+    }
 
-    // Lock: AI takes control — freezes fidget clock, pauses user interaction.
+    // Reservasi saja. Kendali pose dimulai saat audio tiap segmen berjalan.
     // Sekali-saja: chain selesai alami ATAU chain digulingkan policy speech
     // (preempt §6) — dua-duanya melepas lock, tidak boleh dobel.
     L.lockAI?.();
@@ -1169,8 +1218,22 @@ bila memang pas.`}
       } else {
         this.applyActions(seg.actions, segIdx, seg.text, { reactionOnly: true });
       }
+      let shown = false;
+      const showText = () => {
+        if (shown || preempted || generation !== this.gen) return;
+        shown = true;
+        const text = opts?.chatFull ? (segIdx === 0 && opts.pendingText) : seg.text;
+        if (text) addChat("agent", text, segIdx === 0 ? opts?.reason : undefined);
+      };
       const startSpeechMotion = () => {
         if (preempted) return;
+        showText();
+        L.beginSpeechPose?.();
+        // Klip tubuh pendamping ekspresi baru mulai bersama suara. Gerak
+        // yang diminta secara eksplisit tetap mendapat prioritas.
+        if (!seg.actions.motion && !seg.actions.gesture && !seg.actions.paramDrive &&
+            !seg.actions.head && !seg.actions.body && !seg.actions.eyes)
+          L.playSpeechClip?.(seg.actions.emotion || "normal", seg.text, estimateSpeechMs(seg.text));
         if (useRuntime) {
           if (!this.submitSegmentSpeechToRuntime(seg, segIdx)) {
             this.applyActions(seg.actions, segIdx, seg.text, { speechOnly: true });
@@ -1179,10 +1242,6 @@ bila memang pas.`}
           this.applyActions(seg.actions, segIdx, seg.text, { speechOnly: true });
         }
       };
-      // Chat log per-segment HANYA untuk panggilan tanpa chatFull (quip/
-      // proactive pendek). Respons panjang ditulis penuh di depan — kalau
-      // TTS berhenti di tengah, chat tetap utuh.
-      if (seg.text && !opts?.chatFull) addChat("agent", seg.text, segIdx === 0 ? opts?.reason : undefined);
       console.log(
         "[agent] segment", segIdx + 1, "/", segments.length,
         "text:", seg.text.slice(0, 40) + (seg.text.length > 40 ? "..." : ""),
@@ -1196,6 +1255,7 @@ bila memang pas.`}
       try {
         speakStatus = L.speak(seg.text, () => {
           if (preempted) return;
+          showText(); // Pemutar gagal sebelum mulai: balasan tetap bisa dibaca.
           questionFinished = i === segments.length && /[?？]\s*$/u.test(seg.text);
           // Small pause between segments for natural rhythm
           setTimeout(nextSegment, 180);
@@ -1210,11 +1270,12 @@ bila memang pas.`}
           },
         });
       } catch (e) {
-        speakStatus = undefined;
+        speakStatus = "SUPPRESS";
       }
       // SUPPRESS (mis. proactive ditahan saat user bicara): onDone/onAudioStart
       // tidak akan pernah datang — majukan chain agar lock tidak bocor.
       if (speakStatus === "SUPPRESS") {
+        if (cls === "companion") showText();
         setTimeout(() => {
           if (!preempted) nextSegment();
         }, 180);
@@ -1429,9 +1490,9 @@ bila memang pas.`}
       emotionVia = vocab[actions.emotion];
       const int = actions.intensity != null ? actions.intensity : 0.85;
       if (actions.emotion === "normal" || emotionVia) {
-        agent.setExpression(actions.emotion, int);
+        agent.setExpression(actions.emotion, int, reactionOnly);
       } else {
-        agent.setExpression("user:" + actions.emotion, int);
+        agent.setExpression("user:" + actions.emotion, int, reactionOnly);
       }
     }
 
@@ -1832,6 +1893,7 @@ if (typeof window !== "undefined") {
   const brain = new AgentBrain();
   if (typeof document !== "undefined" && document.getElementById("mode-chat")) brain.connect();
   (window as any).__agent = {
+    discussResult: (ref:string, text:string) => brain.discussResult(ref,text),
     think: (t: string) => brain.think(t),
     reactEvent: (t: string) => brain.reactEvent(t),
     setUserMood: (m: string, src?: string) => brain.setUserMood(m, src),

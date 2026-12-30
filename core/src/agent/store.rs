@@ -24,6 +24,48 @@ const MAX_TOOL_EXECS: i64 = 5000;
 
 pub struct Store {
     conn: Mutex<Connection>,
+    pending: Vec<PendingTool>,
+}
+
+struct PendingTool {
+    run: i64, seq: u64, tool: String, level: String, args: String,
+    excerpt: String, duration: u64, at: i64,
+}
+
+impl PendingTool {
+    fn insert(&self, db: &Connection) -> rusqlite::Result<()> {
+        db.execute(
+            "INSERT INTO tool_execs (run_id, seq, tool, level, args_json, result_excerpt, ok, duration_ms, ts) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            rusqlite::params![self.run, self.seq, self.tool, self.level, self.args, self.excerpt,
+                !self.excerpt.starts_with("ERROR"), self.duration, self.at],
+        )?;
+        Ok(())
+    }
+}
+
+fn flush_batch(db: &Connection, pending: &mut Vec<PendingTool>) -> rusqlite::Result<()> {
+    if pending.is_empty() { return Ok(()); }
+    let tx = db.unchecked_transaction()?;
+    for row in pending.iter() { row.insert(&tx)?; }
+    tx.commit()?;
+    pending.clear();
+    Ok(())
+}
+
+// Flush hanya di batas batch dan transisi tugas. Poll UI tidak mengubah DB.
+fn buffer_tool(next: Option<PendingTool>) {
+    let mut slot = slot().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(store) = slot.as_mut() else { return };
+    if let Some(row) = next {
+        store.pending.push(row);
+        if store.pending.len() < 8 { return; }
+    }
+    let db = store.conn.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(err) = flush_batch(&db, &mut store.pending) {
+        store.pending.clear();
+        bus::emit("store_error", &err.to_string());
+        crate::storage::warn("agent-store");
+    }
 }
 
 static STORE: OnceLock<Mutex<Option<Store>>> = OnceLock::new();
@@ -46,24 +88,48 @@ pub fn init(root: &Path) {
     }
     match open_conn(&dir.join(DB_NAME)) {
         Ok(conn) => {
-            // Retensi: buang baris terlama di luar cap. Toleran kegagalan.
-            let _ = conn.execute(
-                &format!("DELETE FROM tool_execs WHERE id NOT IN (SELECT id FROM tool_execs ORDER BY id DESC LIMIT {MAX_TOOL_EXECS})"),
-                [],
-            );
-            let _ = conn.execute(
-                &format!("DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT {MAX_RUNS})"),
-                [],
-            );
-            *slot = Some(Store { conn: Mutex::new(conn) });
+            if recover_interrupted(&conn).is_err(){ crate::storage::warn("agent-recovery"); }
+            let _ = prune(&conn);
+            *slot = Some(Store { conn: Mutex::new(conn), pending: Vec::with_capacity(8) });
         }
         Err(e) => bus::emit("store_error", &e),
     }
 }
 
+// Dipanggil sekali oleh pemilik server saat membuka store. Izin tidak disimpan.
+fn recover_interrupted(c:&Connection)->rusqlite::Result<usize>{
+    c.execute("UPDATE runs SET status='interrupted',ended_at=?1 WHERE status IN ('running','paused') AND ended_at IS NULL",[now_ms()])
+}
+
+pub fn interrupted()->Result<Vec<Value>,String>{
+    with_conn(|c|{
+        let mut query=c.prepare("SELECT id,task,session_id FROM runs WHERE status='interrupted' ORDER BY id DESC LIMIT 20").map_err(|e|e.to_string())?;
+        let rows=query.query_map([],|row|Ok(json!({"id":row.get::<_,i64>(0)?,
+            "task":row.get::<_,String>(1)?,"session":row.get::<_,String>(2)?}))).map_err(|e|e.to_string())?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e|e.to_string())
+    }).ok_or_else(||"Riwayat tugas tidak tersedia".into())
+}
+
+pub fn dismiss_interrupted(id:i64)->Result<(),String>{
+    with_conn(|c|{
+        let n=c.execute("UPDATE runs SET status='cancelled' WHERE id=?1 AND status='interrupted'",[id]).map_err(|e|e.to_string())?;
+        if n!=1{return Err("Status tugas berubah".into());}
+        Ok(())
+    }).ok_or_else(||"Tugas tidak ditemukan atau telah berubah".into())
+}
+
+fn prune(c: &Connection) -> rusqlite::Result<()> {
+    let tx = c.unchecked_transaction()?;
+    tx.execute("DELETE FROM runs WHERE id <= (SELECT id FROM runs ORDER BY id DESC LIMIT 1 OFFSET ?1)", [MAX_RUNS])?;
+    tx.execute("DELETE FROM tool_execs WHERE id <= (SELECT id FROM tool_execs ORDER BY id DESC LIMIT 1 OFFSET ?1) OR run_id NOT IN (SELECT id FROM runs)", [MAX_TOOL_EXECS])?;
+    tx.execute("DELETE FROM plan_steps WHERE run_id NOT IN (SELECT id FROM runs)", [])?;
+    tx.commit()
+}
+
 fn open_conn(path: &PathBuf) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| format!("gagal membuka {}: {e}", path.display()))?;
     let _ = conn.busy_timeout(std::time::Duration::from_millis(2000));
+    crate::storage::configure_db(&conn).map_err(|e| e.to_string())?;
     migrate(&conn)?;
     Ok(conn)
 }
@@ -105,7 +171,9 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         );",
     )
     .map_err(|e| e.to_string())?;
-    conn.execute_batch("PRAGMA user_version = 1;").map_err(|e| e.to_string())?;
+    if conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())? == 0 {
+        conn.execute_batch("PRAGMA user_version = 1;").map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -170,10 +238,12 @@ pub fn log_tool_conn(c: &Connection, run_id: i64, seq: u64, tool: &str, level: &
 }
 
 pub fn set_plan_conn(c: &Connection, run_id: i64, steps: &[Value]) -> Result<(), String> {
-    c.execute("DELETE FROM plan_steps WHERE run_id = ?1", rusqlite::params![run_id])
+    // Satu transaksi untuk seluruh rencana, termasuk bila ada banyak langkah.
+    let tx = c.unchecked_transaction().map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM plan_steps WHERE run_id = ?1", rusqlite::params![run_id])
         .map_err(|e| e.to_string())?;
     for s in steps {
-        c.execute(
+        tx.execute(
             "INSERT OR REPLACE INTO plan_steps (run_id, step_id, task, status, note) VALUES (?1,?2,?3,?4,?5)",
             rusqlite::params![
                 run_id,
@@ -185,7 +255,7 @@ pub fn set_plan_conn(c: &Connection, run_id: i64, steps: &[Value]) -> Result<(),
         )
         .map_err(|e| e.to_string())?;
     }
-    Ok(())
+    tx.commit().map_err(|e| e.to_string())
 }
 
 fn run_row(r: &rusqlite::Row) -> Value {
@@ -279,12 +349,20 @@ pub fn begin_run(session_id: &str, task: &str, model: &str) -> Option<i64> {
 
 /// Perbarui status run (transisi paused/running juga).
 pub fn set_run_status(run_id: i64, status: &str) {
+    buffer_tool(None);
     with_conn(|c| set_run_status_conn(c, run_id, status));
 }
 
 /// Tutup run: status final + error + jumlah panggilan LLM.
 pub fn end_run(run_id: i64, status: &str, error: Option<&str>, llm_calls: u64) {
-    with_conn(|c| end_run_conn(c, run_id, status, error, llm_calls));
+    buffer_tool(None);
+    with_conn(|c| {
+        end_run_conn(c, run_id, status, error, llm_calls)?;
+        if run_id % 16 == 0 {
+            let _ = prune(c);
+        }
+        Ok(())
+    });
 }
 
 /// Sembunyikan bagian command yang berpotensi rahasia sebelum dicatat ke
@@ -359,7 +437,12 @@ pub fn redact_args(name: &str, args: &Value) -> Value {
 
 /// Catat satu eksekusi tool. `ok` = hasil tidak berawalan ERROR.
 pub fn log_tool(run_id: i64, seq: u64, tool: &str, level: &str, args: &Value, result: &str, duration_ms: u64) {
-    with_conn(|c| log_tool_conn(c, run_id, seq, tool, level, args, result, duration_ms));
+    let args = serde_json::to_string(&redact_args(tool, args)).unwrap_or_default();
+    buffer_tool(Some(PendingTool {
+        run: run_id, seq, tool: tool.to_owned(), level: level.to_owned(),
+        args: if args.len() <= 8192 { args } else { r#"{"truncated":true}"#.into() },
+        excerpt: result.chars().take(600).collect(), duration: duration_ms, at: now_ms(),
+    }));
 }
 
 /// Simpan snapshot rencana untuk run (replace penuh — plan terbaru menang).
@@ -423,6 +506,25 @@ mod tests {
     }
 
     #[test]
+    fn restart_hanya_menandai_tugas_belum_tuntas(){
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join(DB_NAME);
+        let db=open_conn(&path).unwrap();
+        let done=begin_run_conn(&db,"a","satu","").unwrap();
+        end_run_conn(&db,done,"done",None,1).unwrap();
+        let pending=begin_run_conn(&db,"a","dua","").unwrap();
+        set_run_status_conn(&db,pending,"paused").unwrap();
+        begin_run_conn(&db,"a","tiga","").unwrap();
+        drop(db);
+        let db=open_conn(&path).unwrap();
+        assert_eq!(recover_interrupted(&db).unwrap(),2);
+        assert_eq!(recover_interrupted(&db).unwrap(),0);
+        let rows=runs_conn(&db,3,None).unwrap();
+        assert_eq!(rows.iter().filter(|v|v["status"]=="interrupted").count(),2);
+        assert!(rows.iter().any(|v|v["status"]=="done"));
+    }
+
+    #[test]
     fn siklus_run_tool_plan_dan_query() {
         let (root, conn) = hermetic("siklus");
 
@@ -464,19 +566,21 @@ mod tests {
     fn retensi_buang_yang_terlama() {
         let (root, conn) = hermetic("retensi");
         let rid = begin_run_conn(&conn, "s", "tugas retensi", "m").unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
         for i in 0..(MAX_TOOL_EXECS + 50) {
             log_tool_conn(&conn, rid, i as u64, "list_dir", "safe", &json!({}), "ok", 0).unwrap();
         }
+        tx.commit().unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM tool_execs", [], |r| r.get(0)).unwrap();
         assert_eq!(n, MAX_TOOL_EXECS + 50);
-        // Simulasi retensi seperti init().
-        conn.execute(
-            &format!("DELETE FROM tool_execs WHERE id NOT IN (SELECT id FROM tool_execs ORDER BY id DESC LIMIT {MAX_TOOL_EXECS})"),
-            [],
-        )
-        .unwrap();
+        set_plan_conn(&conn, rid, &[json!({"id":"one"})]).unwrap();
+        prune(&conn).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM tool_execs", [], |r| r.get(0)).unwrap();
         assert_eq!(n, MAX_TOOL_EXECS, "cap ditepatkan");
+        conn.execute("DELETE FROM runs", []).unwrap();
+        prune(&conn).unwrap();
+        let orphan: i64 = conn.query_row("SELECT (SELECT count(*) FROM plan_steps)+(SELECT count(*) FROM tool_execs)", [], |r| r.get(0)).unwrap();
+        assert_eq!(orphan, 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -534,5 +638,18 @@ mod tests {
         set_plan(1, &[]);
         set_run_status(1, "done");
         end_run(1, "done", None, 1);
+    }
+
+    #[test]
+    fn catatan_tool_satu_transaksi_dan_flush_kosong_tidak_menulis() {
+        let db = Connection::open_in_memory().unwrap();
+        migrate(&db).unwrap();
+        let mut rows = (0..8).map(|seq| PendingTool { run: 1, seq, tool: "read_file".into(),
+            level: "safe".into(), args: "{}".into(), excerpt: "ok".into(), duration: 5, at: 10 })
+            .collect::<Vec<_>>();
+        flush_batch(&db, &mut rows).unwrap();
+        assert!(rows.is_empty());
+        flush_batch(&db, &mut rows).unwrap();
+        assert_eq!(db.query_row("SELECT COUNT(*) FROM tool_execs", [], |r| r.get::<_, i64>(0)).unwrap(), 8);
     }
 }

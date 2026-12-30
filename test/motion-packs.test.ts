@@ -12,6 +12,33 @@ import { palmPreview } from "../src/live2d/palm";
 const t = (key: string) => key;
 const motions = packMotions(pack.mocSha256, t);
 
+test("gestur bicara memilih paket aktif menurut durasi dan konteks tanpa mengambil alih bibir", () => {
+  const r = MotionRegistry.createRegistry();
+  r.registerPack(deepseek.mocSha256, t);
+  expect(r.speechMotion("Ya", "normal", 0.6, 0)).toBeUndefined();
+  const a = r.speechMotion("Ada dua pilihan.", "normal", 5, 0)!;
+  const b = r.speechMotion("Aku jelaskan.", "normal", 5, 0)!;
+  const c = r.speechMotion("Ini contohnya.", "normal", 5, 0)!;
+  expect(new Set([a.id, b.id, c.id]).size).toBe(3);
+  expect(a.duration).toBeLessThanOrEqual(5);
+  expect(r.speechMotion("Kenapa?", "normal", 2.5, 0)?.speech).toContain("question");
+  const surprised = r.speechMotion("Wah!", "kaget", 2, 0)!;
+  expect(surprised.speech).toContain("kaget");
+  let now = 0;
+  const runtime = new MotionRuntime(r, {now: () => now, applyPoseDelta() {}, clearPoseDelta() {}});
+  try {
+    expect(runtime.play(surprised.id, {speechGesture:true})).toBe(true);
+    now = 800;
+    expect(runtime.sampleForTest()?.roles.mouthOpen).toBeUndefined();
+    expect(runtime.play(a.id, {fromLLM:true, fitToMs:12000})).toBe(true);
+    now += 8000;
+    expect(runtime.sampleForTest()?.amp).toBe(0);
+  } finally { runtime.stopAll(); }
+  r.clearModelMotions();
+  r.registerPack("tanpa-paket", t);
+  expect(r.speechMotion("Kenapa?", "normal", 5, 0)).toBeUndefined();
+});
+
 const rig = {
   roles: { eyeLOpen: "m_002", eyeROpen: "m_001" },
   ranges: {
@@ -83,7 +110,7 @@ test("klip khusus: semua kurva punya pengikat, waktu berurutan dan nilai dalam b
   }
 });
 
-test("DeepSeek-chan: 40 adaptasi dan 42 klip khusus, efek lokal dan pergantian paket", () => {
+test("DeepSeek-chan: 44 adaptasi dan 42 klip khusus, efek lokal dan pergantian paket", () => {
   const r = MotionRegistry.createRegistry();
   const ranges = {
     ...rig.ranges,
@@ -92,7 +119,7 @@ test("DeepSeek-chan: 40 adaptasi dan 42 klip khusus, efek lokal dan pergantian p
     ...Object.fromEntries(Object.values(deepseek.drivers).map(({ id }) => [id, { min: -10, def: 0, max: 10 }])),
   };
   r.registerPack(deepseek.mocSha256, t, [], { ...rig, ranges });
-  expect(r.list()).toHaveLength(82);
+  expect(r.list()).toHaveLength(86);
   expect(r.list().filter(a => a.reaction === "idle")).toHaveLength(10);
   expect(r.get("deepseekchan_bonk")?.reaction).toBeUndefined();
   for (const a of r.list()) {
@@ -144,13 +171,13 @@ test("DeepSeek-chan: 40 adaptasi dan 42 klip khusus, efek lokal dan pergantian p
   r.registerPack(pack.mocSha256, t);
   expect(r.has("deepseekchan_greet")).toBe(false);
   expect(r.has("deepseekchan_explain")).toBe(false);
-  expect(r.list()).toHaveLength(40);
+  expect(r.list()).toHaveLength(44);
 });
 
-test("kelopak: 40 koreografi berbeda, skala aktual, pulang ke posisi istirahat", () => {
+test("kelopak: 44 koreografi berbeda, skala aktual, pulang ke posisi istirahat", () => {
   const assets = packMotions(pack.mocSha256, t, rig);
-  expect(assets.length).toBe(40);
-  expect(new Set(Object.values(eyes.clips).map(e => JSON.stringify(e.both))).size).toBe(40);
+  expect(assets.length).toBe(44);
+  expect(new Set(Object.values(eyes.clips).map(e => JSON.stringify(e.both))).size).toBe(44);
   for (const asset of assets) {
     const eye = eyes.clips[asset.id.slice(pack.prefix.length + 1) as keyof typeof eyes.clips];
     for (const points of Object.values(eye) as number[][]) {
@@ -234,9 +261,9 @@ test("mata hati mengikuti afinitas saat klip dipilih tanpa mengubah aset", () =>
   }
 });
 
-test("paket Lumine: 40 gerak unik, role dalam batas, awal dan akhir netral", () => {
-  expect(new Set(motions.map(m => m.id)).size).toBe(40);
-  expect(new Set(motions.map(m => JSON.stringify(m.tracks))).size).toBe(40);
+test("paket Lumine: 44 gerak unik, role dalam batas, awal dan akhir netral", () => {
+  expect(new Set(motions.map(m => m.id)).size).toBe(44);
+  expect(new Set(motions.map(m => JSON.stringify(m.tracks))).size).toBe(44);
   for (const clip of pack.clips) {
     for (const [field, points] of Object.entries(clip.curves)) {
       expect(points.length % 2).toBe(0);

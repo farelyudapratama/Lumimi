@@ -34,8 +34,10 @@ snapshots from supported file tools during that runtime.
 **Talk by voice.** SuperTonic runs locally once its model is installed.
 Choose **Mic** in Chat or **Talk** in Pet. **Test mic** shows the input
 level without sending audio. Chat lets you edit the transcript before
-sending. Pet sends the text when you stop speaking. Both use Whisper on
-your device by default. The first download requires internet access.
+sending. Pet sends the text when you stop speaking. On the default setting,
+both use on-device Whisper in the browser or app webview. An optional native
+Whisper build can transcribe locally through the Rust backend. The first
+model download requires internet access.
 Webcam mood detection processes frames on your device.
 
 ## Choose a mode
@@ -46,9 +48,9 @@ Webcam mood detection processes frames on your device.
   OBS overlay and audience chat filtering.
 - **Assistant.** Use the workbench to submit tasks, review plans, and approve
   tool actions.
-- **Desktop Pet.** Keep a transparent, always-on-top character on your
-  desktop. It reacts to the cursor and touch, idles on its own, and can chat
-  by voice with a compatible speech setup.
+- **Desktop Pet.** Keep a character in a separate window with cursor and
+  voice interactions. Windows has a transparent, always-on-top overlay.
+  Linux preview uses a regular window by default; there is an opt-in X11 overlay.
 
 ## Use the agenda without an API
 
@@ -81,7 +83,7 @@ evening habit. You can set a daily target and opt into routine suggestions
 in Chat and Pet settings. Suggestions use the last seven days of local
 completion history. You decide whether to save a reminder.
 
-On Windows, **Set up local AI** checks an existing Ollama or llama.cpp
+In the desktop app, **Set up local AI** checks an existing Ollama or llama.cpp
 server. **Windows integration** lets you enable sign-in launch, tray
 reminders and global shortcuts. Press **Ctrl + Alt + N** to save a note
 without opening Chat, or **Ctrl + Alt + L** to type in Chat. With tray mode
@@ -90,8 +92,8 @@ icon and choose **Quit Lumimi** to stop it.
 
 ## How it works
 
-The Windows app combines a Tauri shell, an embedded Live2D frontend, and a
-Rust backend in `Lumimi.exe`. Chat uses your configured AI connections.
+On both platforms, Tauri runs the embedded Live2D frontend and Rust backend
+in one process. Chat uses your configured AI connections.
 Choose **Connect AI → Add API**, enter your provider details, then select
 **Save** and **Test connection**. To edit a connection, open **Settings → Conversation**.
 In advanced settings, assign roles such as Chat and Assistant or leave
@@ -109,7 +111,7 @@ has its own pitch, speed and language settings.
 ```mermaid
 flowchart LR
     YOU["You\ntext · voice · webcam"]
-    LUMI["Lumimi\none desktop exe:\nLive2D stage + local server"]
+    LUMI["Lumimi\none desktop process:\nLive2D stage + local server"]
     BRAIN["AI provider of your choice\nOpenAI-compatible · Gemini ·\nAnthropic · Groq"]
     MODEL["Your Live2D model\nany Cubism 4/5"]
     LIVE["Twitch · YouTube Live"]
@@ -120,9 +122,11 @@ flowchart LR
     LUMI --> LIVE
 ```
 
-Your settings, models, sheets, and motions live in `data/`. For a full
-migration, also copy `.agent-memory/` if you use Assistant memory and
-restore any native speech models you installed.
+Your settings, models, sheets, and motions live in `data/` under the app's
+data root. That root is beside the executable on Windows and in portable
+packages; installed Linux packages use `$XDG_DATA_HOME/lumimi` (default
+`~/.local/share/lumimi`). For a full migration, also copy `.agent-memory/`
+and any speech models under `engines/models/` if you use them.
 
 ## Get Lumimi
 
@@ -133,7 +137,7 @@ portable package and open `Lumimi.exe`. To build the package yourself, use
 Windows with Rust (MSVC), Visual Studio C++ Build Tools and Bun.
 
 ```bash
-bun install
+bun install --frozen-lockfile
 bun run setup:core
 bun run setup:ort     # optional: prebundle the DirectML ONNX Runtime DLLs
 bun run dist
@@ -144,7 +148,7 @@ assets. If Inno Setup 6 is installed, it also builds `dist/Lumimi-Setup.exe`,
 a per-user installer. The app needs WebView2. Keep the portable folder
 somewhere your account can write to, since Lumimi stores data beside the
 executable. The packaging build includes SuperTonic support: TTS uses GPU
-acceleration (DirectML) automatically on Windows when a capable GPU is present
+acceleration (DirectML) automatically on Windows when a compatible discrete GPU is present
 and falls back to CPU otherwise; the GPU runtime is downloaded automatically on
 first TTS use if it is not bundled. Native Whisper requires the `engine-stt`
 Cargo feature and a separate model download.
@@ -153,8 +157,10 @@ rebuild the package. Packaging refuses to replace output containing user data.
 
 ### Linux preview
 
-Choose a package for your distribution and CPU (`x86_64` or `aarch64`). On
-Debian/Ubuntu, install the matching `.deb` with `sudo apt install ./<filename>.deb`
+Linux preview packages can be built from source or produced by the manual
+preview workflow. If you have a package, choose one for your distribution
+and CPU (`x86_64` or `aarch64`). On Debian/Ubuntu, install the matching `.deb`
+with `sudo apt install ./NAME.deb` (replace `NAME.deb` with the actual filename)
 and open **Lumimi** from the application menu. For the `.tar.gz`, extract it
 into a writable folder and run `./Lumimi` from the extracted `Lumimi/` folder.
 Portable users need GTK3 and WebKitGTK 4.1 available on their distribution.
@@ -168,7 +174,7 @@ For the native app on Windows, run `bun install --frozen-lockfile` followed by
 and use the same commands.
 
 ```bash
-bun install
+bun install --frozen-lockfile
 bun run build
 bun run dev            # open http://127.0.0.1:8310 in a browser
 ```
@@ -262,8 +268,10 @@ workflow requires an explicit redistribution-license review. musl/Alpine,
 
 ## For contributors
 
-The working guide for humans and AI agents is in [`AGENTS.md`](AGENTS.md), with
-further binding rules in [`docs/`](docs/). Read them before touching code.
+The working guide for humans and AI agents is [`AGENTS.md`](AGENTS.md).
+See the [documentation index](docs/README.md) and
+[build and distribution guide](docs/BUILD-AND-DISTRIBUTION.md) for platform
+requirements, package formats, and CI.
 
 > **A note on language:** the working docs (`AGENTS.md`, `docs/`) are written in
 > Indonesian — that is the maintainer's working language. English issues,

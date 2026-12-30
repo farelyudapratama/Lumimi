@@ -2481,6 +2481,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "libc",
  "live2d-engine",
  "reqwest 0.12.28",
  "rusqlite",
@@ -2494,6 +2495,7 @@ dependencies = [
  "tower",
  "tower-http",
  "url",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
@@ -2538,11 +2540,16 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 name = "lumimi"
 version = "0.2.1"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "getrandom 0.3.4",
  "live2d-core",
  "raw-window-handle",
+ "reqwest 0.12.28",
  "rfd",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tempfile",

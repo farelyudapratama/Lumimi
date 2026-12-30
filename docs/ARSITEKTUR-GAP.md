@@ -14,12 +14,14 @@
 - **Worker satu slot.** `core/src/agent/assistant.rs` menolak task kedua
   ketika busy atau paused. Antrean, cancel berdasarkan ID, dan replacement
   yang mewarisi posisi antrean masih desain (§9–12 ARSITEKTUR-TARGET).
-- **STT Pet.** Pet memakai `/api/stt` langsung. Inferensi STT browser dan
-  fallback native-ke-browser saat ini hanya ada di panggung utama.
-- **Routing chat stream.** Chat stream dan request biasa menyaring koneksi
-  nonaktif. Panel routing belum memperlihatkan kandidat fallback saat role
-  kosong dan stream belum memakai cooldown lintas request. Lihat
-  [API Management](ARCHITECTURE-TAURI-RUST.md#4-api-management-dan-model-ai).
+- **Linux native preview.** Masih perlu verifikasi perangkat untuk GUI,
+  compositor, mikrofon, dan format paket/distro yang belum lulus uji penuh.
+  Lihat [status verifikasi](STATUS-LINUX-PORT.md).
+
+Pet sekarang berbagi jalur transkripsi native/browser dengan Chat. Panel
+routing juga sudah memperlihatkan kandidat/fallback dan Chat streaming
+memakai cooldown lintas request; lihat [Mode](MODES.md#mikrofon-di-chat-dan-pet)
+dan [API Management](ARCHITECTURE-TAURI-RUST.md#4-api-management-dan-model-ai).
 
 ## Known by-design (bukan TODO, jangan "diperbaiki" tanpa alasan)
 

@@ -33,8 +33,10 @@ runtime masih hidup.
 Pilih **Mic** di Chat atau **Bicara** di Pet. **Uji mic** memperlihatkan
 tingkat suara tanpa mengirim rekaman. Chat menaruh hasilnya di kolom pesan
 agar bisa kamu sunting. Pet langsung mengirim teks setelah kamu berhenti
-bicara. Keduanya memakai Whisper lokal secara bawaan. Unduhan pertama
-memerlukan internet. Kamera memproses gambar di perangkatmu.
+bicara. Pada setelan bawaan, keduanya memakai Whisper di browser atau
+webview aplikasi, dengan inferensi di perangkat. Build Whisper native
+opsional bisa memakai backend Rust. Unduhan model pertama memerlukan
+internet. Kamera memproses gambar di perangkatmu.
 
 ## Pilih mode
 
@@ -44,9 +46,9 @@ memerlukan internet. Kamera memproses gambar di perangkatmu.
   overlay OBS dan filter komentar penonton.
 - **Assistant.** Kirim tugas, periksa rencana, dan setujui tindakan tool dari
   Workbench.
-- **Desktop Pet.** Karakter melayang di jendela transparan yang selalu di atas,
-  bereaksi terhadap kursor dan sentuhan, dan bisa diajak bicara dengan
-  konfigurasi suara yang sesuai.
+- **Desktop Pet.** Karakter di jendela terpisah, dengan interaksi kursor dan
+  suara. Windows punya overlay transparan yang selalu di atas. Linux preview
+  memakai jendela biasa secara bawaan dan menyediakan overlay X11 opsional.
 
 ## Agenda tanpa API
 
@@ -81,8 +83,8 @@ target harian dan mengaktifkan saran rutinitas. Saran memakai riwayat
 penyelesaian tujuh hari terakhir di perangkat. Kamu yang memilih pengingat
 yang akan disimpan.
 
-Di Windows, **Siapkan AI lokal** memeriksa server Ollama atau llama.cpp
-yang sudah berjalan. **Integrasi Windows** menyediakan pilihan startup,
+Di aplikasi desktop, **Siapkan AI lokal** memeriksa server Ollama atau
+llama.cpp yang sudah berjalan. **Integrasi Windows** menyediakan pilihan startup,
 pengingat di baki sistem dan pintasan global. Tekan **Ctrl + Alt + N**
 untuk mencatat tanpa membuka Chat atau **Ctrl + Alt + L** untuk mengetik
 di Chat. Saat mode baki aktif, menutup jendela membuat Lumimi tetap
@@ -91,8 +93,8 @@ menghentikannya.
 
 ## Cara kerjanya
 
-Aplikasi Windows menggabungkan shell Tauri, frontend Live2D ter-embed, dan
-backend Rust di `Lumimi.exe`. Chat memakai koneksi AI yang kamu konfigurasi.
+Di kedua platform, Tauri menjalankan frontend Live2D ter-embed dan backend
+Rust dalam satu proses. Chat memakai koneksi AI yang kamu konfigurasi.
 Pilih **Hubungkan AI → Tambah API**, isi detail layanan lalu **Simpan** dan
 **Uji koneksi**. Untuk mengubahnya, buka **Pengaturan → Percakapan**.
 Di pengaturan lanjutan koneksi kamu bisa memilih peran seperti Chat dan Asisten
@@ -110,7 +112,7 @@ masing-masing punya pengaturan nada, kecepatan, dan bahasa sendiri.
 ```mermaid
 flowchart LR
     KAMU["Kamu\nteks · suara · webcam"]
-    LUMI["Lumimi\nsatu exe di desktop:\npanggung Live2D + server lokal"]
+    LUMI["Lumimi\nsatu proses desktop:\npanggung Live2D + server lokal"]
     OTAK["Provider AI pilihanmu\nOpenAI-compatible · Gemini ·\nAnthropic · Groq"]
     MODEL["Model Live2D-mu\nCubism 4/5 apa pun"]
     LIVE["Twitch · YouTube Live"]
@@ -121,9 +123,11 @@ flowchart LR
     LUMI --> LIVE
 ```
 
-Pengaturan, model, sheet, dan motion tersimpan di `data/`. Jika pindah mesin,
-salin juga `.agent-memory/` bila kamu memakai memori Assistant dan pulihkan
-model suara native yang sudah dipasang.
+Pengaturan, model, sheet, dan motion tersimpan di `data/` relatif ke root
+aplikasi. Pada Windows dan paket portable, root ada di samping executable;
+paket Linux terpasang memakai `$XDG_DATA_HOME/lumimi` (bawaan
+`~/.local/share/lumimi`). Untuk migrasi penuh, salin pula `.agent-memory/`
+dan model suara di `engines/models/` jika dipakai.
 
 ## Dapatkan Lumimi
 
@@ -135,7 +139,7 @@ sendiri, gunakan Windows dengan Rust (MSVC), Visual Studio C++ Build Tools
 dan Bun.
 
 ```bash
-bun install
+bun install --frozen-lockfile
 bun run setup:core
 bun run setup:ort     # opsional: bawa DLL ONNX Runtime DirectML di folder rilis
 bun run dist
@@ -146,7 +150,7 @@ bun run dist
 per-user `dist/Lumimi-Setup.exe`. Aplikasi memerlukan WebView2. Taruh folder
 portable di lokasi yang bisa ditulis karena data disimpan di samping
 executable. Build paket menyertakan dukungan SuperTonic: TTS memakai akselerasi
-GPU (DirectML) otomatis di Windows bila GPU mampu dan fallback ke CPU bila
+GPU (DirectML) otomatis di Windows bila ada GPU diskrit yang kompatibel, dan kembali ke CPU bila
 tidak; runtime GPU diunduh otomatis saat TTS pertama bila tidak dibundel.
 Whisper native memerlukan fitur Cargo `engine-stt` dan unduhan model terpisah.
 Jika `dist/Lumimi/` sudah berisi profilmu, gunakan checkout terpisah untuk
@@ -154,9 +158,11 @@ merakit paket baru. Packaging menolak menimpa output yang berisi data pengguna.
 
 ### Linux preview
 
-Pilih paket sesuai distro dan CPU (`x86_64` atau `aarch64`). Di Debian/Ubuntu,
-pasang `.deb` yang sesuai dengan `sudo apt install ./<nama-berkas>.deb`,
-lalu buka **Lumimi** dari menu aplikasi. Untuk `.tar.gz`, ekstrak ke lokasi
+Paket Linux preview bisa dirakit dari source atau lewat workflow preview
+manual. Jika sudah punya paket, pilih sesuai distro dan CPU (`x86_64`
+atau `aarch64`). Di Debian/Ubuntu, jalankan `sudo apt install ./NAMA.deb`
+(ganti `NAMA.deb` dengan nama berkas asli), lalu buka **Lumimi** dari menu
+aplikasi. Untuk `.tar.gz`, ekstrak ke lokasi
 yang bisa ditulis lalu jalankan `./Lumimi` dari dalam folder `Lumimi/`.
 Paket portable memerlukan GTK3 dan WebKitGTK 4.1 dari distro yang dipakai.
 Aplikasi yang sudah dipaketkan tidak memerlukan Rust atau Bun di kedua OS.
@@ -169,7 +175,7 @@ lalu `bun run desktop`. Di Linux, pasang dependensi sistem di bawah sebelum
 menjalankan perintah yang sama.
 
 ```bash
-bun install
+bun install --frozen-lockfile
 bun run build
 bun run dev            # buka http://127.0.0.1:8310 di browser
 ```
@@ -261,5 +267,7 @@ musl/Alpine, 32-bit dan CUDA Linux belum didukung.
 
 ## Buat kontributor
 
-Panduan kerja untuk manusia maupun AI agent ada di [`AGENTS.md`](AGENTS.md), dan aturan-aturan
-mengikat lainnya di folder [`docs/`](docs/). Baca di sana sebelum menyentuh kode.
+Panduan kerja manusia dan AI agent ada di [`AGENTS.md`](AGENTS.md).
+Lihat [indeks dokumentasi](docs/README.md) dan
+[panduan build dan distribusi](docs/BUILD-AND-DISTRIBUTION.md) untuk
+persyaratan platform, format paket, dan CI.

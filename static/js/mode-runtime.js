@@ -175,12 +175,32 @@
       } catch (e) {}
     }
 
+    let failures = 0, polling = false;
+    let pollGeneration = 0;
+    function resumePoll() {
+      failures = 0;
+      pollGeneration++;
+      if (!pollTimer && !stopped) pollTimer = setInterval(poll, 2500);
+    }
     async function poll() {
-      if (stopped) return;
+      if (stopped || polling) return;
+      polling = true;
+      const generation = pollGeneration;
       try {
-        const r = await fetch(apiBase() + "/api/vtuber/events?since=" + cursor);
+        const r = await fetch(apiBase() + "/api/vtuber/events?since=" + cursor, {signal:AbortSignal.timeout(8000)});
+        if (!r.ok) throw new Error(String(r.status));
         const d = await r.json();
+        if (stopped || generation !== pollGeneration) return;
+        failures = 0;
         cursor = d.cursor || cursor;
+        if (!stopped && running && d.connectionPaused) {
+          running = false;
+          setStatus(__t("vt.retryPaused"), "var(--coral)");
+          reflectRunning(false);
+          clearInterval(pollTimer);
+          pollTimer = null;
+          return;
+        }
         const nowOverlay = !!d.overlay;
         if (nowOverlay && !overlayOn)
           line({ type: "system", user: "system", text: __t("vt.overlayYield") });
@@ -192,7 +212,13 @@
           // on-air; overlay memutar sendiri versinya di jendelanya.
           if (ev.type === "agent" && !overlayOn) speak(ev.text);
         }
-      } catch (e) { /* server restart dsb — coba lagi */ }
+      } catch (e) {
+        if (!stopped && generation === pollGeneration && ++failures >= 3) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+          setStatus(__t("vt.pollPaused"), "var(--coral)");
+        }
+      } finally { polling = false; }
     }
 
     // wiring tombol start/stop
@@ -245,6 +271,8 @@
       vtStartBtn.disabled = true; // cegah dobel-klik selama request
       try {
         await post("/api/vtuber/start", body);
+        if (stopped) return;
+        resumePoll();
         running = true;
         setStatus(__t("vt.statusActive", { provider }), "var(--mint)");
         reflectRunning(true);
@@ -258,7 +286,14 @@
     const onStop = async () => {
       running = false;
       vtStopBtn.disabled = true;
-      try { await post("/api/vtuber/stop"); } catch (e) {}
+      pollGeneration++;
+      try { await post("/api/vtuber/stop"); } catch (e) {
+        if (!stopped) {
+          setStatus(__t("vt.stopUnknown"), "var(--coral)");
+          reflectRunning(true);
+        }
+        return;
+      }
       setStatus(__t("vt.inactive"));
       reflectRunning(false);
     };
@@ -280,7 +315,8 @@
       const input = $("#vt-operator");
       if (!input) return;
       const text = (input.value || "").trim();
-      if (!text) return;
+      if (!text || operatorBtn?.disabled || !window.confirm(__t("vt.confirmOperator",{text}))) return;
+      if (operatorBtn) operatorBtn.disabled = true;
       const status = $("#vt-op-status");
       const say = (key) => { if (status) status.textContent = __t(key); };
       try {
@@ -289,7 +325,7 @@
         say("vt.operatorSent");
       } catch (e) {
         say("vt.operatorNotRunning");
-      }
+      } finally { if (operatorBtn) operatorBtn.disabled = false; }
       if (status) {
         clearTimeout(onOperatorSend._t);
         onOperatorSend._t = setTimeout(() => { status.textContent = ""; }, 4000);
@@ -350,7 +386,7 @@
       }
     };
     $("#vt-overlay-open").addEventListener("click", onOverlayOpen);
-    pollTimer = setInterval(poll, 2500);
+    resumePoll();
 
     return function destroy() {
       stopped = true;

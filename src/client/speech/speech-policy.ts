@@ -204,6 +204,16 @@ export class SpeechController {
     if (old) this.preempt(old, reason);
   }
 
+  /** Sakelar Asisten hanya membatalkan laporan miliknya, termasuk yang antre. */
+  stopNarration(): void {
+    this.queue = this.queue.filter(({job}) => job.cls !== "worker_narration");
+    if (this.active?.claim.cls !== "worker_narration") return;
+    const old = this.active;
+    this.active = null;
+    this.preempt(old, "assistant-muted");
+    this.drain();
+  }
+
   current(): { id: number; cls: SpeechClass } | null {
     return this.active
       ? { id: this.active.claim.id, cls: this.active.claim.cls }

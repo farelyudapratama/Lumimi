@@ -4,7 +4,49 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 fn mode(cfg: &Value) -> &str {
-    cfg["decisions"]["mode"].as_str().unwrap_or("roles")
+    match cfg["decisions"]["mode"].as_str().unwrap_or("roles") {
+        // Profil lama bisa menyimpan mode lokal meski koneksinya sudah OFF.
+        // Jangan mengalihkan keputusan ke cloud tanpa permintaan pengguna.
+        "laya" | "fallback" if laya_off(cfg) => "rules",
+        other => other,
+    }
+}
+
+fn local_rows(cfg: &Value) -> impl Iterator<Item = &Value> {
+    cfg["connections"].as_array().into_iter().flatten().filter(|c| llm::embedded_laya(c))
+}
+
+fn enabled(c: &Value) -> bool {
+    c.get("enabled").is_none() || c["enabled"] == true
+}
+
+fn laya_off(cfg: &Value) -> bool {
+    // Instalasi lewat System One saja tidak memerlukan baris koneksi.
+    local_rows(cfg).next().is_some() && !local_rows(cfg).any(enabled)
+}
+
+pub(crate) fn laya_allowed(cfg: &Value, connection: Option<&str>) -> bool {
+    if cfg["companion"]["ai"] == "agenda" || !matches!(mode(cfg), "roles" | "laya" | "fallback") {
+        return false;
+    }
+    match connection {
+        Some(id) => !id.is_empty() && local_rows(cfg).any(|c| c["id"] == id && enabled(c)),
+        None => matches!(mode(cfg), "laya" | "fallback"),
+    }
+}
+
+pub(crate) fn reconcile_connections(before: &Value, after: &mut Value) {
+    if local_rows(before).next().is_some() && local_rows(after).next().is_none()
+        && matches!(after["decisions"]["mode"].as_str(), Some("laya" | "fallback")) {
+        after["decisions"] = json!({"mode":"rules"});
+    }
+}
+
+pub(crate) fn release_if_disabled(path: &Path, cfg: &Value) {
+    let roles = mode(cfg) == "roles" && local_rows(cfg).any(enabled);
+    if cfg["companion"]["ai"] == "agenda" || (!roles && !laya_allowed(cfg, None)) {
+        crate::media::laya::release(path);
+    }
 }
 fn cloud(cfg: &Value) -> bool {
     matches!(cfg["companion"]["ai"].as_str(), None | Some("configured"))
@@ -40,7 +82,7 @@ fn status(cfg: &Value) -> Value {
         .filter(|c| official(c))
         .map(|c| json!({"id":c["id"],"name":c["name"]}))
         .collect();
-    json!({"mode":mode(cfg),"id":cfg["decisions"]["id"],"connections":list,"cloud":cloud(cfg),"vision":mode(cfg)=="jev" && jev(cfg).is_some()})
+    json!({"mode":mode(cfg),"layaOff":laya_off(cfg),"id":cfg["decisions"]["id"],"connections":list,"cloud":cloud(cfg),"vision":mode(cfg)=="jev" && jev(cfg).is_some()})
 }
 fn save(path: &Path, cmd: &Value) -> Result<Value, String> {
     let _guard = config::config_write_guard();
@@ -51,6 +93,9 @@ fn save(path: &Path, cmd: &Value) -> Result<Value, String> {
     };
     if !cfg.is_object() {
         return Err("Konfigurasi rusak".into());
+    }
+    if matches!(cmd["mode"].as_str(), Some("laya" | "fallback")) && laya_off(&cfg) {
+        return Err("Aktifkan Laya di Koneksi AI terlebih dahulu".into());
     }
     cfg["decisions"] = match cmd["mode"].as_str() {
         Some("roles" | "laya" | "rules") => json!({"mode":cmd["mode"]}),
@@ -63,6 +108,7 @@ fn save(path: &Path, cmd: &Value) -> Result<Value, String> {
         return Err("Jev tidak tersedia".into());
     }
     crate::sheet::write_json_atomic(path, &cfg).map_err(|e| e.to_string())?;
+    release_if_disabled(path, &cfg);
     Ok(status(&cfg))
 }
 pub(crate) fn managed(path: &Path) -> bool {
@@ -85,7 +131,7 @@ pub(crate) async fn ask(path: &Path, state: &Value, q: &Value, local_only: bool)
     if matches!(mode(&cfg), "laya" | "fallback") {
         let result = tokio::time::timeout(
             Duration::from_millis(1600),
-            crate::media::laya::decide(state, q),
+            crate::media::laya::decide(path, None, state, q),
         )
         .await;
         if let Ok(Ok(reply)) = result {
@@ -101,7 +147,7 @@ pub(crate) async fn ask(path: &Path, state: &Value, q: &Value, local_only: bool)
     }
     tokio::time::timeout(
         Duration::from_millis(2200),
-        llm::call_systemone(jev(&current)?, state, q),
+        llm::call_systemone(path, jev(&current)?, state, q),
     )
     .await
     .ok()?
@@ -214,13 +260,18 @@ pub async fn command(path: &Path, cmd: &Value) -> Result<Value, String> {
     let kind = cmd["kind"].as_str().unwrap_or("");
     match kind {
         "status" => return Ok(status(&cfg)),
-        "save" => return save(path, cmd),
+        "save" => {
+            let (path, cmd) = (path.to_owned(), cmd.clone());
+            return tokio::task::spawn_blocking(move || save(&path, &cmd))
+                .await.map_err(|e| e.to_string())?;
+        }
         "warm"
             if matches!(mode(&cfg), "laya" | "fallback") && cfg["companion"]["ai"] != "agenda" =>
         {
-            crate::media::laya::warm().await?;
+            crate::media::laya::warm(path).await?;
             return Ok(json!({"ready":true}));
         }
+        "warm" => return Ok(json!({"ready":false})),
         "image" => return image(path, cmd).await,
         _ => {}
     }
@@ -334,6 +385,52 @@ mod tests {
     fn fixture() -> Value {
         json!({"connections":[{"provider":"systemone","id":"a","enabled":true,"apiKey":"fake","baseUrl":"https://api.typesafe.ai"}]})
     }
+    #[tokio::test]
+    async fn laya_off_menang_atas_profil_lama_dan_probe() {
+        let _test = crate::media::laya::TEST_SESSION.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profil.json");
+        let mut cfg = fixture();
+        let mut local = json!({"provider":"systemone","baseUrl":"local://laya","id":"lokal","enabled":false});
+        cfg["connections"].as_array_mut().unwrap().push(local.clone());
+        for selection in ["laya", "fallback"] {
+            cfg["decisions"] = json!({"mode":selection,"id":"a"});
+            std::fs::write(&path, cfg.to_string()).unwrap();
+            let status = command(&path, &json!({"kind":"status"})).await.unwrap();
+            assert_eq!(status["mode"], "rules");
+            assert_eq!(status["layaOff"], true);
+            assert_eq!(command(&path, &json!({"kind":"warm"})).await.unwrap()["ready"], false);
+            assert!(!moderation_enabled(&path));
+            assert!(save(&path, &json!({"mode":"laya"})).is_err());
+            assert!(!laya_allowed(&config::load(&path), None));
+        }
+        local["enabled"] = json!(true);
+        assert!(llm::systemone_probe(&path, &local).await.is_err());
+        assert!(crate::media::laya::warm(&path).await.is_err());
+        assert_eq!(config::handle_config_post(&path, &json!({"action":"delete","id":"lokal"})).0, 200);
+        assert_eq!(config::load(&path)["decisions"]["mode"], "rules");
+    }
+
+    #[test]
+    fn laya_izin_per_koneksi_dan_perubahan_mode() {
+        let mut cfg = json!({"connections":[
+            {"provider":"systemone","baseUrl":"local://laya","id":"x","enabled":false},
+            {"provider":"systemone","baseUrl":"local://laya","id":"y","enabled":true}
+        ]});
+        assert!(laya_allowed(&cfg, Some("y")));
+        assert!(!laya_allowed(&cfg, Some("x")));
+        assert!(!laya_allowed(&cfg, None));
+        cfg["decisions"] = json!({"mode":"laya"});
+        assert!(laya_allowed(&cfg, None));
+        cfg["companion"] = json!({"ai":"agenda"});
+        assert!(!laya_allowed(&cfg, None));
+        cfg["companion"]["ai"] = json!("configured");
+        for selection in ["rules", "jev"] {
+            cfg["decisions"]["mode"] = json!(selection);
+            assert!(!laya_allowed(&cfg, Some("y")));
+            assert!(!laya_allowed(&cfg, None));
+        }
+    }
     #[test]
     fn cloud_memerlukan_persetujuan_dan_koneksi_resmi() {
         let dir = tempfile::tempdir().unwrap();
@@ -425,6 +522,7 @@ mod tests {
         if std::env::var_os("LUMIMI_LAYA_FIXTURE").is_none() {
             return;
         }
+        let _test = crate::media::laya::TEST_SESSION.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
         save(&path, &json!({"mode":"laya"})).unwrap();

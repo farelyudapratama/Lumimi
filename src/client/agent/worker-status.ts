@@ -11,6 +11,13 @@ export function workerState(st: Snapshot) {
   return st.running ? "idle" : "off";
 }
 
+export function workerProgress(value: unknown) {
+  if (!value || typeof value !== "object") return "";
+  const {done,total} = value as {done:number;total:number};
+  return Number.isSafeInteger(done) && Number.isSafeInteger(total) && done>=0 && total>0 && done<=total
+    ? String(done)+"/"+String(total) : "";
+}
+
 export function workerOccupied(st: Snapshot): boolean {
   const state = workerState(st);
   return state === "busy" || state === "approval";
@@ -22,6 +29,8 @@ export function createWorkerStatus(load: (signal: AbortSignal) => Promise<Assist
   const listeners = new Set<Listener>();
   let latest: Promise<Snapshot>;
   let active: AbortController | null = null;
+  let stamp = 0;
+  let summary = "";
 
   async function fetchStatus(controller: AbortController): Promise<Snapshot> {
     let status: Snapshot = null;
@@ -33,6 +42,18 @@ export function createWorkerStatus(load: (signal: AbortSignal) => Promise<Assist
     }
     if (active !== controller) return latest;
     active = null;
+    // Hanya status layanan, tanpa teks tugas, argumen izin, nama file atau komentar.
+    const flag = (v: unknown) => typeof v === "boolean" ? (v ? "on" : "off") : "unknown";
+    stamp = Date.now();
+    summary = status
+      ? `Assistant=${workerState(status)}, VTuber=${flag(status.vtuberRunning)}, Pet=${flag(status.petRunning)}`
+      : "";
+    const env = status?.environment;
+    if (env) {
+      summary += `, Lumimi=${env.version}, OS=${env.os}/${env.arch}, mode=${env.mode}, desktop=${flag(env.desktop)}, grants=${status?.allowlist?.length ?? 0}`;
+      const ready = status?.tools?.filter(tool => tool.availability === "ready").map(tool => tool.name);
+      if (ready?.length) summary += `, ready=${ready.join(",")}`;
+    }
     for (const listener of listeners) listener(status);
     return status;
   }
@@ -47,6 +68,7 @@ export function createWorkerStatus(load: (signal: AbortSignal) => Promise<Assist
   }
 
   return {
+    summary: () => Date.now() - stamp < 10_000 ? summary : "",
     read: () => active ? latest : refresh(),
     refresh,
     subscribe(listener: Listener) {

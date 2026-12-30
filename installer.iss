@@ -43,6 +43,10 @@ WizardStyle=modern
 CloseApplications=yes
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
+; /LUMIMIQA memasang payload yang sama ke folder sementara yang baru.
+; Jangan mengganti pendaftaran uninstall atau pintasan instalasi pengguna.
+Uninstallable=not IsLumimiQA
+CreateUninstallRegKey=not IsLumimiQA
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -55,8 +59,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "dist\Lumimi\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Check: not IsLumimiQA
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon; Check: not IsLumimiQA
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
@@ -65,6 +69,26 @@ Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "{cm:Launch
 const
   // GUID produk WebView2 Evergreen (kunci resmi milik Microsoft EdgeUpdate)
   WebView2Key = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+function IsLumimiQA(): Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  for i := 1 to ParamCount do
+    if CompareText(ParamStr(i), '/LUMIMIQA') = 0 then
+      Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if IsLumimiQA() and
+     ((not WizardSilent) or DirExists(WizardDirValue) or
+      (Pos(Lowercase(ExpandConstant('{localappdata}\Temp\opencode\lumimi-qa-')),
+           Lowercase(WizardDirValue)) <> 1)) then
+    Result := 'Gunakan folder uji baru dan mode silent untuk /LUMIMIQA.';
+end;
 
 function WebView2Installed(): Boolean;
 var

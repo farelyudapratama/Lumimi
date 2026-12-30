@@ -109,14 +109,31 @@ describe("applyActions dua fase", () => {
 });
 
 describe("playSegments mengikuti audio-start masing-masing", () => {
+  test("klip tubuh pendamping ekspresi menunggu suara dan mengalah pada motion eksplisit", () => {
+    for (const motion of [null, "m1"]) {
+      const h = makeHarness();
+      const clips: string[] = [];
+      g.window.__live2dAgent.playSpeechClip = (id: string) => clips.push(id);
+      (h.brain as any).playSegments([{text: "Hai!", actions: {emotion: "senang", motion}}]);
+      expect(h.legacy.setExpression[0][2]).toBe(true);
+      expect(clips).toEqual([]);
+      h.speakLog[0].opts.onAudioStart();
+      expect(clips).toEqual(motion ? [] : ["senang"]);
+      h.speakLog[0].opts.onPreempted();
+    }
+  });
+
   test("TTS lambat: motion tidak jalan sebelum onAudioStart", () => {
     const h = makeHarness();
+    let poses = 0;
+    g.window.__live2dAgent.beginSpeechPose = () => poses++;
     const segs = [
       { text: "Halo, apa kabar?", actions: { emotion: "senang", motion: "m1", gesture: "g1" } },
     ] as any;
     (h.brain as any).playSegments(segs, "companion");
-    // PRE-SPEECH langsung.
+    // Reservasi chain langsung, kendali pose tetap milik idle.
     expect(h.locks).toBe(1);
+    expect(poses).toBe(0);
     expect(h.legacy.setExpression.length).toBe(1);
     expect(h.legacy.playMotion.length).toBe(0);
     expect(h.legacy.playGesture.length).toBe(0);
@@ -124,6 +141,7 @@ describe("playSegments mengikuti audio-start masing-masing", () => {
     // Simulasi TTS lambat: audio baru mulai 10 dtk kemudian.
     expect(typeof h.speakLog[0].opts?.onAudioStart).toBe("function");
     h.speakLog[0].opts.onAudioStart();
+    expect(poses).toBe(1);
     expect(h.legacy.playMotion.length).toBe(1);
     expect(h.legacy.playGesture.length).toBe(1);
     h.speakLog[0].onDone?.();
@@ -162,6 +180,8 @@ describe("playSegments mengikuti audio-start masing-masing", () => {
 
   test("preempt sebelum audio → motion tidak pernah jalan, lock dilepas", async () => {
     const h = makeHarness();
+    let poses = 0;
+    g.window.__live2dAgent.beginSpeechPose = () => poses++;
     const segs = [{ text: "Halo.", actions: { emotion: "senang", motion: "m1" } }] as any;
     (h.brain as any).playSegments(segs, "companion");
     expect(h.legacy.playMotion.length).toBe(0);
@@ -169,6 +189,7 @@ describe("playSegments mengikuti audio-start masing-masing", () => {
     h.speakLog[0].opts.onPreempted();
     // Audio telat datang setelah preempt → harus diabaikan.
     h.speakLog[0].opts.onAudioStart();
+    expect(poses).toBe(0);
     expect(h.legacy.playMotion.length).toBe(0);
     expect(h.unlocks).toBe(1);
   });

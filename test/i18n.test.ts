@@ -70,6 +70,20 @@ function htmlKeys(file: string): string[] {
 }
 
 describe("i18n dictionaries", () => {
+  test("setiap pilihan mesin keputusan dan AI percakapan menjelaskan dampaknya", () => {
+    const html = readFileSync(join(REPO, "static/index.html"), "utf8");
+    const select = html.match(/<select[^>]+id="decision-mode"[^>]*>([\s\S]*?)<\/select>/)![1];
+    const keys = [
+      ...Array.from(select.matchAll(/<option value="([^"]+)"/g), m => "impact.decision." + m[1]),
+      ...["configured", "local", "agenda"].map(mode => "impact.ai." + mode),
+    ];
+    for (const dict of [DICT_ID, DICT_EN]) {
+      const hints = keys.map(k => dict[k]);
+      for (const hint of hints) expect(hint?.length).toBeGreaterThan(30);
+      expect(new Set(hints).size).toBe(keys.length);
+    }
+  });
+
   test("parity: dict-id ↔ dict-en", () => {
     const id = Object.keys(DICT_ID);
     const en = Object.keys(DICT_EN);

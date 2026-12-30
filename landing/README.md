@@ -39,8 +39,9 @@ Before shipping: obtain a proper license from Zetafonts, or swap the `@font-face
 - The hero portrait, the app-preview window, and the three gallery cards are labeled
   placeholders in `index.html`. The repo already has app screenshots and
   a demo recording in [assets/showcase/](../assets/showcase/).
-- Download buttons link to GitHub Releases. Local release tags and
-  [the changelog](../CHANGELOG.md) track versions. The portable and installer
-  outputs are described in [the build guide](../README.md#get-lumimi).
+- The release link goes to GitHub Releases without promising a prebuilt
+  package. The Windows and Linux preview links explain how to obtain or build
+  packages. [The changelog](../CHANGELOG.md) tracks versions; keep release
+  numbers out of static landing copy.
 - Navigation uses in-page anchors plus external Docs/GitHub links. Only the real GitHub link is
   shown; add YouTube/Twitter/Discord only when those accounts exist.

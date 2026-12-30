@@ -1,6 +1,9 @@
 # Rencana dukungan Linux Lumimi (tanpa membebani build Windows)
 
-Status: **rencana baseline; fase 1–5 implementasi preview lokal, verifikasi native masih parsial** · 25 Desember 2026
+Status: **Implementasi preview telah digabung ke `master` pada 26 Desember
+2026. Verifikasi native Linux masih parsial.** Dokumen ini menyimpan desain dan
+audit pra-port. Lihat [status verifikasi terkini](STATUS-LINUX-PORT.md#integrasi-ke-master-2026-12-26)
+dan [panduan build](BUILD-AND-DISTRIBUTION.md) untuk cara kerja sekarang.
 
 Lihat [STATUS-LINUX-PORT.md](STATUS-LINUX-PORT.md) untuk bukti build/test dan blocker, bukan tabel target di bawah.
 Baseline audit: `master` @ `4ac015a43c752ff22aac955d0348d125516d96a6` (v0.1.3).
@@ -194,14 +197,14 @@ portable → installed hanya dengan persetujuan, backup dan verifikasi.
 
 ## 5. Build/release: per-OS, tidak ada cross-build wajib
 
-Target CLI berikut adalah **kontrak usulan**; command lama Windows tetap:
+Perintah yang tersedia setelah integrasi; command lama Windows tetap dapat dipakai:
 
 | Perintah | Windows | Linux |
 |---|---|---|
 | `bun run build` | Bundel frontend seperti sekarang | Sama |
 | `bun run dev` | Core browser dev | Core browser dev/headless |
-| `cargo run -p lumimi` | Shell Windows | Shell Linux dengan paket sistem yang sesuai |
-| `bun run test` + `bunx tsc --noEmit` | TS/guard/typecheck | Sama |
+| `bun run desktop` | Build frontend dan jalankan shell Windows | Build frontend dan jalankan shell Linux dengan paket sistem yang sesuai |
+| `bun run test` + `bun run tsc --noEmit` | TS/guard/typecheck | Sama |
 | `cargo test --workspace --locked` | Workspace host Windows | Workspace host Linux desktop |
 | `cargo test -p live2d-core -p live2d-engine --locked` | Core + engine saja | Headless tanpa GTK/WebKit |
 | `bun run setup:ort` | DLL DirectML Windows | Runtime .so CPU Linux |
@@ -209,43 +212,19 @@ Target CLI berikut adalah **kontrak usulan**; command lama Windows tetap:
 | `bun run dist:linux:packages` | Tidak diperlukan/dijalankan | Paket .deb |
 | `bun run dist:linux:rpm` / `bun run dist:linux:appimage` | Tidak diperlukan/dijalankan | Format preview opsional, native host |
 
-Implementasi dispatch `print target -> validasi OS -> build frontend -> cargo
-build -p lumimi --release --locked -> packaging host`. Ekstrak helper common
-seperlunya. `src/dist.ts` dispatch ke Windows dan Linux sejak awal; jangan
-hapus output OS lain; konfigurasi Linux Tauri override terpisah dari base
-dan Inno Setup tidak disentuh. Perhatikan target dir kustom, executable bit,
-resource bundle/static untuk core, notice dependency dan checksum artefak.
-Tidak ada Bun/Rust/GTK dev headers yang harus dipasang pengguna Windows
-untuk menjalankan paket. Untuk pengguna Linux portable/.deb, deklarasikan
-runtime dependency yang tepat; bukan development tools. AppImage boleh
-menyusul untuk distro glibc yang kompatibel setelah uji FUSE/media dan ukuran.
+`src/dist.ts` memilih host sejak awal dan memanggil Cargo native. Packaging
+memeriksa executable yang dilaporkan Cargo, aset dan manifest. Windows tetap
+memakai Inno Setup; Linux memakai perakitan di `src/dist-package.ts`. AppImage
+preview tersedia sebagai format tipis dengan library sistem. Uji FUSE dan
+media pada distro tujuan masih terpisah dari uji perakitan.
 
 ### CI independen
 
-Desain baseline tiga workflow (implementasi: common/headless di ci-linux.yml,
-ci-windows.yml terpisah; ci-linux-matrix.yml dan release-linux-preview.yml manual):
-
-1. `ci-common.yml`: Bun lockfile, typecheck, frontend tests/guards; core/engine
-   headless di Linux tanpa GTK; test offline fixture/mock setelah setup.
-2. `ci-windows.yml`: runner Windows native; build/test shell, smoke Windows,
-   package/installer terpisah hanya bila diminta/tag. Windows job tidak bergantung
-   pada artefak hasil build Linux.
-3. `ci-linux.yml`: runner Linux native; install dependency Tauri sesuai distro,
-   compile/test shell, Xvfb smoke jika relevan (bukan bukti Wayland). Package
-   pada runner/container baseline glibc tertua yang tervalidasi.
-
-Push/PR shared code memicu kedua OS lewat CI (pengembang Windows cukup push);
-perubahan khusus platform dapat melewati job berat OS lain bila tidak
-memengaruhi shared code. Jangan gunakan path filter yang membuat required
-status menggantung; pakai check ringan konsisten dan keputusan skip di job
-jika diperlukan. Linux mula-mula advisory selama port berjalan; aktifkan
-required check bersama setelah baseline hijau. Tidak mengabaikan regresi
-permanen. Pisahkan cache berdasarkan OS/arch/toolchain/lock hash, pin versi
-Bun/Rust dari toolchain yang terbukti kompatibel lockfile. Release tiap OS
-menghasilkan artefak terpisah, checksum dan hasil validasi; Windows tidak
-harus menunggu paket Linux ketika Linux masih experimental. Bila Linux gagal,
-laporkan status nyata; jangan unggah artefak salah OS. Setelah support stabil,
-rilis resmi lintas OS mengikuti tag/changelog/manifest version yang sama.
+Push dan pull request memicu `ci-windows.yml` dan `ci-linux.yml`, tanpa
+ketergantungan artefak antara keduanya. Test frontend dijalankan pada
+masing-masing OS; pekerjaan core headless ada di `ci-linux.yml`. Matriks
+kompatibilitas dan perakitan artefak Linux preview berjalan manual.
+Daftar workflow dan cakupannya ada di [panduan build](BUILD-AND-DISTRIBUTION.md#ci-dan-rilis).
 
 ## 6. Urutan pekerjaan (PR kecil, dapat dibalik)
 

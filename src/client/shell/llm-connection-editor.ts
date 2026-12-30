@@ -94,11 +94,21 @@ export function openConnectionEditor(conn: Connection | null, onSaved: () => voi
   const numbers = el("div", "api-field-pair");
   numbers.append(field(t("api.maxTokens"), maxTokens), field(t("api.temperature"), temperature));
   const generation = el("div");
-  generation.append(field(t("conn.systemPrompt"), system, t("conn.systemHint")), numbers, streamField);
+  generation.append(field(t("conn.systemPrompt"), system, t("conn.systemHint")), numbers,
+    el("p", "api-help", t("impact.sampling")), streamField, el("p", "api-help", t("impact.stream")));
   advanced.append(field(t("conn.name"), name), roles, generation);
+  const impact = el("p", "setting-impact");
+  impact.id = "connection-impact";
+  impact.setAttribute("aria-live", "polite");
+  provider.setAttribute("aria-describedby", impact.id);
+  address.before(impact);
   body.append(el("p", "api-help", t("start.scope")), advanced);
   function syncProvider() {
     const laya = provider.value === "laya";
+    impact.textContent = t(laya ? "impact.decision.laya"
+      : provider.value === "systemone" ? "impact.systemone"
+      : provider.value === "mock" ? "impact.mock"
+      : provider.value === "openai-compatible" ? "impact.compatible" : "impact.cloud");
     generation.hidden = provider.value === "systemone" || laya;
     if (generation.hidden) advanced.open = true;
     if (!laya && baseUrl.value === "local://laya") {

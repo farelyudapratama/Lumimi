@@ -11,6 +11,7 @@ import { affinityLevel, bondNow, currentAffinity } from "../agent/affinity";
 export interface RegistryEntry extends MotionAsset {
   fromPack?: boolean;
   reaction?: string;
+  speech?: string[];
   heartParam?: string;
   source: "builtin" | "native" | "user";
   /** Data playback klip native — diisi registerNativeClips; runtime
@@ -46,6 +47,25 @@ export class MotionRegistry {
       }
     }
     return { matched: assets.length > 0, count };
+  }
+
+  /** Hanya koreografi yang ditandai pembuat paket. Utamakan durasi yang
+   * cocok dengan suara, lalu rotasi supaya balasan beruntun tidak identik. */
+  speechMotion(text: string, emotion: string, seconds: number, now: number): RegistryEntry | undefined {
+    const cue = emotion && emotion !== "normal" ? emotion
+      : /[?？]["”»)]*$/u.test(text.trim()) ? "question"
+      : /[!！]["”»)]*$/u.test(text.trim()) ? "exclaim" : "normal";
+    const last = this.lastReaction.get("speech");
+    const pool = this.list().filter(a => a.fromPack && a.speech?.includes(cue) &&
+      a.aiEnabled !== false && a.id !== last && a.duration <= seconds + 0.12 && this.canPlay(a.id, now));
+    const key = `speech:${cue}`;
+    const remaining = this.reactionQueues.get(key)?.filter(a => pool.includes(a));
+    const queue = remaining?.length ? remaining : pool.sort((a, b) => b.duration - a.duration);
+    const next = queue.shift();
+    this.reactionQueues.set(key, queue);
+    if (next) this.lastReaction.set("speech", next.id);
+    else this.lastReaction.delete("speech");
+    return next;
   }
 
   /** Acak satu putaran penuh tanpa pengulangan di batas dua putaran. */

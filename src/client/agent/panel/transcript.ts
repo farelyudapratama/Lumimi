@@ -26,7 +26,7 @@ export type ToolStatus = "running" | "done" | "error";
 type BlockBase =
   | { kind: "user"; id: number; rev: number; text: string }
   | { kind: "agent"; id: number; rev: number; text: string; streaming: boolean }
-  | { kind: "final"; id: number; rev: number; text: string }
+  | { kind: "final"; id: number; rev: number; text: string; taskId?:string }
   | {
       kind: "tool";
       id: number;
@@ -317,9 +317,10 @@ export class Transcript {
           const blk: any = cur;
           blk.kind = "final";
           blk.text = reply;
+          blk.taskId=ev.taskId;
           this.touch(blk);
         } else {
-          this.push({ kind: "final", text: reply });
+          this.push({ kind: "final", text: reply, taskId: ev.taskId });
         }
         this.registerMsgKey("assistant", reply);
       } else if (cur && cur.kind === "agent") {
@@ -523,7 +524,7 @@ export class Transcript {
    * Render pesan history yang BELUM dirender (dedupe by role+awal konten).
    * Prompt internal lanjutan approval difilter. Kembalikan jumlah blok baru.
    */
-  syncFromHistory(msgs: Array<{ role: string; content: string }>): number {
+  syncFromHistory(msgs: Array<{ role: string; content: string; taskId?:string }>): number {
     let added = 0;
     for (let i = 0; i < (msgs || []).length; i++) {
       const m = msgs[i];
@@ -531,8 +532,12 @@ export class Transcript {
       const content = String(m.content || "");
       if (!content.trim()) continue;
       if (role === "user" && content.trim() === CONTINUATION_PROMPT) continue;
-      if (this.hasMsgKey(role, content)) continue;
-      this.registerMsgKey(role, content);
+      const identity=m.taskId ? role+"@"+m.taskId : role;
+      if (this.hasMsgKey(identity,content)) continue;
+      this.registerMsgKey(identity,content);
+      // Blok yang datang lewat SSE mendahului ID hasil. Pasangkan sekali
+      // dengan giliran dari core agar tugas berbeda dengan teks sama tetap ada.
+      if (m.taskId && this.msgKeys.delete(this.msgKey(role,content))) continue;
       if (role === "user") {
         this.task = content; // tugas terakhir = user terakhir di history
         this.push({ kind: "user", text: content });
@@ -593,7 +598,7 @@ export class Transcript {
         const next = msgs.slice(i + 1).find((n) => n.role === "tool" || n.role === "user");
         const isNarration = !!next && next.role === "tool";
         const text = stripInlineTool(content);
-        this.push(isNarration ? { kind: "agent", text } : { kind: "final", text });
+        this.push(isNarration ? { kind: "agent", text } : { kind: "final", text, taskId:m.taskId });
       }
       added++;
     }

@@ -22,6 +22,15 @@ CREATE INDEX completion_day ON agenda_completion(completed_ms);
 CREATE TABLE agenda_import (legacy_id TEXT PRIMARY KEY, imported_ms INTEGER NOT NULL);
 PRAGMA user_version=1;";
 
+const V2: &str = "
+ALTER TABLE agenda_item ADD COLUMN zone TEXT;
+ALTER TABLE agenda_item ADD COLUMN days TEXT;
+CREATE TABLE agenda_delivery (
+ item_id TEXT PRIMARY KEY REFERENCES agenda_item(id) ON DELETE CASCADE,
+ scheduled_ms INTEGER NOT NULL, due_ms INTEGER NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0
+);
+PRAGMA user_version=2;";
+
 fn err(e: rusqlite::Error) -> String {
     e.to_string()
 }
@@ -29,13 +38,16 @@ fn field<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 fn items(db: &Connection) -> Result<Vec<Value>, String> {
-    let mut stmt = db.prepare("SELECT id,title,kind,due_ms,scheduled_ms,recurrence,local_time,state,created_ms,updated_ms,revision FROM agenda_item ORDER BY created_ms,id").map_err(err)?;
+    let mut stmt = db.prepare("SELECT id,title,kind,a.due_ms,a.scheduled_ms,recurrence,local_time,state,created_ms,updated_ms,revision,zone,days,d.confirmed FROM agenda_item a LEFT JOIN agenda_delivery d ON d.item_id=a.id AND d.scheduled_ms=a.scheduled_ms AND d.due_ms=a.due_ms ORDER BY created_ms,id").map_err(err)?;
     let rows = stmt.query_map([], |r| Ok(json!({
         "id":r.get::<_,String>(0)?, "title":r.get::<_,String>(1)?,
         "kind":r.get::<_,String>(2)?, "due":r.get::<_,Option<i64>>(3)?,
         "scheduled":r.get::<_,Option<i64>>(4)?, "recurrence":r.get::<_,String>(5)?,
         "localTime":r.get::<_,Option<String>>(6)?, "state":r.get::<_,String>(7)?,
-        "created":r.get::<_,i64>(8)?, "updated":r.get::<_,i64>(9)?, "revision":r.get::<_,i64>(10)?
+        "created":r.get::<_,i64>(8)?, "updated":r.get::<_,i64>(9)?, "revision":r.get::<_,i64>(10)?,
+        "zone":r.get::<_,Option<String>>(11)?,
+        "days":r.get::<_,Option<String>>(12)?.and_then(|s|serde_json::from_str::<Vec<u8>>(&s).ok()),
+        "delivery":r.get::<_,Option<bool>>(13)?
     }))).map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
 }
@@ -47,6 +59,14 @@ fn put(db: &Connection, v: &Value, now: i64, rev: i64) -> Result<(), String> {
     let time = v["localTime"].as_str();
     let kind = field(v, "kind");
     let recurrence = field(v, "recurrence");
+    let zone = v["zone"].as_str();
+    let days = v["days"].as_array();
+    if (!v["zone"].is_null() && zone.is_none()) ||
+        zone.is_some_and(|z| z.is_empty() || z.len()>100 || !z.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b))) ||
+        (!v["days"].is_null() && days.is_none()) ||
+        days.is_some_and(|a| a.len()>7 || a.iter().enumerate().any(|(i,x)| x.as_u64().unwrap_or(7)>6 || a[..i].contains(x))) {
+        return Err("Zona atau hari tidak sah".into());
+    }
     if id.is_empty()
         || id.len() > 160
         || title.is_empty()
@@ -64,12 +84,13 @@ fn put(db: &Connection, v: &Value, now: i64, rev: i64) -> Result<(), String> {
         && db.query_row("SELECT EXISTS(SELECT 1 FROM agenda_item WHERE kind='focus' AND state='open' AND due_ms>? AND id<>?)", params![now, id], |row| row.get::<_,bool>(0)).map_err(err)? {
         return Err("focus".into());
     }
-    db.execute("INSERT INTO agenda_item VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    db.execute("INSERT INTO agenda_item VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,kind=excluded.kind,due_ms=excluded.due_ms,
         scheduled_ms=excluded.scheduled_ms,recurrence=excluded.recurrence,local_time=excluded.local_time,
-        state=excluded.state,updated_ms=excluded.updated_ms,revision=excluded.revision",
+        state=excluded.state,updated_ms=excluded.updated_ms,revision=excluded.revision,
+        zone=excluded.zone,days=excluded.days",
         params![id,title,kind,due,v["scheduled"].as_i64().or(due),recurrence,time,field(v,"state"),
-            v["created"].as_i64().unwrap_or(now),now,rev+1]).map_err(err)?;
+            v["created"].as_i64().unwrap_or(now),now,rev+1,zone,days.map(|_|v["days"].to_string())]).map_err(err)?;
     Ok(())
 }
 
@@ -77,6 +98,7 @@ pub fn command(dir: &Path, cmd: &Value) -> Result<Value, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut db = Connection::open(dir.join("daily.sqlite3")).map_err(err)?;
     db.busy_timeout(Duration::from_secs(4)).map_err(err)?;
+    crate::storage::configure_db(&db).map_err(err)?;
     db.execute_batch("PRAGMA foreign_keys=ON").map_err(err)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -85,8 +107,9 @@ pub fn command(dir: &Path, cmd: &Value) -> Result<Value, String> {
         .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
         .map_err(err)?
     {
-        0 => tx.execute_batch(SCHEMA).map_err(err)?,
-        1 => (),
+        0 => { tx.execute_batch(SCHEMA).map_err(err)?; tx.execute_batch(V2).map_err(err)?; },
+        1 => tx.execute_batch(V2).map_err(err)?,
+        2 => (),
         _ => return Err("Versi database agenda lebih baru".into()),
     }
     let now = chrono::Utc::now().timestamp_millis();
@@ -94,6 +117,27 @@ pub fn command(dir: &Path, cmd: &Value) -> Result<Value, String> {
     let mut skipped = 0;
     let op = field(cmd, "op");
     match op {
+        "claim" | "confirm" => {
+            let id = field(cmd,"id");
+            let due = cmd["due"].as_i64().ok_or("Tenggat tidak valid")?;
+            let scheduled = cmd["scheduled"].as_i64().ok_or("Jadwal tidak valid")?;
+            // Satu penulis SQLite memperoleh klaim. Setelah crash, klaim yang
+            // belum diakui tetap terlihat agar pengguna memutuskan pengiriman ulang.
+            let n = if op == "claim" {
+                tx.execute("INSERT INTO agenda_delivery(item_id,scheduled_ms,due_ms)
+                    SELECT id,scheduled_ms,due_ms FROM agenda_item WHERE id=?1 AND state='open'
+                    AND scheduled_ms=?2 AND due_ms=?3 AND due_ms<=?4
+                    ON CONFLICT(item_id) DO UPDATE SET scheduled_ms=excluded.scheduled_ms,
+                    due_ms=excluded.due_ms,confirmed=0 WHERE agenda_delivery.due_ms<>excluded.due_ms
+                    OR agenda_delivery.scheduled_ms<>excluded.scheduled_ms",
+                    params![id,scheduled,due,now]).map_err(err)?
+            } else {
+                tx.execute("UPDATE agenda_delivery SET confirmed=1 WHERE item_id=? AND scheduled_ms=? AND due_ms=? AND confirmed=0",
+                    params![id,scheduled,due]).map_err(err)?
+            };
+            tx.commit().map_err(err)?;
+            return Ok(json!({"accepted":n==1}));
+        }
         "list" => (),
         "import" => {
             let batch = cmd["items"].as_array().ok_or("Format impor salah")?;
@@ -264,10 +308,38 @@ mod tests {
         run(json!({"op":"clear"})).unwrap();
         assert_eq!(run(import).unwrap()["items"], json!([]));
         let db = Connection::open(dir.join("daily.sqlite3")).unwrap();
-        db.execute_batch("PRAGMA user_version=2").unwrap();
+        db.execute_batch("PRAGMA user_version=3").unwrap();
         drop(db);
         assert!(run(json!({"op":"list"})).is_err());
         assert!(command(&dir.join("daily.sqlite3"), &json!({"op":"list"})).is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn migrasi_v1_klaim_dua_jendela_restart_dan_tunda() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        Connection::open(dir.join("daily.sqlite3")).unwrap().execute_batch(SCHEMA).unwrap();
+        let item = json!({"id":"a","title":"rapat","kind":"reminder","due":1000,"scheduled":1000,
+            "state":"open","recurrence":"weekly","localTime":"09:00","days":[1,3],"zone":"Asia/Jakarta","revision":0});
+        command(dir,&json!({"op":"save","item":item})).unwrap();
+        let mut claim = json!({"op":"claim","id":"a","scheduled":1000,"due":1000});
+        std::thread::scope(|s| {
+            let a = s.spawn(|| command(dir,&claim).unwrap()["accepted"].as_bool().unwrap());
+            let b = s.spawn(|| command(dir,&claim).unwrap()["accepted"].as_bool().unwrap());
+            assert_ne!(a.join().unwrap(),b.join().unwrap());
+        });
+        let mut row = command(dir,&json!({"op":"list"})).unwrap()["items"][0].clone();
+        assert_eq!(row["delivery"],false);
+        assert_eq!(row["zone"],"Asia/Jakarta");
+        assert_eq!(row["days"],json!([1,3]));
+        claim["op"]=json!("confirm");
+        assert_eq!(command(dir,&claim).unwrap()["accepted"],true);
+        claim["op"]=json!("claim");
+        assert_eq!(command(dir,&claim).unwrap()["accepted"],false);
+        row["due"]=json!(2000);
+        command(dir,&json!({"op":"save","item":row})).unwrap();
+        claim["due"]=json!(2000);
+        assert_eq!(command(dir,&claim).unwrap()["accepted"],true);
     }
 }

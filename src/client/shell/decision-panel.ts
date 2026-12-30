@@ -2,7 +2,7 @@ import { t } from "../i18n/index";
 import { transport } from "../transport";
 import { decisionCommand } from "../transport/daily";
 
-type Status = {mode:string; id:string|null; cloud:boolean; vision:boolean; connections:{id:string;name:string}[]};
+type Status = {mode:string; id:string|null; cloud:boolean; vision:boolean; layaOff:boolean; connections:{id:string;name:string}[]};
 export function mountDecisions() {
   const panel = document.querySelector<HTMLDetailsElement>("#decision-panel");
   if (!panel || !transport.isEmbedded()) return;
@@ -22,14 +22,18 @@ export function mountDecisions() {
   }
   function sync() {
     clearImage();
+    get("impact").textContent = t("impact.decision." + mode.value);
     const unavailable = needsCloud() && (!current?.cloud || !conn.value);
     save.disabled = unavailable || !current;
     get("cloud").hidden = !needsCloud();
     get("vision").hidden = !(current?.vision && current.id === conn.value && mode.value === "jev");
-    status.textContent = unavailable ? t("decision.missing") : "";
+    status.textContent = unavailable ? t("decision.missing") : current?.layaOff ? t("decision.layaOff") : "";
   }
   function paint(data:Status) {
     current = data;
+    for (const option of Array.from(mode.options)) {
+      if (option.value === "laya" || option.value === "fallback") option.disabled = data.layaOff;
+    }
     mode.value = data.mode;
     conn.replaceChildren(...data.connections.map(c => new Option(c.name || c.id,c.id)));
     if (data.id) conn.value = data.id;
@@ -45,6 +49,7 @@ export function mountDecisions() {
   }
   panel.ontoggle = () => { if (panel.open) void refresh(); else clearImage(); };
   window.addEventListener("daily:settings", () => { if (panel.open) void refresh(); });
+  window.addEventListener("connections:changed", () => { if (panel.open) void refresh(); });
   window.addEventListener("decision:used", event => {
     if (panel.open) status.textContent = t("decision.used",{model:(event as CustomEvent).detail.model});
   });
@@ -70,7 +75,7 @@ export function mountDecisions() {
         }
       }
     } catch { status.textContent = t("decision.error"); }
-    finally { mode.disabled = conn.disabled = save.disabled = false; }
+    finally { mode.disabled = conn.disabled = false; if (revision === n) save.disabled = false; }
   };
   file.onchange = async () => {
     const input = file.files?.[0];

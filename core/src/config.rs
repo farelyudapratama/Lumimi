@@ -318,6 +318,37 @@ pub(crate) fn add_local(path: &Path, mut conn: Value) -> Result<String, String> 
     Ok(id)
 }
 
+pub(crate) fn setting_value(args: &Value) -> Result<(&str, Value), String> {
+    let key = args["key"].as_str().ok_or("key")?;
+    let raw = args["value"].as_str().ok_or("value")?;
+    let value = match key {
+        "tone" if matches!(raw, "brief" | "warm" | "default") => json!(raw),
+        "goal" => json!(raw.parse::<u8>().ok().filter(|v| *v <= 99).ok_or("goal: 0–99")?),
+        "briefing" | "suggestions" | "idleSpeak" | "awaySpeak" | "returnSpeak" => json!(raw.parse::<bool>().map_err(|_| "true/false")?),
+        "quietStart" | "quietEnd" if raw.is_empty() || (raw.len() == 5 && chrono::NaiveTime::parse_from_str(raw,"%H:%M").is_ok()) => json!(raw),
+        _ => return Err("Pilihan pengaturan Lumimi tidak diizinkan".into()),
+    };
+    Ok((key, value))
+}
+
+/// Hanya setelah izin satu kali. Jangan kirim isi konfigurasi ke model.
+pub(crate) fn approved_setting(path: &Path, args: &Value) -> Result<String, String> {
+    let (key, value) = setting_value(args)?;
+    let _guard = config_write_guard();
+    let mut cfg: Value = serde_json::from_slice(&std::fs::read(path).map_err(|_| "config")?)
+        .map_err(|_| "config")?;
+    let section = if KNOWN_EVENT_KEYS.contains(&key) { "events" } else { "companion" };
+    if !cfg.is_object() || !(cfg[section].is_null() || cfg[section].is_object()) {
+        return Err("Konfigurasi tidak valid".into());
+    }
+    if cfg[section][key] == value {
+        return Ok(format!("{key} sudah sama, tanpa penulisan"));
+    }
+    cfg[section][key] = value;
+    crate::sheet::write_json_atomic(path, &cfg).map_err(|_| "config")?;
+    Ok(format!("Pengaturan {key} tersimpan. Mulai ulang Lumimi untuk menerapkannya."))
+}
+
 pub fn save_companion(path: &Path, options: &Value) -> Result<Value, String> {
     let _guard = config_write_guard();
     let mut cfg: Value = match std::fs::read(path) {
@@ -354,8 +385,35 @@ pub fn save_companion(path: &Path, options: &Value) -> Result<Value, String> {
         "tone":match options["tone"].as_str(){Some("brief")=>"brief",Some("warm")=>"warm",_=>"default"}});
     cfg["companion"] = data.clone();
     crate::sheet::write_json_atomic(path, &cfg).map_err(|e| e.to_string())?;
+    crate::decisions::release_if_disabled(path, &cfg);
     crate::companion_memory::invalidate();
     Ok(data)
+}
+
+/// Respons lambat hanya boleh memperbarui status koneksi yang belum berubah.
+/// Lewati I/O seluruhnya untuk jawaban berikutnya dengan status identik.
+pub(crate) fn save_connection_status(path: &Path, snapshot: &Value, after: &[Value]) -> std::io::Result<()> {
+    let Some(before) = snapshot["connections"].as_array() else { return Ok(()) };
+    if before == after { return Ok(()); }
+    let _guard = config_write_guard();
+    let mut data = read_raw(path);
+    let Some(rows) = data.get_mut("connections").and_then(Value::as_array_mut) else { return Ok(()) };
+    let mut changed = false;
+    for (old, new) in before.iter().zip(after) {
+        if old == new || !old["id"].is_string() { continue; }
+        let Some(row) = rows.iter_mut().find(|r| r["id"] == old["id"]) else { continue };
+        let mut current = row.clone();
+        if let Some(obj) = current.as_object_mut() { obj.entry("enabled").or_insert(json!(true)); }
+        if &current != old { continue; }
+        for k in ["testStatus","lastError","rateLimitedUntil","testedAt","lastTestOk"] {
+            if old.get(k) != new.get(k) {
+                row[k] = new[k].clone();
+                changed = true;
+            }
+        }
+    }
+    if changed { crate::sheet::write_json_atomic(path,&data)?; }
+    Ok(())
 }
 
 pub fn save_connections(path: &Path, conns: Vec<Value>, active_id: Value) -> std::io::Result<()> {
@@ -369,7 +427,11 @@ pub fn save_connections(path: &Path, conns: Vec<Value>, active_id: Value) -> std
     let mut data = prev.as_object().cloned().unwrap_or_default();
     data.insert("activeId".into(), active);
     data.insert("connections".into(), Value::Array(conns));
-    crate::sheet::write_json_atomic(path, &Value::Object(data))
+    let mut next = Value::Object(data);
+    crate::decisions::reconcile_connections(&prev, &mut next);
+    crate::sheet::write_json_atomic(path, &next)?;
+    crate::decisions::release_if_disabled(path, &next);
+    Ok(())
 }
 
 /// Simpan events (mergeEventsIntoConfig: hanya KNOWN_EVENT_KEYS).
@@ -702,6 +764,25 @@ pub fn handle_config_post(path: &Path, body: &Value) -> (u16, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn respons_lama_tidak_menimpa_perubahan_koneksi() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trial.json");
+        let mut rows = vec![json!({"id":"a","model":"awal"}), json!({"id":"b"})];
+        save_connections(&path,rows.clone(),json!("a")).unwrap();
+        let snapshot = load(&path);
+        rows[0]["model"] = json!("baru");
+        save_connections(&path,rows,json!("b")).unwrap();
+        let mut after = snapshot["connections"].as_array().unwrap().clone();
+        for row in &mut after { row["testStatus"] = json!("success"); }
+        save_connection_status(&path,&snapshot,&after).unwrap();
+        let now = load(&path);
+        assert_eq!(now["activeId"],"b");
+        assert_eq!(now["connections"][0]["model"],"baru");
+        assert!(now["connections"][0]["testStatus"].is_null());
+        assert_eq!(now["connections"][1]["testStatus"],"success");
+    }
 
     #[test]
     fn setup_lokal_idempoten_dan_tidak_mengubah_koneksi_lain() {

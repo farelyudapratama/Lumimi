@@ -53,6 +53,7 @@ impl VtEvent {
 mod room;
 pub mod viewers;
 struct VtRuntime {
+    connection_paused: bool,
     room: room::Room,
     epoch: u64,
     provider: String,
@@ -269,7 +270,7 @@ fn run_with_context(epoch: u64, item: QueueItem, context: String,viewer:Option<v
 /// True selama runtime dgn epoch ini masih aktif (belum diganti/dihentikan).
 fn epoch_current(epoch: u64) -> bool {
     let g = rt().lock().unwrap();
-    matches!(g.as_ref(), Some(r) if r.epoch == epoch)
+    matches!(g.as_ref(), Some(r) if r.epoch == epoch && !r.connection_paused)
 }
 
 /// Masukkan event penonton/donasi (dari provider apa pun) → feed + scheduler →
@@ -335,20 +336,37 @@ fn spawn_mock(epoch: u64, interval_ms: u64) {
     });
 }
 
-/// Provider Twitch: baca live chat via IRC WebSocket (wss). Tanpa token =
-/// anonim read-only (justinfan). Reconnect 5 dtk saat koneksi tertutup, selama
-/// runtime dgn epoch ini masih aktif. Port dari cabang "twitch" vtuber.ts.
+/// Batasi percobaan berturut-turut, termasuk koneksi yang langsung ditutup.
+fn reconnect_delay(failures: &mut u8) -> Option<u64> {
+    let delay = [5_000, 10_000, 20_000].get(*failures as usize).copied()?;
+    *failures += 1;
+    Some(delay)
+}
+
+fn pause_connection(epoch: u64) {
+    crate::storage::warn("stream-paused");
+    if let Some(session) = rt().lock().unwrap().as_mut().filter(|r| r.epoch == epoch) {
+        session.connection_paused = true;
+        session.scheduler.stop();
+    }
+}
+
+/// Provider Twitch membaca live chat via IRC WebSocket.
 fn spawn_twitch(epoch: u64, channel: String, token: String, nick: String) {
     tokio::spawn(async move {
+        let mut failures = 0;
         loop {
             if !epoch_current(epoch) {
                 return;
             }
-            match tokio_tungstenite::connect_async("wss://irc-ws.chat.twitch.tv:443").await {
-                Err(_) => {
+            let connected = tokio::time::timeout(std::time::Duration::from_secs(20),
+                tokio_tungstenite::connect_async("wss://irc-ws.chat.twitch.tv:443")).await;
+            match connected {
+                Err(_) | Ok(Err(_)) => {
                     feed_system(epoch, "Gagal terhubung ke Twitch IRC.");
                 }
-                Ok((mut ws, _)) => {
+                Ok(Ok((mut ws, _))) => {
+                    let since = std::time::Instant::now();
                     let _ = ws.send(Message::Text("CAP REQ :twitch.tv/tags".into())).await;
                     if !token.is_empty() {
                         let bare = token.trim_start_matches("oauth:").trim_start_matches("OAUTH:");
@@ -392,16 +410,17 @@ fn spawn_twitch(epoch: u64, channel: String, token: String, nick: String) {
                                 }
                             } else if line.contains("Login authentication failed") || line.contains("Improperly formatted auth") {
                                 feed_system(epoch, "Auth Twitch gagal — cek token/nick. Coba tanpa token (anonim).");
+                                return pause_connection(epoch);
                             }
                         }
                     }
+                    if since.elapsed().as_secs() >= 60 { failures = 0; }
                 }
             }
-            if !epoch_current(epoch) {
-                return;
-            }
-            feed_system(epoch, "Koneksi Twitch tertutup. Mencoba ulang 5 dtk…");
-            sleep_ms(5000).await;
+            if !epoch_current(epoch) { return; }
+            let Some(delay) = reconnect_delay(&mut failures) else { return pause_connection(epoch) };
+            feed_system(epoch, &format!("Koneksi Twitch tertutup. Mencoba ulang {} dtk…", delay / 1000));
+            sleep_ms(delay).await;
         }
     });
 }
@@ -452,7 +471,8 @@ fn parse_privmsg(line: &str) -> Option<(String, String)> {
 fn spawn_youtube(epoch: u64, video_id: String, key: String) {
     tokio::spawn(async move {
         const BASE: &str = "https://www.googleapis.com/youtube/v3";
-        let client = reqwest::Client::new();
+        let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build()
+            else { return pause_connection(epoch) };
 
         // 1) activeLiveChatId dari videos.list
         let live_chat_id = match client
@@ -476,17 +496,18 @@ fn spawn_youtube(epoch: u64, video_id: String, key: String) {
                 })
                 .unwrap_or_default(),
             Err(e) => {
-                feed_system(epoch, &format!("Gagal ambil liveChatId: {e}"));
-                return;
+                feed_system(epoch, &format!("Gagal ambil liveChatId: {}", e.without_url()));
+                return pause_connection(epoch);
             }
         };
         if live_chat_id.is_empty() {
             feed_system(epoch, "liveChatId tidak ditemukan — pastikan video sedang live dan chat aktif.");
-            return;
+            return pause_connection(epoch);
         }
         feed_system(epoch, "Terhubung ke live chat YouTube.");
 
         let mut page_token = String::new();
+        let mut failures = 0;
         loop {
             if !epoch_current(epoch) {
                 return;
@@ -508,8 +529,14 @@ fn spawn_youtube(epoch: u64, video_id: String, key: String) {
                     if let Some(err) = j.get("error") {
                         let msg = err.get("message").and_then(|m| m.as_str()).unwrap_or("error");
                         feed_system(epoch, &format!("YouTube API: {msg}"));
-                        break;
+                        return pause_connection(epoch);
                     }
+                    if !j["items"].is_array() {
+                        let Some(delay) = reconnect_delay(&mut failures) else { return pause_connection(epoch) };
+                        sleep_ms(delay).await;
+                        continue;
+                    }
+                    failures = 0;
                     if let Some(items) = j.get("items").and_then(|i| i.as_array()) {
                         for it in items {
                             parse_youtube_item(epoch, it);
@@ -521,8 +548,9 @@ fn spawn_youtube(epoch: u64, video_id: String, key: String) {
                     wait = j.get("pollingIntervalMillis").and_then(|v| v.as_u64()).unwrap_or(5000).max(5000);
                 }
                 Err(e) => {
-                    feed_system(epoch, &format!("Poll YouTube gagal: {e}"));
-                    wait = 10000;
+                    feed_system(epoch, &format!("Poll YouTube gagal: {}", e.without_url()));
+                    let Some(delay) = reconnect_delay(&mut failures) else { return pause_connection(epoch) };
+                    wait = delay;
                 }
             }
             sleep_ms(wait).await;
@@ -605,7 +633,8 @@ pub fn status() -> Value {
             let channel = r.cfg.get("channel").and_then(|v| v.as_str())
                 .or_else(|| r.cfg.get("videoId").and_then(|v| v.as_str()));
             json!({
-                "running": true,
+                "running": !r.connection_paused,
+                "connectionPaused": r.connection_paused,
                 "provider": r.provider,
                 "channel": channel,
                 "respond": r.cfg.get("respondChat").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -627,7 +656,7 @@ pub fn events(since: u64) -> Value {
         None => json!({ "events": [], "cursor": since }),
         Some(r) => {
             let evs: Vec<Value> = r.events.iter().filter(|e| e.id > since).map(|e| e.to_json()).collect();
-            json!({ "events": evs, "cursor": r.next_id.saturating_sub(1) })
+            json!({ "events": evs, "cursor": r.next_id.saturating_sub(1), "connectionPaused":r.connection_paused })
         }
     }
 }
@@ -642,7 +671,7 @@ pub fn inject_event(body: &Value) -> Option<Value> {
 
     let (out, run_now, epoch) = {
         let mut g = rt().lock().unwrap();
-        let r = g.as_mut()?;
+        let r = g.as_mut().filter(|r|!r.connection_paused)?;
         let ep = r.epoch;
         let (o, item) = ingest_feed(r, kind, &user, &text, amount,None);
         (o, item, ep)
@@ -656,12 +685,12 @@ pub fn inject_event(body: &Value) -> Option<Value> {
 /// Balasan agent → event feed type "agent".
 pub fn agent_say(text: &str) -> Option<Value> {
     let mut g = rt().lock().unwrap();
-    let r = g.as_mut()?;
+    let r = g.as_mut().filter(|r|!r.connection_paused)?;
     let t: String = text.chars().take(500).collect();
     Some(push_feed(r, "agent", "AI", &t, None))
 }
 
-/// Instruksi operator (§7): echo ke feed + masuk antrean operator.
+/// Instruksi operator masuk antrean privat. Hanya jawabannya untuk penonton.
 pub fn operator_say(text: &str) -> (bool, Option<String>) {
     let text: String = text.chars().take(400).collect();
     let text = text.trim().to_string();
@@ -671,7 +700,7 @@ pub fn operator_say(text: &str) -> (bool, Option<String>) {
     let (run_now, epoch) = {
         let mut g = rt().lock().unwrap();
         let Some(r) = g.as_mut() else { return (false, Some("vtuber runtime tidak aktif".into())) };
-        push_feed(r, "system", "operator", &format!("Operator: {text}"), None);
+        if r.connection_paused {return (false,Some("Koneksi dijeda".into()));}
         let (_res, _item) = r.scheduler.ingest(SchedulerEvent {
             class: SchedulerClass::Operator,
             user: "operator".into(),
@@ -789,6 +818,7 @@ pub fn start(cfg: Value, config_path: PathBuf) -> (bool, Option<String>) {
     {
         let mut g = rt().lock().unwrap();
         let mut r = VtRuntime {
+            connection_paused: false,
             room: room::Room::default(),
             epoch,
             provider: provider.clone(),
@@ -835,6 +865,15 @@ pub fn overlay_active() -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn retry_berhenti_dan_hanya_reset_setelah_koneksi_sehat() {
+        let mut n = 0;
+        assert_eq!((0..5).map(|_| reconnect_delay(&mut n)).collect::<Vec<_>>(),
+            [Some(5000), Some(10000), Some(20000), None, None]);
+        n = 0;
+        assert_eq!(reconnect_delay(&mut n), Some(5000));
+    }
+
     /// Test yang menyentuh runtime GLOBAL (rt()) berjalan serial — cargo
     /// menjalankan test paralel, dan start()/stop() membanting runtime bersama.
     static RT_LOCK: Mutex<()> = Mutex::new(());
@@ -872,7 +911,14 @@ mod tests {
         let st = status();
         assert_eq!(st["running"], true);
         assert_eq!(st["provider"], "mock");
+        let active=rt().lock().unwrap().as_ref().unwrap().epoch;
+        pause_connection(active);
+        assert!(!epoch_current(active));
+        assert_eq!(status()["running"],false);
+        assert!(!operator_say("jangan siarkan").0);
+        assert!(agent_say("diam").is_none());
         let ev = events(0);
+        assert_eq!(ev["connectionPaused"],true);
         assert!(ev["events"].as_array().unwrap().iter().any(|e| e["type"] == "system"));
 
         stop();

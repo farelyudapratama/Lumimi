@@ -175,7 +175,12 @@ Registry menggabungkan tiga sumber:
    kembali mengatur kedip. Trek mata hati hanya diputar jika afinitas dan
    opsi berani aktif dengan skor minimal 80 saat klip dipilih.
 
-   `deepseekchan.json` memakai 40 koreografi, waktu kedip dan label yang
+   `speech` menandai klip untuk balasan tanpa gerakan eksplisit. Registry
+   merotasi klip yang cocok dengan emosi, tanda baca dan durasi. Bila audio
+   masih panjang, `timeupdate` membuka kesempatan berikutnya setelah jeda.
+   Web Speech memakai estimasi durasi untuk gestur awal saja.
+
+   `deepseekchan.json` memakai 44 koreografi, waktu kedip dan label yang
    sama dengan paket Lumine. Profil ini menyesuaikan amplitudo dan arah
    lirikan, memetakan alis, senyum mata, serta input badan, dan memberi
    aksen seperti pipi merah. Semua pengikat parameter tambahan dibatasi
@@ -192,10 +197,21 @@ Registry menggabungkan tiga sumber:
    tangan aktif, lalu memulihkan vertex setelah setiap draw. Tekstur tetap asli.
    Pemutar melepas parameter setelah klip berakhir atau diganti. Klip khusus
    tersedia di Motion Studio dan katalog AI. `deepseek-scenes.ts` menambah
-   24 klip sehingga totalnya 82 klip paket. Tiga klip (`rustle`, `firefly`,
+   24 klip sehingga totalnya 86 klip paket. Tiga klip (`rustle`, `firefly`,
    `yawn`) ikut antrean idle; komedi dengan properti tetap dipilih secara
    eksplisit. Gerak mata mengikuti kunang-kunang dan meniup minuman adalah
    pantomim. Katalog Director membatasi deskripsi ke 96 entri per permintaan.
+
+   Saat motion berganti, `PoseTransition` mencampur pose terakhir dengan
+   hasil scheduler yang terus bergerak sebelum `model.update()` selama
+   280 ms (160 ms untuk ekspresi native). Campuran tidak ikut tersimpan
+   sebagai baseline. Bukaan mulut lip-sync tetap bebas. Sakelar `stepped`
+   mempertahankan nilai diskret saat sendi kembali ke posisi istirahat.
+   Saat suara disiapkan, `speechReserved` menahan pemilihan klip idle
+   berikutnya; gerakan tubuh dan tatapan kursor tetap aktif. `aiLock`
+   untuk bicara baru aktif saat audio dimulai dan dilepas per segmen.
+   Peralihan masuk/keluar memakai 420/460 ms. Klip yang menyusul tidak
+   memperpendek sisa transisi.
 
 > **Gesture bawaan aplikasi (9 gesture prosedural `GESTURE_LIBRARY`) DIHAPUS**
 > (keputusan user, 2026-09-27): model Live2D tidak bisa memakainya secara
@@ -594,7 +610,7 @@ dipicu sesudah segmen terakhir balasan Chat selesai dengan tanda tanya.
 Klip `return` mengikuti gerbang sapaan saat pengguna kembali. Pemicu ini
 memakai prioritas 20, mengalah pada speech, edit, dan motion aktif. Saat
 berpindah panel, reaksi otomatis dihentikan. Preview manual melalui Motion
-Studio tetap tersedia. Director melihat hingga 48 deskripsi motion; klip
+Studio tetap tersedia. Director melihat hingga 96 deskripsi motion; klip
 percakapan didahulukan dari klip reaktif.
 
 Micro-motion/idle tetap ada, sebagai layer motion prioritas TERENDAH. Idle

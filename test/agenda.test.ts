@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { agendaItems, parseAgenda } from "../src/client/shell/agenda";
+import { agendaItems, calendarDraft, parseAgenda } from "../src/client/shell/agenda";
+
+test("draf Calendar mengirim satu waktu UTC dan judul sebagai teks", () => {
+  const title = "Rapat &add=lain #minggu";
+  const url = new URL(calendarDraft(title, Date.UTC(2026,11,31,23,45)));
+  expect(url.origin).toBe("https://calendar.google.com");
+  expect(url.searchParams.get("text")).toBe(title);
+  expect(url.searchParams.has("add")).toBe(false);
+  expect(url.searchParams.get("dates")).toBe("20261231T234500Z/20270101T001500Z");
+});
 
 const now = new Date(2026, 11, 31, 14, 5).getTime();
 const parse = (text: string) => parseAgenda(text, now);
@@ -26,6 +35,25 @@ describe("Agenda lokal", () => {
     expect(parse("ingatkan besok jam 15.30 rapat")).toMatchObject({ title: "rapat", due: new Date(2027, 0, 1, 15, 30).getTime() });
     expect(parse("ingatkan rapat jam 15.30 besok")).toEqual(parse("ingatkan besok jam 15.30 rapat"));
     expect(parse("Remind me at 8 am to call")).toMatchObject({ title: "call", due: new Date(2027, 0, 1, 8).getTime() });
+  });
+
+  test("hari tertentu memakai waktu lokal dan minggu berikutnya bila jam sudah lewat", () => {
+    expect(parse("ingatkan rapat setiap Senin jam 9.30")).toMatchObject({
+      title: "rapat", weekly: true, due: new Date(2027, 0, 4, 9, 30).getTime(),
+    });
+    expect(parse("remind me on Thursday at 1 am to call")).toMatchObject({
+      title: "call", weekly: false, due: new Date(2027, 0, 7, 1).getTime(),
+    });
+    expect(parse("ingatkan Minggu jam 9 olahraga")).toMatchObject({weekday: 0, weekly: false});
+    for (const line of ["ingatkan rapat Senin dan Rabu jam 9", "ingatkan rapat minggu depan jam 8",
+      "ingatkan rapat besok jam 8 Jumat"]) expect(parse(line)).toEqual({kind:"help"});
+  });
+
+  test("tanggal lengkap memakai kalender lokal, tanpa melimpahkan tanggal rusak", () => {
+    for (const line of ["ingatkan rapat tanggal 2028-02-29 jam 9", "remind me on 2028-02-29 at 9 am to rapat"])
+      expect(parse(line)).toMatchObject({title:"rapat", due:new Date(2028, 1, 29, 9).getTime()});
+    for (const day of ["2027-02-29", "2026-12-31", "03/04", "2027-02-03 besok", "Senin 2027-01-04"])
+      expect(parse(`ingatkan rapat ${day} jam 9`)).toEqual({kind:"help"});
   });
 
   test("waktu ambigu tidak membuat pengingat palsu", () => {

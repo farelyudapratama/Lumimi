@@ -9,6 +9,7 @@ import {
 import { element, button } from "./agenda-view";
 import { memoryPanel, greetingPanel } from "./companion-settings";
 import { desktopPanel, healthPanel, localWizard } from "./desktop-settings";
+import { writePanel } from "./write-monitor";
 
 type Connection = {
   name?: string;
@@ -53,6 +54,10 @@ export function mountDailySettings() {
     local = element("select");
   for (const value of ["configured", "agenda", "local"]) ai.add(new Option(t("daily." + value), value));
   const picker = label("daily.connection", local);
+  const impact = element("p", "", "setting-impact");
+  impact.id = "daily-impact";
+  impact.setAttribute("aria-live", "polite");
+  ai.setAttribute("aria-describedby", impact.id);
   const hint = element("p", t("daily.localHint"));
   const status = element("p");
   status.setAttribute("role", "status");
@@ -104,6 +109,7 @@ export function mountDailySettings() {
   const name = (c: Connection) => [c.name || c.provider, c.model].filter(Boolean).join(" · ");
   function display() {
     const isLocal = ai.value === "local";
+    impact.textContent = t("impact.ai." + ai.value);
     picker.hidden = hint.hidden = !isLocal;
     const c = connections.find((c) => c.id === local.value);
     test.textContent = !isLocal
@@ -163,6 +169,7 @@ export function mountDailySettings() {
   box.append(
     element("h3", t("daily.heading")),
     label("daily.mode", ai),
+    impact,
     picker,
     hint,
     test,
@@ -175,7 +182,7 @@ export function mountDailySettings() {
   const ready = listenOptions();
   document.querySelector("#chat-preferences")?.append(box, greetingPanel(ready));
   document.querySelector("#privacy-settings")?.append(memoryPanel(ready), privacy);
-  document.querySelector("#app-settings")?.append(...(transport.isEmbedded() ? [desktopPanel()] : []), healthPanel());
+  document.querySelector("#app-settings")?.append(...(transport.isEmbedded() ? [desktopPanel(), writePanel()] : []), healthPanel());
   document.getElementById("agenda")?.append(data);
   savePrivacy.disabled = save.disabled = true;
   return ready.then((cfg) => {

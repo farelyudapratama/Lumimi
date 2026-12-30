@@ -1,4 +1,4 @@
-import { transport } from "./index";
+import { invoke, transport } from "./index";
 
 export type DailyOptions = {
   ai: "agenda" | "local" | "configured";
@@ -38,8 +38,13 @@ async function ipc<T>(name: string, cmd: Request): Promise<T> {
   return (host.core?.invoke ?? host.invoke)(name, { cmd });
 }
 
-export function sessionCommand<T>(cmd: Request) {
-  return ipc<T>("companion_session", cmd);
+export async function sessionCommand<T>(cmd: Request) {
+  const response=await ipc<T>("companion_session", {...cmd, private: options.pauseMemory});
+  if ((response as any)?.storageError) window.dispatchEvent(new Event("conversation:storage-error"));
+  return response;
+}
+export function petWorker(action:"stop"|"review",task:string){
+  return invoke<boolean>("pet_worker",{action,task});
 }
 export function agendaCommand<T>(cmd: Request) {
   return ipc<T>("agenda_command", cmd);

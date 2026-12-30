@@ -130,7 +130,9 @@ fn save(data_dir: &Path, store: &Value) -> std::io::Result<()> {
     std::fs::create_dir_all(data_dir)?;
     let path = store_path(data_dir);
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string(store).unwrap_or_else(|_| "{}".into()))?;
+    let bytes = serde_json::to_vec(store)?;
+    if std::fs::read(&path).is_ok_and(|existing| existing == bytes) { return Ok(()); }
+    std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, &path)
 }
 
@@ -190,10 +192,14 @@ pub fn append(data_dir: &Path, id: &str, turns: &[Value]) {
         let role = t.get("role").and_then(|r| r.as_str()).unwrap_or("");
         (role == "user" || role == "assistant")
             && t.get("content").and_then(|c| c.as_str()).map(|c| !c.trim().is_empty()).unwrap_or(false)
-    }).map(|t| json!({
+    }).map(|t| {
+        let mut row=json!({
         "role": t["role"],
-        "content": take_chars(t.get("content").and_then(|c| c.as_str()).unwrap_or("").trim(), 4000),
-    })).collect();
+        "content": take_chars(t.get("content").and_then(|c| c.as_str()).unwrap_or("").trim(), 24000),
+        });
+        if let Some(id)=t["taskId"].as_str(){row["taskId"]=json!(id);}
+        row
+    }).collect();
     if clean.is_empty() {
         return;
     }
@@ -242,7 +248,7 @@ pub fn create_run(data_dir: &Path) -> Value {
 pub fn switch_to(data_dir: &Path, id: &str) -> Option<Value> {
     let mut f = load(data_dir);
     let found = f["sessions"].as_array().unwrap().iter().find(|s| s.get("id").and_then(|i| i.as_str()) == Some(id)).cloned();
-    if found.is_some() {
+    if found.is_some() && f["active"].as_str() != Some(id) {
         f["active"] = json!(id);
         let _ = save(data_dir, &f);
     }

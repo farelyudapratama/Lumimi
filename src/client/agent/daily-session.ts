@@ -1,4 +1,5 @@
 import { initLoopback, transport } from "../transport";
+import { backgroundPaused } from "../shell/write-monitor";
 import { activity, options, sessionCommand } from "../transport/daily";
 import { isFocusing } from "../shell/agenda";
 import { workerOccupied, workerStatus } from "./worker-status";
@@ -115,6 +116,7 @@ export function ambientStyle(hour: number, variation: number) {
 }
 
 export function greetingBlock(now = new Date()) {
+  if (backgroundPaused()) return "paused";
   if (!options.suggestions) return "off";
   if (now.getTime() < options.silentUntil) return "paused";
   if (isFocusing()) return "focus";

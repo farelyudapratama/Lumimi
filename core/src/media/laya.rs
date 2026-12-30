@@ -3,7 +3,7 @@ use super::{download_one, ensure_ort_runtime, file_size, http_client, AppPaths};
 use crate::ort_runtime::verified;
 use live2d_engine::laya::Laya;
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::Mutex};
+use std::{path::{Path, PathBuf}, sync::Mutex, time::{Duration, Instant}};
 
 const BASE: &str = "https://huggingface.co/onnx-community/laya-multilingual-ONNX/resolve/46b77bbf5642fec5f14e540570228a8cbe8ab81f";
 const FILES: [(&str, u64, &str); 3] = [
@@ -23,8 +23,61 @@ const FILES: [(&str, u64, &str); 3] = [
         "81f641e21289ddb2cd8ac774c1cddebfdb0fa7e4b183e49ad476d2faee46d98a",
     ),
 ];
-static ENGINE: Mutex<Option<(PathBuf, Laya)>> = Mutex::new(None);
+const IDLE: Duration = Duration::from_secs(60);
+struct Session<T> {
+    root: PathBuf,
+    config: PathBuf,
+    // Melepas pengirim ikut menghentikan pewaktu sesi ini saat OFF.
+    _stop: tokio::sync::oneshot::Sender<()>,
+    model: T,
+    last_use: Instant,
+}
+static ENGINE: Mutex<Option<Session<Laya>>> = Mutex::new(None);
 static LOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+// Tes yang memegang LOAD harus bergiliran dengan penghapusan yang memakai try_lock.
+#[cfg(test)]
+pub(crate) static TEST_SESSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Dijalankan di thread blocking setelah pengaturan berhasil disimpan.
+/// Tunggu pemilik inferensi terakhir, tanpa membongkar runtime bersama TTS.
+pub(crate) fn release(path: &Path) {
+    let mut engine = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+    if engine.as_ref().is_some_and(|session| session.config == path) {
+        *engine = None;
+    }
+}
+
+fn expire<T>(slot: &mut Option<Session<T>>, now: Instant) -> Option<Duration> {
+    let age = now.saturating_duration_since(slot.as_ref()?.last_use);
+    if age >= IDLE {
+        *slot = None;
+        None
+    } else {
+        Some(IDLE - age)
+    }
+}
+
+// Satu tugas per pemuatan. LOAD juga dipegang selama inferensi yang
+// pemanggilnya sudah timeout. Pelepasan sesi ONNX bisa memblokir thread.
+async fn release_idle(mut stop: tokio::sync::oneshot::Receiver<()>) {
+    let mut delay = IDLE;
+    loop {
+        tokio::select! {
+            _ = &mut stop => return,
+            _ = tokio::time::sleep(delay) => {}
+        }
+        let loading = LOAD.lock().await;
+        let next = tokio::task::spawn_blocking(move || {
+            let _loading = loading;
+            let mut engine = ENGINE.lock().ok()?;
+            expire(&mut engine, Instant::now())
+        }).await;
+        match next {
+            Ok(Some(remaining)) => delay = remaining,
+            _ => return,
+        }
+    }
+}
 
 pub(super) fn dir(paths: &AppPaths) -> PathBuf {
     paths.root.join("engines/models/laya-multilingual")
@@ -79,7 +132,8 @@ pub(super) async fn install(paths: &AppPaths) -> Result<(), String> {
 }
 pub(super) fn remove(paths: &AppPaths) -> Result<Value, String> {
     let _guard = LOAD.try_lock().map_err(|_| "Laya sedang dipakai")?;
-    *ENGINE.try_lock().map_err(|_| "Laya sedang dipakai")? = None;
+    // LOAD sudah eksklusif. Bila OFF sedang melepas sesi, tunggu sampai selesai.
+    *ENGINE.lock().map_err(|_| "Sesi Laya rusak")? = None;
     let mut deleted = Vec::new();
     let mut freed = 0;
     for (name, _, _) in FILES {
@@ -95,8 +149,9 @@ pub(super) fn remove(paths: &AppPaths) -> Result<Value, String> {
     Ok(json!({"deleted":deleted,"freed_bytes":freed}))
 }
 
-pub(crate) async fn warm() -> Result<(), String> {
+pub(crate) async fn warm(path: &Path) -> Result<(), String> {
     decide(
+        path, None,
         &json!("ping"),
         &json!({"ready":{"type":"noul","instructions":"Sinyal uji koneksi."}}),
     )
@@ -104,12 +159,11 @@ pub(crate) async fn warm() -> Result<(), String> {
     .map(|_| ())
 }
 
-pub(crate) async fn decide(state: &Value, questions: &Value) -> Result<Value, String> {
+pub(crate) async fn decide(path: &Path, connection: Option<&str>, state: &Value, questions: &Value) -> Result<Value, String> {
     let paths = AppPaths::detect().map_err(|e| e.to_string())?;
     let _guard = LOAD.lock().await;
-    if !available(&paths) {
-        return Err("Unduh model Laya terlebih dahulu".into());
-    }
+    let config = path.to_owned();
+    let connection = connection.map(str::to_owned);
     let root = dir(&paths);
     let state = state.clone();
     let questions = questions.clone();
@@ -118,7 +172,15 @@ pub(crate) async fn decide(state: &Value, questions: &Value) -> Result<Value, St
         // serialisasi sampai inferensi benar-benar keluar dari thread.
         let _loading = _guard;
         let mut guard = ENGINE.lock().map_err(|_| "Laya")?;
-        if guard.as_ref().map(|v| &v.0) != Some(&root) {
+        // Antrean lama dan probe koneksi harus tunduk pada sakelar terbaru.
+        let allowed = || crate::decisions::laya_allowed(&crate::config::load(&config), connection.as_deref());
+        if !allowed() {
+            return Err("Laya nonaktif".into());
+        }
+        if !available(&paths) {
+            return Err("Unduh model Laya terlebih dahulu".into());
+        }
+        if !guard.as_ref().is_some_and(|v| v.root == root && v.config == config) {
             // Verifikasi juga runtime di thread blocking. Unduhan hanya dari panel
             // instalasi; timeout pemanggil tidak membatalkan pemuatan pertama.
             let artifact = crate::ort_runtime::artifact().ok_or("ONNX Runtime tidak didukung")?;
@@ -135,20 +197,40 @@ pub(crate) async fn decide(state: &Value, questions: &Value) -> Result<Value, St
             }
             live2d_engine::tts::init_runtime(&runtime)?;
             let model = Laya::load(&root)?;
-            *guard = Some((root, model));
+            if !allowed() {
+                return Err("Laya nonaktif".into());
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            *guard = Some(Session { root, config: config.clone(), _stop: tx, model, last_use: Instant::now() });
+            tokio::spawn(release_idle(rx));
         }
-        guard
-            .as_mut()
-            .ok_or("Laya belum siap")?
-            .1
-            .decide(&state, &questions)
+        let session = guard.as_mut().ok_or("Laya belum siap")?;
+        let result = session.model.decide(&state, &questions);
+        session.last_use = Instant::now();
+        if !allowed() {
+            return Err("Laya nonaktif".into());
+        }
+        result
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 #[test]
+fn sesi_aktif_dipertahankan_lalu_dilepas() {
+    let start = Instant::now();
+    let mut slot = Some(Session { root: PathBuf::new(), config: PathBuf::new(),
+        _stop: tokio::sync::oneshot::channel().0, model: (), last_use: start });
+    slot.as_mut().unwrap().last_use = start + Duration::from_secs(35);
+    assert_eq!(expire(&mut slot, start + IDLE), Some(Duration::from_secs(35)));
+    assert!(slot.is_some());
+    assert_eq!(expire(&mut slot, start + IDLE + Duration::from_secs(35)), None);
+    assert!(slot.is_none());
+}
+
+#[test]
 fn hapus_hanya_berkas_model() {
+    let _test = TEST_SESSION.blocking_lock();
     let root = tempfile::tempdir().unwrap();
     let paths = AppPaths::from_root(root.path());
     std::fs::create_dir_all(dir(&paths)).unwrap();
@@ -158,4 +240,62 @@ fn hapus_hanya_berkas_model() {
     assert!(!available(&paths));
     assert_eq!(remove(&paths).unwrap()["freed_bytes"], 3);
     assert!(other.is_file());
+}
+
+#[tokio::test]
+async fn laya_antrean_sebelum_off_tidak_boleh_memuat_model() {
+    let _test = TEST_SESSION.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profil.json");
+    std::fs::write(&path, r#"{"decisions":{"mode":"laya"}}"#).unwrap();
+    let loading = LOAD.lock().await;
+    let pending = warm(&path);
+    tokio::pin!(pending);
+    tokio::select! {
+        biased;
+        _ = &mut pending => panic!("Pemuatan seharusnya masih menunggu"),
+        _ = tokio::task::yield_now() => {}
+    }
+    crate::config::save_companion(&path, &json!({"ai":"agenda"})).unwrap();
+    drop(loading);
+    assert_eq!(pending.await.unwrap_err(), "Laya nonaktif");
+}
+
+#[tokio::test]
+#[ignore = "Jalankan sendiri dari root dengan model Laya dan runtime lokal terverifikasi"]
+async fn laya_off_lepas_model_asli() {
+    let _test = TEST_SESSION.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profil.json");
+    let local = json!({"id":"lokal","provider":"systemone","baseUrl":"local://laya","enabled":true});
+    let toggle = |enabled| {
+        let request = json!({"action":"update","id":"lokal","connection":{"enabled":enabled}});
+        assert_eq!(crate::config::handle_config_post(&path, &request).0, 200);
+    };
+    let save = |mode| json!({"kind":"save","mode":mode});
+    crate::config::save_connections(&path, vec![local.clone()], json!("lokal")).unwrap();
+    crate::decisions::command(&path, &save("laya")).await.unwrap();
+    warm(&path).await.unwrap();
+    warm(&path).await.unwrap();
+    assert!(ENGINE.lock().unwrap().is_some());
+    eprintln!("Laya aktif setelah dua keputusan");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let started = Instant::now();
+    toggle(false);
+    assert!(ENGINE.lock().unwrap().is_none());
+    eprintln!("Koneksi OFF, sesi kosong dalam {:?}", started.elapsed());
+    assert!(warm(&path).await.is_err());
+    assert!(crate::llm::systemone_probe(&path, &local).await.is_err());
+    assert!(ENGINE.lock().unwrap().is_none());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    toggle(true);
+    warm(&path).await.unwrap();
+    assert!(ENGINE.lock().unwrap().is_some());
+    let started = Instant::now();
+    crate::decisions::command(&path, &save("rules")).await.unwrap();
+    assert!(ENGINE.lock().unwrap().is_none());
+    eprintln!("Aturan saja, sesi kosong dalam {:?}", started.elapsed());
+    assert!(warm(&path).await.is_err());
+    assert!(available(&AppPaths::detect().unwrap()));
+    tokio::time::sleep(Duration::from_millis(500)).await;
 }

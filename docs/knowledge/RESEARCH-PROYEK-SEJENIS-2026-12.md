@@ -5,7 +5,9 @@
 > [`AGENTS.md`](../../AGENTS.md), [`MODEL-AGNOSTIC-RULES.md`](../MODEL-AGNOSTIC-RULES.md),
 > [`SHEET-SYSTEM.md`](../SHEET-SYSTEM.md), [`MOTION-SYSTEM-SPEC.md`](../MOTION-SYSTEM-SPEC.md),
 > [`MODES.md`](../MODES.md), dan [`ARCHITECTURE-TAURI-RUST.md`](../ARCHITECTURE-TAURI-RUST.md).
-> Angka bintang/rilis adalah cuplikan saat riset dan bisa berubah.
+> Angka bintang, rilis, serta perbandingan platform adalah cuplikan saat riset.
+> Setelah audit ini, Linux preview masuk `master`; lihat
+> [status platform terkini](../STATUS-LINUX-PORT.md).
 
 ## 0. Ringkasan eksekutif
 

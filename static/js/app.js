@@ -77,6 +77,7 @@
     idleRAF: null,
     idleEnabled: true,
     aiLock: false,
+    speechReserved: false,
     frozen: false,
     frozenTimer: null,
     accessoryValues: {},
@@ -776,8 +777,10 @@
           audio &&
           !audio.paused &&
           !audio.ended
-        )
-          return lip.sample();
+        ) {
+          state.speechEnergy = lip.sample();
+          return state.speechEnergy;
+        }
         if (!state.talking) return null;
         const tNow = performance.now() / 1000;
         const base = 0.35 + 0.4 * Math.abs(Math.sin(tNow * 9));
@@ -883,6 +886,8 @@
 
   function startIdle() {
     if (state.idleRAF) cancelAnimationFrame(state.idleRAF);
+    state.speechPose = window.LipSync?.SpeechPose ? new window.LipSync.SpeechPose() : null;
+    let speakingWeight = 0;
     let last = performance.now();
     const tick = (now) => {
       const dt = Math.min(0.05, (now - last) / 1000);
@@ -906,8 +911,11 @@
         (state.talking ? 1 : 0.4) + state.energyBoost,
       );
 
-      const headXLife = (state.talking ? 14 : 8) + state.impulse * 12;
-      const headYLife = state.talking ? 8 : 5;
+      // Turunkan ayunan santai secara bertahap agar kepala tidak meloncat
+      // saat berganti antara mendengar, bicara, dan jeda antarsegmen.
+      speakingWeight += ((state.talking ? 1 : 0) - speakingWeight) * (1 - Math.exp(-dt / 0.2));
+      const headXLife = 8 - speakingWeight * 4 + state.impulse * 12;
+      const headYLife = 5 - speakingWeight;
       const A1 =
         Math.sin(t * 0.7) * headXLife + Math.sin(t * 1.9) * headXLife * 0.3;
       const A2 =
@@ -919,9 +927,8 @@
         (state.talking ? Math.sin(t * 3.1) * 0.1 : 0);
       const breath = Math.sin(t * 1.1) * 0.5 + 0.5;
       const tiltLife =
-        Math.sin(t * 0.4 + 0.7) * (state.talking ? 7 : 4) + state.impulse * 8;
+        Math.sin(t * 0.4 + 0.7) * (4 - speakingWeight * 2) + state.impulse * 8;
       const bodyLeanLife = Math.sin(t * 0.6) * 4 + Math.sin(t * 1.4) * 1.5;
-      const talkHead = state.talking ? Math.sin(t * 9.0) * 2 : 0;
 
       let bAx, bAy, bEx, bEy, bMf, bBx, bBy, bBz;
       // Field ekspresi tambahan (kosakata motion v2). Semua 0 kecuali layer
@@ -984,14 +991,14 @@
         const P = state.aiPose;
         state.fidgetT += dt;
         const ft = state.fidgetT + state.fidgetSeed;
-        const amp = frozen ? 0 : 0.45 + liveliness * 0.3;
+        const amp = frozen ? 0 : 0.57 - 0.35 * speakingWeight + state.energyBoost * 0.3;
         const fx = frozen
           ? 0
           : (Math.sin(ft * 0.6) * 9 + Math.sin(ft * 1.7) * 3) * amp;
         const fy = frozen
           ? 0
           : (Math.sin(ft * 0.45 + 1.3) * 7 + Math.sin(ft * 2.1) * 2.5) * amp;
-        bAx = P.ax + fx + (frozen ? 0 : talkHead);
+        bAx = P.ax + fx;
         bAy = P.ay + fy;
         bEx = P.ex + fx * 0.05 + (frozen ? 0 : E1);
         bEy = P.ey + fy * 0.05 + (frozen ? 0 : E2);
@@ -1015,6 +1022,30 @@
         bMo = P.mouthOpen || 0;
       }
 
+      // Aksen suara mengisi kanal kosong selama gestur percakapan.
+      // Klip asli, motion Director, dan preview tetap memegang pose penuh.
+      const audio = state.ttsAudio;
+      const measured = state.activeLip?.active && audio;
+      const energy = measured ? (audio.paused || audio.ended ? 0 : state.speechEnergy) : null;
+      const beat = state.speechPose?.step(dt, energy);
+      const pose = !state.frozen && (!motionLayersActive || state.stopSpeechGesture) && !state.clipUntil ? beat : null;
+      // Gabung sebelum easing agar offset tidak terakumulasi dari frame lalu.
+      if (pose) {
+        const offset = (role, value) => {
+          const id = roleId(role);
+          if (!id || (motionLayersActive && (motionRoleIds.has(id) || motionRuntime.packOwner(id)))) return 0;
+          return value * refHalfFor(role) * (motionLayersActive ? 0.72 : 1);
+        };
+        bEx += offset("eyeBallX", pose.gaze);
+        bAx += offset("angleX", pose.yaw);
+        bAz += offset("angleZ", pose.tilt);
+        bAy += offset("angleY", pose.pitch);
+        bBx += offset("bodyAngleX", pose.turn);
+        bBy += offset("bodyAngleY", pose.rise);
+        bBz += offset("bodyAngleZ", pose.roll);
+        bBly += offset("browLY", pose.brow);
+        bBry += offset("browRY", pose.brow);
+      }
       const mGain = MOTION && MOTION.enabled ? MOTION.gain || 1 : 1;
       bAx *= mGain;
       bAy *= mGain;
@@ -1236,7 +1267,7 @@
     const actions = clips.length
       ? ["settle", "gaze-shift", "micro-fidget", "idle-clip"]
       : ["settle", "gaze-shift", "micro-fidget"];
-    const anchor = state.lookUserAt || state.idleBootAt || Date.now();
+    const anchor = Math.max(state.lookUserAt || 0, state.lastSpeechAt || 0, state.idleBootAt || 0) || Date.now();
     const body = {
       state: {
         idleMs: Date.now() - anchor,
@@ -1516,7 +1547,7 @@
       let holdMs = 2500;
       if (state.model !== model) return;
       const free = () => state.model === model && state.idleEnabled &&
-        !state.aiLock && !state.frozen && !state.talking && !clipIsPlaying() &&
+        !state.speechReserved && !state.aiLock && !state.frozen && !state.talking && !clipIsPlaying() &&
         !motionRuntime?.isPlaying() && !window.voiceInput?.isBusy?.();
       let played = 0;
       if (free() && ++idleTicks % 3 === 0 && window.__modeRuntime?.active === "chat" &&
@@ -2484,7 +2515,7 @@
       .catch(() => {});
   }
 
-  async function applyExpression(name, intensity) {
+  async function applyExpression(name, intensity, deferClip = false) {
     if (!state.model) return;
 
     if (name === "normal" || name === "default") {
@@ -2554,7 +2585,7 @@
       state.activeEmotion = name;
       state.activeProperty = "default";
       setEmotionTargets(userEntry, intensity);
-      playEmotionClip(name); // body follows the face (see native branch)
+      if (!deferClip) playEmotionClip(name);
       $$(".expr-btn").forEach((b) =>
         b.classList.toggle("active", b.dataset.expr === name),
       );
@@ -2566,7 +2597,7 @@
       (n) => String(n).toLowerCase() === String(name).toLowerCase(),
     );
     if (nativeName) {
-      if (state.activeEmotion === name || state.activeProperty === name) {
+      if (intensity === undefined && (state.activeEmotion === name || state.activeProperty === name)) {
         state.activeEmotion = "normal";
         state.activeProperty = "default";
         resetEmotion();
@@ -2596,7 +2627,7 @@
       state.activeEmotion = name;
       state.activeProperty = "default";
       setEmotionTargets({});
-      playEmotionClip(name);
+      if (!deferClip) playEmotionClip(name);
       $$(".expr-btn").forEach((b) =>
         b.classList.toggle("active", b.dataset.expr === name),
       );
@@ -2616,7 +2647,7 @@
         resetEmotion();
       } else {
         setEmotionTargets(synth, intensity);
-        playEmotionClip(name); // body follows the face (see native branch)
+        if (!deferClip) playEmotionClip(name);
       }
       $$(".expr-btn").forEach((b) =>
         b.classList.toggle("active", b.dataset.expr === name),
@@ -2818,18 +2849,22 @@
 
   function browserTTS(text, markDone, fallbackTimer, onAudioStart) {
     if (fallbackTimer) clearTimeout(fallbackTimer);
+    state.activeLip = null;
+    // Beberapa suara sistem tidak pernah mengirim start/error.
+    const startup = setTimeout(markDone, 30000);
+    const finish = () => {
+      clearTimeout(startup);
+      markDone();
+    };
     try {
       if (typeof speechSynthesis === "undefined") {
-        try {
-          if (typeof onAudioStart === "function") onAudioStart();
-        } catch (e) {}
-        markDone();
+        finish();
         return;
       }
       speechSynthesis.cancel();
       const u = browserUtterance(text, currentModelConfig());
-      u.onend = markDone;
-      u.onerror = markDone;
+      u.onend = finish;
+      u.onerror = finish;
       // SpeechSynthesis tidak bisa dianalisis Web Audio → satu-satunya sumber
       // umur mulut adalah state.talking. Re-arm saat suara BENAR-BENAR mulai
       // dan tiap batas kata (progress nyata) — estimasi panjang teks saja
@@ -2837,6 +2872,7 @@
       // `onstart` = jangkar audio-start paling akurat di jalur ini (bukan
       // reveal/speak): speech-motion brain mulai dari sini.
       u.onstart = () => {
+        clearTimeout(startup);
         try {
           if (typeof onAudioStart === "function") onAudioStart();
         } catch (e) {}
@@ -2844,6 +2880,7 @@
           state.extendMouth(Math.max(1400, text.length * 75) + 2500);
       };
       u.onboundary = () => {
+        clearTimeout(startup);
         try {
           if (typeof onAudioStart === "function") onAudioStart();
         } catch (e) {}
@@ -2852,7 +2889,7 @@
       };
       speechSynthesis.speak(u);
     } catch (e) {
-      markDone();
+      finish();
     }
   }
 
@@ -2980,10 +3017,11 @@
       if (!lip.attach(audio)) lip = null;
     }
     state.activeLip = lip;
+    state.speechEnergy = 0;
 
     // `playing` = jangkar paling akurat: audio benar-benar keluar speaker
     // (bukan sekadar blob tiba / play() dipanggil). Brain memulai
-    // speech-motion dari sini. `onplay` sebagai cadangan (sekali saja).
+    // speech-motion dari sini. Event play bisa tiba saat pemutar masih menunggu.
     const fireStart = () => {
       try {
         if (typeof onAudioStart === "function") onAudioStart();
@@ -2993,8 +3031,11 @@
       fireStart();
       if (lip && !lip.active) lip.attach(audio);
     };
-    audio.onplay = () => {
-      fireStart();
+    // timeupdate mengikuti jam audio (termasuk jeda buffering dan pergantian
+    // potongan TTS), tanpa timer terpisah yang bisa lolos dari preempt.
+    audio.ontimeupdate = () => {
+      if (!audio.paused && !audio.ended && sess?.isActive())
+        state.continueSpeechGesture?.(audio);
     };
     audio.onended = () => {
       URL.revokeObjectURL(url);
@@ -3025,9 +3066,8 @@
     return out;
   }
 
-  async function doRemoteTTS(text, markDone, sess, reveal, ttsLang, onAudioStart, emotion) {
+  async function doRemoteTTS(text, markDone, sess, ttsLang, onAudioStart, emotion) {
     if (!ttsRemoteActive()) {
-      reveal && reveal();
       browserTTS(text, markDone, sess.fallbackTimer, onAudioStart);
       return;
     }
@@ -3083,10 +3123,6 @@
       try {
         const blob = await fetchTTSAudio(text, ttsLang, sig, emotion);
         if (!sess.isActive()) return; // digulingkan saat menunggu sintesis
-        reveal && reveal();
-        // Audio bisa lebih lambat dari estimasi — jendela mulut ikut durasi
-        // segmen + margin; audio nyata tetap yang menang di provider.
-        state.extendMouth(text.length * 75 + 4000);
         // Watchdog pemutar ikut panjang teks (rate 0.5 → durasi 2×): paket
         // hematRequest ±800 char ≈ >1 menit audio, flat 45 dtk memotongnya.
         sess.fallbackTimer = setTimeout(
@@ -3105,7 +3141,6 @@
       } catch (e) {
         console.warn("[TTS] remote gagal, fallback ke browser:", e && e.message);
         if (!sess.isActive()) return;
-        reveal && reveal();
         browserTTS(text, markDone, null, onAudioStart);
       }
       return;
@@ -3160,7 +3195,6 @@
         // mengulang API (hemat billing).
         console.warn("[TTS] segmen " + i + " gagal:", e && e.message);
         if (dead()) return;
-        if (i === 0) reveal && reveal();
         const remaining = segments.slice(i).join(" ");
         // Watchdog fetch masih terpasang — cabut dulu, pemutaran browser
         // dijaga onend/onerror milik speechSynthesis.
@@ -3189,7 +3223,6 @@
       prefetch(i + 1);
       prefetch(i + 2);
       const segText = segments[i];
-      reveal && reveal();
       // Jendela mulut di-re-arm per segmen (estimasi + margin latensi antar
       // segmen) — tanpa ini budget timer pertama habis di tengah segmen akhir.
       state.extendMouth(segText.length * 75 + 6000);
@@ -3214,7 +3247,6 @@
       if (aborted || dead()) return;
       // Fase berikutnya: menunggu sintesis segmen i+1 — watchdog fetch.
       if (i + 1 < segments.length) guard(WATCHDOG_FETCH_MS);
-      // state.talking & mulut dikelola reveal(); antar segmen tetap "talking".
     }
     if (!aborted && !dead()) markDone();
   }
@@ -3290,10 +3322,21 @@
     // aktif. Semua jalur pemutar (remote/browser/no-model) wajib lewat sini —
     // brain memulai speech-motion dari sini, bukan dari waktu speak() dipanggil.
     let audioStarted = false;
+    let ttsDone = false;
+    const pending = ["direct", "companion", "companion_proactive"].includes(job.cls)
+      ? window.document?.getElementById("voice-pending") : null;
     const fireAudioStart = () => {
       if (audioStarted) return;
       audioStarted = true;
-      if (!isActive()) return;
+      if (!isActive() || ttsDone) return;
+      pending?.classList.add("hidden");
+      if (state.model || job.cls === "direct") {
+        state.model?.transitionPose?.(0.42);
+        state.lastSpeechAt = Date.now();
+        state.talking = true;
+        state.extendMouth(text.length * 75 + 4000);
+        state.speechPose?.start(text);
+      }
       try {
         if (typeof job.onAudioStart === "function") job.onAudioStart();
       } catch (e) {
@@ -3315,12 +3358,23 @@
       return;
     }
 
-    let ttsDone = false,
-      revealed = false;
+    pending?.classList.remove("hidden");
     // Settle visual speech (BUKAN onDone): dipakai markDone (selesai alami)
     // dan cleanup preempt — mulut/bubble/talking kembali netral.
     const settleVisuals = () => {
+      pending?.classList.add("hidden");
+      state.speechPose?.stop();
+      state.continueSpeechGesture = null;
+      state.stopSpeechGesture?.();
+      if (audioStarted) {
+        state.model?.transitionPose?.(0.46);
+        state.lastSpeechAt = Date.now();
+      }
       state.talking = false;
+      if (state.speechReserved && state.aiLock && !state.frozen) {
+        state.aiLock = false;
+        stopGestureScheduler();
+      }
       if (!state.model) return;
       if (state.activeLip) state.activeLip.reset();
       const mId = roleId("mouthOpenY");
@@ -3373,12 +3427,6 @@
         if (!isActive()) return; // timer claim lama: mulut/talking milik claim baru
         closeMouth();
       }, Math.max(800, ms));
-    };
-    const reveal = () => {
-      if (revealed) return;
-      revealed = true;
-      state.talking = true;
-      state.extendMouth(Math.max(1400, text.length * 75));
     };
 
     // Sesi audio claim ini — satu objek supaya preempt bisa memutus
@@ -3433,8 +3481,7 @@
       });
     }
 
-    // Fase menunggu audio TTS (latensi remote 10-16 dtk): tanpa bubble —
-    // hanya state.talking/mulut yang menandakan karakter bersiap bicara.
+    // Mulut dan pose bicara baru mulai di fireAudioStart.
     sess.fallbackTimer = setTimeout(
       markDone,
       ttsRemoteActive() ? 45000 : Math.max(1400, text.length * 75) + 800,
@@ -3466,7 +3513,7 @@
     window.__debugSpeak = (t, cls) =>
       speak(String(t || ""), null, { cls: cls || "vtuber" });
     if (ttsRemoteActive()) {
-      doRemoteTTS(text, markDone, sess, reveal, fixedLang, fireAudioStart, job.emotion);
+      doRemoteTTS(text, markDone, sess, fixedLang, fireAudioStart, job.emotion);
       return;
     }
     // Jalur suara browser: Web Speech membaca teks lokal → terjemahkan dulu
@@ -3493,11 +3540,9 @@
           clearTimeout(to);
           if (!isActive()) return; // digulingkan saat menerjemahkan
           rearmFallback();
-          reveal();
           browserTTS(spoken, markDone, sess.fallbackTimer, fireAudioStart);
         });
     } else {
-      reveal();
       browserTTS(text, markDone, sess.fallbackTimer, fireAudioStart);
     }
   }
@@ -4074,6 +4119,7 @@
     }
 
     window.__addChat = addChat;
+    window.dispatchEvent(new Event("chat:ready"));
     // Bubble streaming: dibuka sekali di delta pertama, teksnya diganti per
     // delta. finish() menutupnya (selesai, error, atau di-Stop).
     window.__openStreamChat = function openStreamChat(role) {
@@ -4110,23 +4156,26 @@
     // Jalur kirim bersama: input manual & quick phrase menempuh alur yang
     // sama (entri chat + bubble + mood + Mode Otak) supaya dua pintu "bicara
     // ke karakter" tidak berperilaku berbeda.
+    window.__openAssistantDraft = async function (text) {
+      await window.__modeRuntime?.switchMode("assistant");
+      const composer = $(".wb-composer textarea");
+      if (!composer || composer.value.trim()) {
+        window.__restoreTaskDraft?.(text);
+        window.showToast?.(__t("daily.draft"), "info");
+        return false;
+      }
+      composer.value = text;
+      composer.dispatchEvent(new Event("input", { bubbles:true }));
+      composer.focus();
+      return true;
+    };
     window.__offerAssistant = function (text) {
       const action = document.createElement("button");
       action.type = "button";
       action.className = "mini-btn";
       action.textContent = __t("daily.assistant");
       action.onclick = async () => {
-        await window.__modeRuntime?.switchMode("assistant");
-        const composer = $(".wb-composer textarea");
-        if (!composer || composer.value.trim()) {
-          window.__restoreTaskDraft?.(text);
-          window.showToast?.(__t("daily.draft"), "info");
-          return;
-        }
-        composer.value = text;
-        composer.dispatchEvent(new Event("input", { bubbles:true }));
-        composer.focus();
-        action.remove();
+        if (await window.__openAssistantDraft(text)) action.remove();
       };
       $("#chat-log")?.append(action);
     };
@@ -5345,6 +5394,16 @@
 
     function paintTTSVisibility() {
       const p = cfgEls.ttsProvider ? cfgEls.ttsProvider.value : "browser";
+      const impact = $("#tts-impact");
+      if (impact) {
+        const key = p === "auto" ? "impact.ttsAuto"
+          : p === "browser" ? "impact.ttsBrowser"
+          : p === "supertonic" || p === "native" ? "impact.ttsNative"
+          : TTS_LOCAL[p] ? "impact.ttsLocal"
+          : p === "gemini" || p === "elevenlabs" ? "impact.ttsCloud"
+          : "impact.ttsEndpoint";
+        impact.textContent = __t(key);
+      }
       // "auto" & "supertonic" jalan in-process/lokal: kolom remote
       // (endpoint/model/key/hemat) tak relevan → disembunyikan, bukan
       // dinonaktifkan — dulu auto menampilkan sisa config provider lama
@@ -8595,6 +8654,7 @@
   }
   const motionBridge = haveMotionSystem
     ? {
+        transitionPose: () => state.model?.transitionPose?.(),
         now: () => performance.now(),
         getPoseBase: () => {
           const P = state.aiPose;
@@ -8708,7 +8768,7 @@
   }
   function playPackReaction(trigger) {
     if (!motionRuntime || !state.model || !state.idleEnabled || state.frozen ||
-        state.isDragging || state.talking || state.aiLock || clipIsPlaying() ||
+        state.isDragging || state.talking || state.speechReserved || state.aiLock || clipIsPlaying() ||
         document.hidden || window.__modeRuntime?.active !== "chat" ||
         $("#toggle-brain")?.checked === false) return 0;
     if (trigger !== "listen" && window.voiceInput?.isBusy?.()) return 0;
@@ -8843,6 +8903,8 @@
         const pack = motionRegistry.registerPack(model.mocSha256, __t, reserved, {
           roles: state.caps.ids || {}, ranges: state.paramRange,
         });
+        model.setSteppedParams?.(motionRegistry.list().filter(a => a.fromPack)
+          .flatMap(a => a.tracks.filter(t => t.param && t.interp === "stepped").map(t => t.param)));
         paintPackStatus(pack, notifyPack);
         window.__agent?.invalidateCapabilityProfile?.();
         window.dispatchEvent(new Event("motion:registry"));
@@ -9636,6 +9698,50 @@
     speak,
     stopSpeaking,
     setExpression: applyExpression,
+    playSpeechClip: function playSpeechClip(emotion, text, estimateMs, continuation = false) {
+      if (!state.model || state.frozen || state.isDragging || motionRuntime?.isPlaying() ||
+          clipIsPlaying() || !state.talking || !state.aiLock) return;
+      const a = state.ttsAudio;
+      const seconds = a && !a.paused && Number.isFinite(a.duration)
+        ? (a.duration - a.currentTime) / a.playbackRate : estimateMs / 1000;
+      if (!continuation && motionRuntime && a && !a.paused) {
+        // Sisakan ruang untuk ekspresi dan pergeseran berat badan. Setelah
+        // gestur selesai, cari tekanan berikutnya; jangan ulang di tiap kata.
+        let rest = 0;
+        let lastTime = a.currentTime;
+        let attemptedSrc = "";
+        state.continueSpeechGesture = audio => {
+          const delta = Math.max(0, audio.currentTime - lastTime) / audio.playbackRate;
+          lastTime = audio.currentTime;
+          if (motionRuntime.isPlaying() || clipIsPlaying()) { rest = 0; return; }
+          if (attemptedSrc === audio.src) return;
+          rest += delta;
+          if (rest < 0.85 || (rest < 1.6 && state.activeLip?.active && state.speechEnergy < 0.28)) return;
+          if ((audio.duration - audio.currentTime) / audio.playbackRate < 1.8) return;
+          rest = 0;
+          if (!playSpeechClip(emotion, text, estimateMs, true)) attemptedSrc = audio.src;
+        };
+      }
+      const asset = motionRuntime && motionRegistry.speechMotion(text, emotion, seconds, performance.now());
+      if (asset) {
+        // Lepas hanya gestur otomatis milik ucapan ini. Preview dengan ID
+        // sama yang menggantikannya sudah melepas callback lewat onDone.
+        const stop = () => motionRuntime.stop(asset.id);
+        const started = motionRuntime.play(asset.id, {
+          priority: 40, speechGesture: true, intensity: 0.92,
+          fitToMs: Math.min(seconds, asset.duration * 1.18) * 1000,
+          onDone: () => {
+            if (state.stopSpeechGesture === stop) state.stopSpeechGesture = null;
+          },
+        });
+        if (started) {
+          state.stopSpeechGesture = stop;
+          return true;
+        }
+      }
+      if (!continuation && emotion !== "normal" && Object.hasOwn(window.MotionTaxonomy?.EMOTION_VERBS || {}, emotion))
+        playEmotionClip(emotion);
+    },
 
     setAccessory: (paramIdOrName, val) => {
       const preset = findPreset(paramIdOrName, 'aksesoris');
@@ -9798,32 +9904,25 @@
     },
 
     lockAI: () => {
+      // Reservasi rantai mencegah klip idle baru, tetapi gaze, gerak idle
+      // dan interaksi pointer tetap berjalan selama sintesis.
+      state.speechReserved = true;
       stopPackReaction();
+      state.aiPose = {
+        ax: 0, ay: 0, ex: 0, ey: 0, bodyX: 0, bodyY: 0, bodyZ: 0,
+        mouthForm: 0, breath: 0.45, ...motionApplied,
+      };
+    },
+    beginSpeechPose: () => {
+      if (!state.speechReserved || !state.talking || state.frozen) return;
       state.aiLock = true;
-      state.fidgetT = 0;
-      state.fidgetSeed = Math.random() * 1000;
       if (state.gazeReturnTimer) {
         clearTimeout(state.gazeReturnTimer);
         state.gazeReturnTimer = null;
       }
 
-      const readSafe = (id) =>
-        state.caps.params && state.caps.params.has(id) ? readParam(id) : 0;
-      // Mulai bicara = kembali menghadap user (basis kecil acak biar tidak
-      // kaku). Directive [HEAD:]/[EYES:] dari AI tetap bisa menimpa lewat
-      // setAIPose() setelah ini; scheduler intent mundur selama directive segar.
-      const j = (a, b) => a + Math.random() * (b - a);
-      state.aiPose = {
-        ax: j(-2, 2),
-        ay: j(-2, 2),
-        ex: j(-0.05, 0.05),
-        ey: j(-0.05, 0.05),
-        mouthForm: readParam(roleId("mouthForm") || "ParamMouthForm"),
-        bodyX: readSafe(roleId("bodyAngleX") || "ParamBodyAngleX") * 0.4,
-        bodyY: readSafe(roleId("bodyAngleY") || "ParamBodyAngleY") * 0.4,
-        bodyZ: readSafe(roleId("bodyAngleZ") || "ParamBodyAngleZ") * 0.4,
-        breath: 0.45,
-      };
+      // Lepaskan target kursor lama agar tidak ditarik kembali saat selesai.
+      window.__live2dView?.setLookTarget?.(0, 0);
       state.gazeIntent = {
         kind: "face-user",
         startedAt: Date.now(),
@@ -9834,7 +9933,15 @@
       console.log("[Live2D] AI lock ON — user interaction paused");
     },
     unlockAI: () => {
-      state.aiLock = false;
+      state.speechReserved = false;
+      if (!state.frozen) {
+        if (state.aiLock) state.model?.transitionPose?.(0.46);
+        state.aiLock = false;
+        state.aiPose = {
+          ax: 0, ay: 0, ex: 0, ey: 0, bodyX: 0, bodyY: 0, bodyZ: 0,
+          mouthForm: 0, breath: 0.45, ...motionApplied,
+        };
+      }
 
       stopGestureScheduler();
 

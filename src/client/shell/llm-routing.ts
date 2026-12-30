@@ -115,6 +115,7 @@ export function startLlmRouting(): () => void {
   const lifetime = new AbortController();
   function editConnection(conn: Connection | null, localPreset = false) {
     editorClose = openConnectionEditor(conn, async () => {
+      window.dispatchEvent(new Event("connections:changed"));
       const existing = new Set(cards.keys());
       lastChat = undefined;
       notice.hidden = true;
@@ -188,6 +189,10 @@ export function startLlmRouting(): () => void {
     const actions = el("div", "api-actions");
     const edit = button(t("conn.edit"), () => editConnection(conn));
     const test = button(t("start.test"), () => { void testConnection(conn, test); }, "api-button api-test");
+    if (conn.provider === "systemone" && conn.baseUrl === "local://laya" && conn.enabled !== true) {
+      test.disabled = true;
+      body.append(el("p", "api-help", t("decision.layaOff")));
+    }
     const setDefault = button(t("api.setDefault"), () => { void mutate(setDefault, { action: "setActive", id: conn.id }, t("api.defaultNotice", { name })); });
     setDefault.disabled = conn.id === config.activeId;
     const deletion = el("div", "api-delete-confirm");
@@ -285,6 +290,7 @@ export function startLlmRouting(): () => void {
     control.disabled = true;
     try {
       await connectionRequest("/api/config", payload, lifetime.signal);
+      window.dispatchEvent(new Event("connections:changed"));
       if (!alive) return;
       message(success);
     } catch (error) {

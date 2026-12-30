@@ -10,8 +10,8 @@
  */
 
 import { createLifecycle } from "../lifecycle";
-import { httpBase } from "../transport";
-import { workerState, workerStatus } from "../agent/worker-status";
+import { httpBase, initLoopback, isEmbedded } from "../transport";
+import { workerProgress, workerState, workerStatus } from "../agent/worker-status";
 import {
   WORKSPACE_CEIL,
   WORKSPACE_FLOOR,
@@ -230,11 +230,58 @@ export function startProjekRail(): () => void {
   // tanpa membuka panel mana pun. Poll ringan 4 dtk, selalu jalan.
   const asBtn = document.querySelector('#mode-switch button[data-mode="assistant"]') as HTMLElement | null;
   if (asBtn) {
+    const emergency = document.createElement("button");
+    emergency.type = "button";
+    emergency.id = "worker-emergency";
+    emergency.hidden = true;
+    emergency.textContent = t("worker.stop");
+    emergency.title = t("worker.stopHint");
+    document.body.appendChild(emergency);
+    lifecycle.add(() => emergency.remove());
+    lifecycle.listen(emergency, "click", async () => {
+      if (emergency.disabled) return;
+      const taskId = emergency.dataset.task;
+      emergency.disabled = true;
+      try {
+        const result = await requestJSON(httpBase() + "/api/assistant/cancel", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(taskId ? {taskId} : {}),
+        });
+        if (!destroyed && !result.accepted) alert(t("as.cancelNone"));
+      } catch {
+        if (!destroyed) alert(t("worker.stopError"));
+      } finally {
+        emergency.disabled = false;
+        if (!destroyed) void workerStatus.refresh();
+      }
+    });
+    let pet:BroadcastChannel|undefined;
+    let last="";
+    if(isEmbedded()){
+      void initLoopback().then(port=>{
+        if(!port||destroyed||typeof BroadcastChannel==="undefined")return;
+        pet=new BroadcastChannel("lumimi.worker."+port);
+        pet.onmessage=event=>{if(event.data==="status")pet?.postMessage(last);};
+        if(last)pet.postMessage(last);
+        lifecycle.add(()=>pet?.close());
+      });
+      const listen=(window as any).__TAURI__?.event?.listen;
+      if(listen) void listen("open-assistant",()=>window.__modeRuntime?.switchMode("assistant"))
+        .then((off:()=>void)=>destroyed?off():lifecycle.add(off)).catch(()=>{});
+    }
     const chip = document.getElementById("stage-agent-chip");
     const label = chip?.querySelector(".sac-text");
     const action = chip?.querySelector(".sac-action");
     lifecycle.add(workerStatus.subscribe(st => {
       const state = workerState(st);
+      // Pertahankan STOP saat polling gagal di tengah tugas.
+      if (state !== "unknown") {
+        emergency.hidden = state !== "busy" && state !== "approval";
+        emergency.dataset.task = st?.activeTask?.taskId || "";
+        const progress=workerProgress(st?.activeTask?.progress);
+        const next=JSON.stringify({state,task:emergency.dataset.task,progress});
+        if(last!==next){last=next;pet?.postMessage(next);}
+      }
       asBtn.dataset.agent = state;
       const status = t("as.status." + state);
       asBtn.title = t("top.tabTip.assistant") + " · " + status;
@@ -243,7 +290,9 @@ export function startProjekRail(): () => void {
       chip.classList.toggle("hidden", !visible);
       chip.dataset.state = state;
       if (!visible) return;
-      const description = state === "approval" ? t("worker.pending") : t("worker.busy");
+      const id=st?.activeTask?.taskId;
+      const description = [state === "approval" ? t("worker.pending") : t("worker.busy"),
+        workerProgress(st?.activeTask?.progress),id].filter(Boolean).join(" · ");
       const cta = state === "approval" ? t("worker.review") : t("worker.view");
       if (label.textContent !== description) label.textContent = description;
       if (action.textContent !== cta) action.textContent = cta;

@@ -228,6 +228,40 @@ describe("applyActions skipDirectorOutputs — bidang defensif tetap jalan", () 
 });
 
 describe("TAHAP A routing di playSegments dua-fase (reaksi vs speech)", () => {
+  test("Chat panggung menunggu audio, termasuk saat SSE mengirim delta", async () => {
+    const h = makeHarness();
+    const messages: string[] = [];
+    g.window.__openStreamChat = () => {
+      messages.push("stream");
+      return { update() {}, finish() {} };
+    };
+    g.window.__addChat = (_role: string, text: string) => messages.push(text);
+    const pending = h.brain.think("Halo");
+    await h.settle();
+    h.resolveChat(0);
+    await pending;
+    expect(messages).toEqual([]);
+    h.speakLog[0].opts.onAudioStart();
+    expect(messages).toEqual(["Balasan dari LLM."]);
+    h.speakLog[0].onDone?.();
+    expect(messages).toEqual(["Balasan dari LLM."]);
+  });
+
+  test("pemutar gagal menampilkan teks, preempt sebelum mulai tetap senyap", async () => {
+    for (const preempt of [true, false]) {
+      const h = makeHarness();
+      const messages: string[] = [];
+      g.window.__addChat = (_role: string, text: string) => messages.push(text);
+      const pending = h.brain.think("Halo");
+      await h.settle();
+      h.resolveChat(0);
+      await pending;
+      if (preempt) h.speakLog[0].opts.onPreempted();
+      h.speakLog[0].onDone?.();
+      expect(messages).toEqual(preempt ? [] : ["Balasan dari LLM."]);
+    }
+  });
+
   test("toggle nyala → reaksi langsung, intent deferred ke onAudioStart", async () => {
     const rt = makeFakeRuntime();
     const h = makeHarness({ on: true, runtime: rt });

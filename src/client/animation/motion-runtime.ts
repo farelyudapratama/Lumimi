@@ -11,6 +11,7 @@ import { evalTrack, assetDurationMs, evaluateAsset } from "./motion-dsl";
 import type { MotionAsset } from "../../shared/types";
 
 export interface RuntimeBridge {
+  transitionPose?(): void;
   getPoseBase(): Record<string, number>;
   applyPoseDelta(delta: Record<string, number>): void;
   clearPoseDelta(): void;
@@ -46,6 +47,8 @@ export interface PlayOptions {
   fromLLM?: boolean;
   /** Estimasi durasi bicara (ms) segmen ini — playback dilar agar mengisi seluruh omongan. */
   fitToMs?: number;
+  /** Bukaan mulut tetap milik lip-sync saat gestur percakapan diputar. */
+  speechGesture?: boolean;
   onDone?: (id: string) => void;
   onProgress?: (p: number) => void;
 }
@@ -136,6 +139,11 @@ export class MotionRuntime {
     const asset = this.registry.get(id);
     if (!asset) return false;
     if (asset.aiEnabled === false && opts.fromLLM) return false;
+    // Jangan tahan pose terakhir paket sampai akhir monolog. Setelah
+    // koreografi selesai, aksen suara kembali mengikuti tekanan ucapan.
+    if (asset.fromPack && opts.fromLLM && opts.fitToMs) {
+      opts = { ...opts, speechGesture: true, fitToMs: Math.min(opts.fitToMs, asset.duration * 1350) };
+    }
     if (!this.registry.canPlay(id, this.now())) {
       if (opts.fromLLM) return false;
     }
@@ -164,6 +172,7 @@ export class MotionRuntime {
     // drop agar penolakan tidak meninggalkan setengah keadaan.
     const survivors = this.layers.filter((l) => prioOf(l) > prio);
     if (survivors.length >= MAX_LAYERS) return false;
+    this.bridge.transitionPose?.();
     const replaced = this.layers.filter((l) => prioOf(l) <= prio);
     for (const l of replaced) this.dropLayer(l, false);
 
@@ -200,6 +209,7 @@ export class MotionRuntime {
   stop(id?: string): boolean {
     const targets = this.layers.filter((l) => !id || l.asset.id === id);
     if (!targets.length) return false;
+    this.bridge.transitionPose?.();
     for (const l of targets) this.dropLayer(l, true);
     if (!this.layers.length) this.stopLoop();
     return true;
@@ -207,6 +217,7 @@ export class MotionRuntime {
 
   stopAll(): boolean {
     if (!this.layers.length) return false;
+    this.bridge.transitionPose?.();
     for (const l of [...this.layers]) this.dropLayer(l, true);
     this.stopLoop();
     return true;
@@ -306,6 +317,7 @@ export class MotionRuntime {
         this.bridge.getOwnedParams?.()
       );
       for (const k in ev.roles) {
+        if (l.opts.speechGesture && k === "mouthOpen") continue;
         if (owned.has(k)) continue;
         owned.add(k);
         roles[k] = ev.roles[k] * layerAmp;
@@ -338,9 +350,11 @@ export class MotionRuntime {
     for (const l of [...this.layers]) {
       if (now - l.startTime >= l.plan.totalMs) {
         if (l.asset.loop) {
+          this.bridge.transitionPose?.();
           l.startTime = now;
           l.fadeStartAt = now + l.plan.fadeStartMs;
         } else {
+          this.bridge.transitionPose?.();
           this.dropLayer(l, true);
         }
       }

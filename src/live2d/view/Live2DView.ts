@@ -435,6 +435,8 @@ export class Live2DView {
 
     const facade = {
       mocSha256: this.renderer.mocSha256,
+      transitionPose: (seconds?: number) => renderer.transitionPose(seconds),
+      setSteppedParams: (ids: string[]) => renderer.setSteppedParams(ids),
       setPackOwner(fn: (param: string) => string | undefined) {
         if (self.renderer) self.renderer.packOwner = fn;
       },

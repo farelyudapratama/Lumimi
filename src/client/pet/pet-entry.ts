@@ -18,8 +18,11 @@
  */
 import { ambientStyle, connectPeer, greetingBlock, maySuggest, micActive, postPeer, voiceStyle } from "../agent/daily-session";
 import { listenOptions, options } from "../transport/daily";
-import { handleAgenda, watchAgenda } from "../shell/agenda";
-import { transport } from "../transport";
+import { handleAgenda, watchAgenda, delivery, changeAgenda, complete, type Entry } from "../shell/agenda";
+import { agendaCommand, petWorker } from "../transport/daily";
+import { followWriteGuard } from "../shell/write-monitor";
+import { capabilityRequest } from "../agent/capabilities";
+import { transport, initLoopback } from "../transport";
 import { createSenses } from "./senses";
 import { expandAABB, nativeToClient, type AABB } from "./hit";
 import { createPunchController } from "./punch";
@@ -79,6 +82,7 @@ const bubbleText = el("bubble-text") as HTMLElement | null;
 let bubbleTimer = 0;
 function bubble(text: string, ms = 3500, reason = ""): void {
   if (!bubbleEl || !bubbleText) return;
+  bubbleEl.querySelector(".reminder-actions")?.remove();
   el("bubble-reason")!.textContent = reason;
   bubbleText.textContent = text;
   bubbleEl.style.display = "block";
@@ -306,7 +310,7 @@ function handleTouchEvents(events: TouchEvent[], phys: { x: number; y: number } 
 // ── Jalur sampel utama ───────────────────────────────────────────────────
 function onSample(x: number, y: number, down: boolean, tNow: number, phys: { x: number; y: number } | null): void {
   senses.feed({ x, y, down, t: tNow });
-  const controls = document.elementFromPoint(x, y)?.closest("#pet-ui, #mic-panel");
+  const controls = document.elementFromPoint(x, y)?.closest("#pet-ui, #mic-panel, #pet-worker, .reminder-actions");
   if (controls) punch.openInput();
   else punch.feed(x, y);
   const events = touch.feed(x, y, down && (touch.isGrabbing() || (!controls && insideModel(x, y))), tNow);
@@ -733,7 +737,7 @@ async function runVoiceTurn(text: string): Promise<void> {
   const revision = memoryRevision;
   const remember = !options.pauseMemory;
   bubble(t("pet.voice.think"), 15000);
-  const local = await handleAgenda(text);
+  const local = (await capabilityRequest(text)) ?? await handleAgenda(text);
   if (gen !== voiceGeneration) return;
   if (local) {
     bubble(local, 8500);
@@ -960,10 +964,72 @@ function wireButtons(): void {
 }
 
 let announced = new Set<string>();
+followWriteGuard();
+async function setupWorker(){
+  if(!transport.isEmbedded()||typeof BroadcastChannel==="undefined")return;
+  const port=await initLoopback();
+  if(!port)return;
+  const channel=new BroadcastChannel("lumimi.worker."+port);
+  const panel=document.getElementById("pet-worker")!;
+  const review=document.getElementById("pet-worker-view") as HTMLButtonElement;
+  const stop=document.getElementById("pet-worker-stop") as HTMLButtonElement;
+  let task="";
+  channel.onmessage=event=>{
+    if(typeof event.data!=="string"||!event.data.startsWith("{"))return;
+    let status;
+    try{status=JSON.parse(event.data);}catch{return;}
+    task=typeof status.task==="string"?status.task:"";
+    panel.hidden=!task || !["busy","approval"].includes(status.state);
+    const progress=typeof status.progress==="string" && /^\d+\/\d+$/.test(status.progress)?status.progress:"";
+    review.textContent=[t(status.state==="approval"?"worker.review":"worker.view"),progress,task].filter(Boolean).join(" · ");
+  };
+  channel.postMessage("status");
+  review.onclick=async()=>{if(!await petWorker("review",task))alert(t("handoff.unavailable"));};
+  stop.onclick=async()=>{
+    stop.disabled=true;
+    try{if(!await petWorker("stop",task))alert(t("worker.stopError"));}
+    finally{stop.disabled=false;}
+  };
+  window.addEventListener("pagehide",()=>channel.close(),{once:true});
+}
+void setupWorker();
+async function remindPet(fresh:Entry[]) {
+  if (!bubbleEl) return;
+  const accepted:Entry[] = [];
+  for (const item of fresh) {
+    if (!transport.isEmbedded() || (await delivery(item,"claim")).accepted) accepted.push(item);
+  }
+  if (!accepted.length) return;
+  const first = accepted[0];
+  bubble(t("agenda.due",{title:accepted.map(i=>i.title).join(" · ")}),30000);
+  const actions = document.createElement("div");
+  actions.className = "reminder-actions";
+  const add = (key:string, run:()=>Promise<unknown>) => {
+    const button = document.createElement("button");
+    button.textContent = t(key);
+    button.onclick = async event => {
+      event.stopPropagation();
+      button.disabled = true;
+      try {
+        await run();
+        if (actions.isConnected) bubbleEl.style.display="none";
+      } catch { bubble(t("agenda.storage"),7000); }
+    };
+    actions.append(button);
+  };
+  if (accepted.length === 1) {
+    add("agenda.done",()=>changeAgenda({op:"done",item:complete(first,Date.now()),operation:crypto.randomUUID()}));
+    add("agenda.snooze",()=>changeAgenda({op:"save",item:{...first,due:Date.now()+600000}}));
+  }
+  if (transport.isEmbedded()) add("agenda.open",()=>agendaCommand({op:"openAgenda"}));
+  bubbleEl.append(actions);
+  if (transport.isEmbedded()) for (const item of accepted) await delivery(item,"confirm");
+}
 watchAgenda((_items, due) => {
-  const fresh = due.filter(item => !announced.has(item.id));
-  announced = new Set(due.map(item => item.id));
-  if (fresh.length && localStorage.getItem("lumimi.main.visible")!=="true") bubble(t("agenda.due", { title: fresh.map(item => item.title).join(" · ") }), 12000);
+  const key = (item:Entry)=>JSON.stringify([item.id,item.due]);
+  const fresh = due.filter(item => !announced.has(key(item)));
+  announced = new Set(due.map(key));
+  if (fresh.length) void remindPet(fresh).catch(()=>bubble(t("agenda.uncertain"),7000));
 });
 
 wireButtons();

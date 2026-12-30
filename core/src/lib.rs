@@ -16,6 +16,7 @@ pub mod browser;
 pub mod chat_filter;
 pub mod config;
 pub mod agenda;
+pub mod storage;
 pub mod companion_session;
 pub mod companion_memory;
 pub mod director;
@@ -215,9 +216,29 @@ pub fn router(paths: AppPaths) -> Router {
         // Adapter HTTP = eksternal/bridge (CLI, OBS, dev browser, + domain yang
         // belum migrasi IPC). Loopback saja; CORS permisif supaya frontend
         // ter-embed (origin tauri.localhost) tetap bisa memakainya.
+        .layer(axum::middleware::from_fn(guard_worker_origin))
         .layer(tower_http::cors::CorsLayer::permissive())
         .fallback(static_handler)
         .with_state(paths)
+}
+
+// CORS saja tidak menghentikan pengiriman POST dari situs lain. CLI tanpa
+// Origin tetap didukung; halaman browser harus berasal dari UI Lumimi.
+async fn guard_worker_origin(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let route = req.uri().path();
+    if route.starts_with("/api/assistant/") || route.starts_with("/api/browser/") {
+        let headers = req.headers();
+        if let Some(origin) = headers.get(header::ORIGIN) {
+            let s = origin.to_str().unwrap_or("");
+            let native = matches!(s, "http://tauri.localhost" | "https://tauri.localhost" | "tauri://localhost");
+            let local = headers.get(header::HOST).and_then(|h| h.to_str().ok())
+                .is_some_and(|h| s == format!("http://{h}") && matches!(h.split(':').next(), Some("127.0.0.1" | "localhost")));
+            if !native && !local {
+                return json_status(StatusCode::FORBIDDEN, json!({"error":"Origin tidak diizinkan"}));
+            }
+        }
+    }
+    next.run(req).await
 }
 
 async fn health() -> Json<serde_json::Value> {
@@ -256,8 +277,11 @@ async fn post_config(State(paths): State<AppPaths>, body: axum::body::Bytes) -> 
     let parsed: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
     match parsed {
         Some(v) => {
-            let (status, out) = config::handle_config_post(&paths.data_dir.join("config.json"), &v);
-            json_raw(status, out)
+            let file = paths.data_dir.join("config.json");
+            match tokio::task::spawn_blocking(move || config::handle_config_post(&file, &v)).await {
+                Ok((status, out)) => json_raw(status, out),
+                Err(_) => json_status(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Gagal menyimpan konfigurasi"})),
+            }
         }
         None => json_status(StatusCode::BAD_REQUEST, json!({ "error": "body JSON rusak" })),
     }
@@ -280,7 +304,6 @@ async fn post_test(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Re
         .and_then(|c| c.as_array())
         .cloned()
         .unwrap_or_default();
-    let active_id = cfg.get("activeId").cloned().unwrap_or(serde_json::Value::Null);
     let cid = conn.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let stored_idx = conns.iter().position(|c| c.get("id").and_then(|x| x.as_str()) == Some(cid.as_str()));
     // Kunci asli tersimpan menang (form hanya membawa mask/placeholder).
@@ -306,7 +329,7 @@ async fn post_test(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Re
     // Provider SystemOne tidak punya /chat/completions — probe-nya pertanyaan
     // keputusan trivial (state + noul), bukan pesan chat.
     let probe_res = if provider == "systemone" {
-        llm::systemone_probe(&conn).await
+        llm::systemone_probe(&cfg_path, &conn).await
     } else {
         llm::call_llm(&conn, &probe, "", &[]).await
     };
@@ -319,7 +342,7 @@ async fn post_test(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Re
                     o.insert("testStatus".into(), json!("success"));
                     o.insert("lastError".into(), json!(""));
                 }
-                let _ = config::save_connections(&cfg_path, conns, active_id);
+                let _ = config::save_connection_status(&cfg_path, &cfg, &conns);
             }
             let short: String = reply.chars().take(80).collect();
             json_status(StatusCode::OK, json!({ "valid": true, "reply": short }))
@@ -332,7 +355,7 @@ async fn post_test(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Re
                     o.insert("testStatus".into(), json!("error"));
                     o.insert("lastError".into(), json!(e.message.clone()));
                 }
-                let _ = config::save_connections(&cfg_path, conns, active_id);
+                let _ = config::save_connection_status(&cfg_path, &cfg, &conns);
             }
             json_status(StatusCode::OK, json!({ "valid": false, "error": e.message }))
         }
@@ -529,7 +552,7 @@ async fn post_assistant_ask(State(paths): State<AppPaths>, body: axum::body::Byt
     if r.ok {
         // speak = versi tersanitasi untuk diucapkan companion (alur respons
         // #3–#4); kosong bila tidak perlu diucapkan (mis. tugas greeting).
-        json_status(StatusCode::OK, json!({ "reply": r.reply, "speak": r.speak, "paused": r.paused, "sessionId": agent::assistant::bound_session().await }))
+        json_status(StatusCode::OK, json!({ "reply": r.reply, "taskId":r.task_id, "speak": r.speak, "paused": r.paused, "sessionId": agent::assistant::bound_session().await }))
     } else {
         json_status(StatusCode::BAD_GATEWAY, json!({ "error": r.error.unwrap_or_default() }))
     }
@@ -556,20 +579,21 @@ async fn post_assistant_ask_stream(State(paths): State<AppPaths>, body: axum::bo
     let data_dir = paths.data_dir.clone();
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     tokio::spawn(async move {
-        let r = agent::assistant::ask(&cfg, &root, &data_dir, &text, session.as_deref()).await;
+        let r = agent::answer_stream::PANEL.scope(tx.clone(),
+            agent::assistant::ask(&cfg, &root, &data_dir, &text, session.as_deref())).await;
         // Frame SSE WAJIB ber-field "type" — kontrak stream.ts (AsSseEvent):
         // parser panel membuang frame tanpa type, jadi dulu seluruh streaming
         // mati diam-diam dan panel hidup dari hydrate history saja.
         if r.ok {
+            if !r.reply.is_empty() && !r.paused {
+                let _ = tx.send(json!({ "type": "delta", "text": r.reply }).to_string());
+            }
             if !r.speak.is_empty() {
                 // Narasi laporan akhir oleh companion (alur respons #3) —
                 // versi tersanitasi; jawaban penuh tetap lewat delta/reply.
                 let _ = tx.send(json!({ "type": "speak", "text": r.speak }).to_string());
             }
-            if !r.reply.is_empty() {
-                let _ = tx.send(json!({ "type": "delta", "text": r.reply }).to_string());
-            }
-            let _ = tx.send(json!({ "type": "done", "ok": true, "reply": r.reply, "paused": r.paused }).to_string());
+            let _ = tx.send(json!({ "type": "done", "ok": true, "reply": r.reply, "taskId": r.task_id, "paused": r.paused }).to_string());
         } else {
             let _ = tx.send(json!({ "type": "done", "ok": false, "error": r.error.unwrap_or_default() }).to_string());
         }
@@ -587,7 +611,7 @@ async fn post_assistant_approve(State(paths): State<AppPaths>, body: axum::body:
     let cfg = paths.data_dir.join("config.json");
     let r = agent::assistant::approve(&cfg, &paths.root, &paths.data_dir, id, approve_it, always).await;
     if r.ok {
-        json_status(StatusCode::OK, json!({ "reply": r.reply, "paused": r.paused }))
+        json_status(StatusCode::OK, json!({ "reply": r.reply, "taskId": r.task_id, "paused": r.paused, "speak": r.speak }))
     } else {
         json_status(StatusCode::BAD_REQUEST, json!({ "error": r.error.unwrap_or_default() }))
     }
@@ -610,16 +634,17 @@ async fn post_assistant_approve_stream(State(paths): State<AppPaths>, body: axum
     let data_dir = paths.data_dir.clone();
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     tokio::spawn(async move {
-        let r = agent::assistant::approve(&cfg, &root, &data_dir, &id, approve_it, always).await;
+        let r = agent::answer_stream::PANEL.scope(tx.clone(),
+            agent::assistant::approve(&cfg, &root, &data_dir, &id, approve_it, always)).await;
         // Kontrak sama dengan ask-stream: frame ber-type (lihat stream.ts).
         if r.ok {
+            if !r.reply.is_empty() && !r.paused {
+                let _ = tx.send(json!({ "type": "delta", "text": r.reply }).to_string());
+            }
             if !r.speak.is_empty() {
                 let _ = tx.send(json!({ "type": "speak", "text": r.speak }).to_string());
             }
-            if !r.reply.is_empty() {
-                let _ = tx.send(json!({ "type": "delta", "text": r.reply }).to_string());
-            }
-            let _ = tx.send(json!({ "type": "done", "ok": true, "reply": r.reply, "paused": r.paused }).to_string());
+            let _ = tx.send(json!({ "type": "done", "ok": true, "reply": r.reply, "taskId": r.task_id, "paused": r.paused }).to_string());
         } else {
             let _ = tx.send(json!({ "type": "done", "ok": false, "error": r.error.unwrap_or_default() }).to_string());
         }
@@ -661,8 +686,14 @@ async fn post_assistant_reset() -> Response {
 }
 
 /// POST /api/assistant/cancel — batal kooperatif.
-async fn post_assistant_cancel() -> Response {
-    json_status(StatusCode::OK, agent::assistant::cancel().await)
+async fn post_assistant_cancel(body: axum::body::Bytes) -> Response {
+    let data = if body.is_empty() { json!({}) } else {
+        match serde_json::from_slice::<serde_json::Value>(&body) {
+            Ok(data) if data.is_object() && data.get("taskId").map_or(true, |id| id.is_string()) => data,
+            _ => return json_status(StatusCode::BAD_REQUEST, json!({"error":"Target STOP tidak valid"})),
+        }
+    };
+    json_status(StatusCode::OK, agent::assistant::cancel_target(data["taskId"].as_str()).await)
 }
 
 /// GET /api/assistant/events?since=N — bus aktivitas agent.
@@ -839,6 +870,9 @@ async fn get_sessions(State(paths): State<AppPaths>) -> Json<serde_json::Value> 
 /// ikatkan ke runtime (transcript panel berlanjut di sesi ini). Ditolak saat
 /// tugas berjalan (kontrak MODES.md).
 async fn post_sessions_new(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Response {
+    if agent::assistant::is_busy().await {
+        return json_status(StatusCode::CONFLICT, json!({"error":"Tugas masih berjalan"}));
+    }
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or(json!({}));
     let work_dir = v.get("workDir").and_then(|x| x.as_str()).unwrap_or("");
     let rec = agent::sessions::create(&paths.data_dir, work_dir);
@@ -855,7 +889,7 @@ async fn post_sessions_new(State(paths): State<AppPaths>, body: axum::body::Byte
 async fn post_sessions_switch(State(paths): State<AppPaths>, body: axum::body::Bytes) -> Response {
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or(json!({}));
     let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("");
-    if agent::sessions::switch_to(&paths.data_dir, id).is_none() {
+    if agent::sessions::messages(&paths.data_dir, id).is_none() {
         return json_status(StatusCode::NOT_FOUND, json!({ "error": "sesi tidak ada" }));
     }
     match agent::assistant::bind_session(&paths.data_dir, id).await {
@@ -989,7 +1023,7 @@ async fn post_browser_click(body: axum::body::Bytes) -> Response {
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or(json!({}));
     let sid = v.get("snapshotId").and_then(|x| x.as_str()).unwrap_or("");
     let r = v.get("ref").and_then(|x| x.as_str()).unwrap_or("");
-    match browser::click(sid, r).await {
+    match browser::click(sid, r,v["expectedText"].as_str()).await {
         Ok(()) => json_status(StatusCode::OK, json!({ "ok": true })),
         Err(e) => json_status(StatusCode::BAD_REQUEST, json!({ "error": e })),
     }
@@ -1839,6 +1873,8 @@ pub fn server_port() -> u16 {
 /// padanan perilaku server lama). Catat port aktual untuk peluncur pet.
 /// Blocking sampai shutdown.
 pub async fn serve(port: u16, paths: AppPaths) -> std::io::Result<()> {
+    storage::init(&paths.data_dir);
+    agent::store::init(&paths.root);
     let _ = SERVER_PORT.set(port);
     let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let addr = format!("{host}:{port}");
@@ -1857,6 +1893,17 @@ mod tests {
 
     fn app() -> Router {
         router(AppPaths::from_root("."))
+    }
+
+    #[tokio::test]
+    async fn izin_worker_hanya_dari_ui_sendiri() {
+        for (origin, expected) in [("https://example.com",403), ("null",403),
+            ("http://localhost:9090",403), ("http://127.0.0.1:9090",200),
+            ("http://tauri.localhost",200), ("tauri://localhost",200)] {
+            let req = Request::builder().uri("/api/assistant/status").header("host","127.0.0.1:9090")
+                .header("origin", origin).body(Body::empty()).unwrap();
+            assert_eq!(app().oneshot(req).await.unwrap().status().as_u16(),expected);
+        }
     }
 
     #[test]

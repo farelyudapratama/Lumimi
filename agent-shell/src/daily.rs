@@ -10,12 +10,28 @@ fn data(window: &WebviewWindow) -> Result<std::path::PathBuf, String> {
 }
 
 #[tauri::command]
+pub async fn pet_worker(window:WebviewWindow,action:String,task:String)->Result<bool,String>{
+    if window.label()!="pet" || task.is_empty(){return Err("Jendela atau tugas tidak valid".into());}
+    if action=="stop" {
+        let reply=live2d_core::agent::assistant::cancel_target(Some(&task)).await;
+        return Ok(reply["accepted"]==true);
+    }
+    if action!="review"{return Err("Aksi tidak dikenal".into());}
+    let main=window.get_webview_window("main").ok_or("Jendela utama tidak tersedia")?;
+    main.show().map_err(|e|e.to_string())?;
+    let _=main.unminimize();
+    main.set_focus().map_err(|e|e.to_string())?;
+    main.emit_to("main","open-assistant",()).map_err(|e|e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
 pub fn companion_session(window: WebviewWindow, cmd: Value) -> Result<Value, String> {
     data(&window)?;
     if window.label() != "main" {
         return Err("Hanya koordinator percakapan".into());
     }
-    let result = live2d_core::companion_session::command(&cmd)?;
+    let result = live2d_core::companion_session::command(&data(&window)?,&cmd)?;
     if cmd["op"] == "clear" {
         live2d_core::companion_memory::invalidate();
     }
@@ -30,7 +46,21 @@ pub async fn agenda_command(window: WebviewWindow, cmd: Value) -> Result<Value, 
     } else {
         data(&window)?
     };
-    let changed = cmd["op"] != "list";
+    let changed = !matches!(cmd["op"].as_str(),Some("list"|"claim"|"confirm"));
+    if cmd["op"] == "openAgenda" && window.label() == "pet" {
+        let main = window.get_webview_window("main").ok_or("Jendela utama tidak tersedia")?;
+        main.show().map_err(|e|e.to_string())?;
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+        main.emit_to("main","open-agenda",()).map_err(|e|e.to_string())?;
+        return Ok(json!(true));
+    }
+    if cmd["op"] == "claim" {
+        let mode = live2d_core::mode::status();
+        let pet = window.get_webview_window("pet").is_some_and(|w|w.is_visible().unwrap_or(false))
+            && mode["vtuber"]["running"] != true && mode["active"] != "vtuber";
+        if pet != (window.label()=="pet") { return Ok(json!({"accepted":false,"pet":pet})); }
+    }
     let result =
         tauri::async_runtime::spawn_blocking(move || live2d_core::agenda::command(&path, &cmd))
             .await

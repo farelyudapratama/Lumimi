@@ -1,4 +1,6 @@
 import { handleAgenda, parseAgenda } from "./shell/agenda";
+import { googleRequest, isGoogleRequest } from "./agent/panel/google";
+import { capabilityRequest, isCapabilityRequest } from "./agent/capabilities";
 import { mountDailySettings } from "./shell/daily-settings";
 import { mountAgenda } from "./shell/agenda-view";
 
@@ -123,8 +125,8 @@ if (typeof window !== "undefined") {
   if (document.getElementById("mic-panel")) window.voiceInput = mountMicrophone();
   try { startLlmRouting(); } catch {}
   try { startChatFilter(); } catch {}
-  window.__isAgenda = text => !!parseAgenda(text, Date.now());
-  window.__handleAgenda = handleAgenda;
+  window.__isAgenda = text => isCapabilityRequest(text) || isGoogleRequest(text) || !!parseAgenda(text, Date.now());
+  window.__handleAgenda = async text => googleRequest(text) ?? (await capabilityRequest(text)) ?? handleAgenda(text);
   if (document.getElementById("agenda")) void mountDailySettings().finally(mountAgenda);
   console.log("🎭 Lumimi: TS core installed (MotionDSL/Registry/Runtime/Taxonomy/LipSync + brain + i18n)");
 }

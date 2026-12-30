@@ -1,6 +1,7 @@
 import { agendaCommand, listenAgenda } from "../transport/daily";
 import { transport } from "../transport";
 import * as i18n from "../i18n";
+import { advance, localZone, wallTime } from "./agenda-time";
 
 // Pet memuat penerjemah dari entry i18n.js terpisah.
 function language() {
@@ -17,7 +18,11 @@ export interface AgendaItem {
 }
 
 type Command =
-  { kind: "list" } | { kind: "help"; example?: string } | { kind: "add"; title: string; due: number | null };
+  { kind: "list" } | { kind: "help"; example?: string } | { kind: "add"; title: string; due: number | null; weekday?: number; weekly?: boolean; daily?:boolean };
+
+const weekdays = ["minggu", "senin", "selasa", "rabu", "kamis", "jumat", "sabtu",
+  "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const namedDay = new RegExp(`\\b(?:(setiap|tiap|every|on)\\s+)?(?:hari\\s+)?(${weekdays.join("|")})\\b`, "i");
 
 /** Tawaran draf saja. Jangan menebak waktu atau menyimpan komitmen dari obrolan. */
 export function commitmentDraft(text: string): string | null {
@@ -69,7 +74,11 @@ export function parseAgenda(text: string, now: number): Command | null {
       line,
     );
   if (!request) return null;
-  const body = request[1];
+  // Pisahkan tanggal lebih dahulu supaya “29 jam 9” tidak dibaca sebagai durasi.
+  const date = /\b(?:(?:tanggal|on)\s+)?(\d{4})-(\d{2})-(\d{2})\b/i.exec(request[1]);
+  const body = date ? request[1].replace(date[0], " ") : request[1];
+  // Format pendek seperti 03/04 ambigu antarbahasa.
+  if (/\b\d{1,4}[-/]\d{1,2}\b/.test(body)) return { kind: "help" };
   const relative =
     /\b(?:(?:dalam|in)\s+)?(\d{1,4})\s*(menit|mnt|min(?:ute)?s?|jam|hours?|detik|sec(?:ond)?s?)(?:\s+lagi)?\b/i;
   const clock =
@@ -79,14 +88,26 @@ export function parseAgenda(text: string, now: number): Command | null {
   if (!time) return { kind: "help" };
   const tomorrowAtEnd = !interval && !time[1] && /\s+(besok|tomorrow)$/i.test(body);
   const task = tomorrowAtEnd ? body.replace(/\s+(besok|tomorrow)$/i, "") : body;
-  const title = task
-    .replace(time[0], " ")
+  const daily = /\b(?:(?:tiap|setiap) hari|every day|daily)\b/i;
+  const remaining = task.replace(time[0], " ");
+  const everyDay = daily.test(remaining);
+  if (everyDay && (date || interval || tomorrowAtEnd || time[1])) return {kind:"help"};
+  const rest = remaining.replace(daily, " ");
+  const day = namedDay.exec(rest);
+  if (day && everyDay) return {kind:"help"};
+  if (date && (day || interval || time[1] || tomorrowAtEnd)) return { kind: "help" };
+  if (/\b(?:today|hari ini|tiap)\b/i.test(day ? rest.replace(day[0], "") : rest))
+    return { kind: "help" };
+  if (day && (interval || time[1] || tomorrowAtEnd || /\b(?:depan|next|lalu|last|ini|this)\b/i.test(rest)))
+    return { kind: "help" };
+  const title = (day ? rest.replace(day[0], " ") : rest)
+    .replace(/\s+/g, " ")
     .trim()
     .replace(/^[,:\s-]*(?:(?:untuk|buat|to)\s+)?/i, "")
     .trim();
   // Minta klarifikasi bila ada dua waktu atau tanggal yang belum didukung.
   if (
-    !title ||
+    (!title && !everyDay && !/^(setiap|tiap|every)$/i.test(day?.[1] ?? "")) ||
     relative.test(title) ||
     clock.test(title) ||
     /\b(?:besok|tomorrow|lusa|setiap|every|minggu depan|next week|senin|selasa|rabu|kamis|jumat|sabtu|minggu|tanggal|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(
@@ -110,14 +131,37 @@ export function parseAgenda(text: string, now: number): Command | null {
       if (/^(?:siang|sore|malam|pm)$/i.test(period)) h += 12;
     }
     const target = new Date(now);
+    if (date) {
+      const [year, month, dayOfMonth] = date.slice(1).map(Number);
+      target.setFullYear(year, month - 1, dayOfMonth);
+      target.setHours(h, m, 0, 0);
+      if (target.getFullYear() !== year || target.getMonth() !== month - 1 ||
+          target.getDate() !== dayOfMonth || target.getHours() !== h ||
+          target.getMinutes() !== m || target.getTime() <= now) return { kind: "help" };
+      return { kind: "add", title, due: target.getTime(), weekday: target.getDay() };
+    }
     target.setHours(h, m, 0, 0);
+    if (day) {
+      const weekday = weekdays.indexOf(day[2].toLowerCase()) % 7;
+      target.setDate(target.getDate() + (weekday - target.getDay() + 7) % 7);
+      if (target.getTime() <= now) target.setDate(target.getDate() + 7);
+      if (target.getHours() !== h || target.getMinutes() !== m) return { kind: "help" };
+      return { kind: "add", title, due: target.getTime(), weekday, weekly: /^(setiap|tiap|every)$/i.test(day[1] ?? "") };
+    }
     if (tomorrow || tomorrowAtEnd || target.getTime() <= now) target.setDate(target.getDate() + 1);
     due = target.getTime();
   }
-  return due > now ? { kind: "add", title, due } : { kind: "help" };
+  return due > now ? { kind: "add", title, due, ...(everyDay ? {daily:true} : {}) } : { kind: "help" };
 }
 
 const prefix = "lumimi.agenda.v1.";
+
+/** Satu kejadian saja. Pengguna tetap menentukan durasi akhir di Calendar. */
+export function calendarDraft(title: string, due: number) {
+  const utc = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+  const query = new URLSearchParams({action:"TEMPLATE", text:title, dates:`${utc(due)}/${utc(due + 30 * 60_000)}`});
+  return `https://calendar.google.com/calendar/render?${query}`;
+}
 
 // Satu key per entri agar Chat dan Pet bisa menambah tugas bersamaan.
 export function agendaItems(storage: Storage): AgendaItem[] {
@@ -158,6 +202,9 @@ export type Entry = AgendaItem & {
   kind: "focus" | "timer" | "note" | "reminder";
   scheduled: number | null;
   localTime?: string | null;
+  zone?: string | null;
+  days?: number[] | null;
+  delivery?: boolean | null;
   recurrence: Repeat;
   state: "open" | "done";
   created: number;
@@ -224,6 +271,13 @@ export function validateEntry(value: any): Entry {
   )
     throw Error("invalid");
   if ((entry.scheduled === null) !== (entry.due === null)) throw Error("invalid");
+  if (entry.zone != null) {
+    if (typeof entry.zone !== "string" || !entry.zone || entry.zone.length > 100) throw Error("invalid");
+    wallTime(entry.due ?? Date.now(), entry.zone);
+  }
+  if (entry.days != null && (!Array.isArray(entry.days) || entry.days.length > 7 ||
+      entry.days.some((d:unknown)=>typeof d!=="number" || !Number.isInteger(d) || d<0 || d>6) ||
+      new Set(entry.days).size !== entry.days.length)) throw Error("invalid");
   if (
     !["note", "reminder", "focus", "timer"].includes(entry.kind) ||
     !["open", "done"].includes(entry.state) ||
@@ -238,13 +292,8 @@ export function validateEntry(value: any): Entry {
 
 export function complete(item: Entry, now: number): Entry {
   if (item.recurrence === "none" || item.scheduled === null) return { ...item, state: "done" };
-  const date = new Date(item.scheduled);
-  const [h, m] = item.localTime!.split(":").map(Number);
-  do {
-    date.setDate(date.getDate() + (item.recurrence === "weekly" ? 7 : 1));
-    date.setHours(h, m, 0, 0);
-  } while (date.getTime() <= now || (item.recurrence === "weekdays" && [0, 6].includes(date.getDay())));
-  return { ...item, due: date.getTime(), scheduled: date.getTime() };
+  const due = advance(item,now);
+  return { ...item, due, scheduled: due };
 }
 
 function legacyKeys() {
@@ -356,6 +405,10 @@ export async function changeAgenda(cmd: Mutation) {
   return result;
 }
 
+export async function delivery(item:Entry, op:"claim"|"confirm") {
+  return agendaCommand<{accepted:boolean;pet?:boolean}>({op,id:item.id,scheduled:item.scheduled,due:item.due});
+}
+
 function boot() {
   if(initial)return initial;
   if (!observing) {
@@ -404,6 +457,7 @@ export function watchAgenda(view: (data: Journal, due: Entry[]) => void) {
   void boot()
     .then(render)
     .catch(() => {});
+  return () => { views.delete(view); };
 }
 
 export async function handleAgenda(text: string): Promise<string | null> {
@@ -448,21 +502,28 @@ export async function handleAgenda(text: string): Promise<string | null> {
     if (
       /\b(?:jam|pukul|at)\s*\d/i.test(text) &&
       !/\b(besok|tomorrow)\b/i.test(text) &&
-      cmd.due !== null &&
+      !cmd.daily && cmd.weekday === undefined && cmd.due !== null &&
       new Date(cmd.due).toDateString() !== new Date().toDateString()
     ) {
       window.dispatchEvent(new CustomEvent("daily:pick", { detail: { title: cmd.title, due: cmd.due } }));
       return t("daily.pick");
     }
-    const item = asEntry({ id: Date.now() + "-" + crypto.randomUUID(), title: cmd.title, due: cmd.due });
+    const item = asEntry({ id: Date.now() + "-" + crypto.randomUUID(), title: cmd.title || t("agenda.defaultTitle"), due: cmd.due });
     if (/^(?:(?:mulai|start) )?(?:focus|fokus|timer)\b/i.test(text.trim())) {
       item.kind = /timer/i.test(text) ? "timer" : "focus";
       if (item.kind === "focus" && isFocusing()) return t("daily.already");
     }
+    if (item.kind === "reminder") {
+      window.dispatchEvent(new CustomEvent("daily:pick", {detail:{
+        title:item.title, due:item.due, zone:localZone(),
+        recurrence:cmd.weekly ? "weekly" : cmd.daily ? "daily" : "none"
+      }}));
+      return t("agenda.review");
+    }
     await changeAgenda({ op: "save", item });
     return item.due === null
       ? t("agenda.saved", { title: item.title })
-      : t("agenda.set", { title: item.title, time: agendaTime(item.due) });
+      : t("agenda.set", { title: item.title, time: agendaTime(item.due) }) + (cmd.weekly ? ` · ${t("daily.weekly")}` : "");
   } catch (err) {
     return t(String(err).includes("focus") ? "daily.already" : "agenda.storage");
   }

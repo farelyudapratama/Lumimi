@@ -72,6 +72,16 @@ describe("normalizeSpeechClass", () => {
 });
 
 describe("SpeechController — claim, preempt, queue, drain", () => {
+  test("matikan laporan aktif dan antre tanpa menghentikan Chat", () => {
+    const c = createSpeechPolicy();
+    c.request(job("worker_narration"));
+    c.request(job("worker_narration"));
+    c.stopNarration();
+    expect(c.current()).toBeNull();
+    c.request(job("companion"));
+    c.stopNarration();
+    expect(c.current()?.cls).toBe("companion");
+  });
   test("request pertama → ALLOW + claim aktif", () => {
     const c = createSpeechPolicy();
     const r = c.request(job("companion"));

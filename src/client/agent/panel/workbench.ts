@@ -21,6 +21,7 @@
 
 import { createLifecycle } from "../../lifecycle";
 import { httpBase } from "../../transport";
+import { integrations } from "../../transport/integrations";
 import { workerOccupied, workerStatus } from "../worker-status";
 import { deriveAgentState } from "./state";
 import type { AgentStateView } from "./state";
@@ -90,7 +91,6 @@ function sanitizeSpeech(text: string): string {
 function speakAsCharacter(text: string, cls: string = "worker_actor"): void {
   const clean = sanitizeSpeech(text);
   if (!clean) return;
-  try { window.__addChat?.("agent", clean); } catch {}
   try { window.__live2dAgent?.speak?.(clean, undefined, { cls }); } catch {}
 }
 
@@ -113,6 +113,28 @@ export function startWorkbench(focusWorker = false): () => void {
   const registry = new ChangeRegistry();
   const termLog = new TermLog();
   const toolLevels = new Map<string, "safe" | "mutating">();
+  let voice = true;
+  try { voice = localStorage.getItem("wb.conclusion") !== "off"; } catch {}
+  let narration = "";
+  let voiceFrame = 0;
+  function cutVoice() {
+    narration = "";
+    if (voiceFrame) cancelAnimationFrame(voiceFrame);
+    voiceFrame = 0;
+    window.__speech?.stopNarration?.();
+  }
+  function afterPaint() {
+    const line = narration;
+    narration = "";
+    if (!voice || !line || destroy || document.hidden) return;
+    // Dua frame: berikan kesempatan untuk menampilkan teks sebelum TTS.
+    voiceFrame = requestAnimationFrame(() => {
+      voiceFrame = requestAnimationFrame(() => {
+        voiceFrame = 0;
+        if (voice && !destroy && !liveAsk && !document.hidden) speakAsCharacter(line, "worker_narration");
+      });
+    });
+  }
   let destroyBrowserPanel: (() => void) | null = null;
   let browserStarted = false;
 
@@ -127,13 +149,22 @@ export function startWorkbench(focusWorker = false): () => void {
 
   const view = createWorkbenchView(rootEl, techRootEl, {
     agentName,
+    onRevoke: async () => {
+      try { await integrations<{ok:true}>({op:"revoke"}); refreshStatus(); }
+      catch { pushMarker(t("wb.int.failed"),"err"); render(); }
+    },
+    voice,
+    onVoice: (on) => {
+      voice = on;
+      if (!on) cutVoice();
+      try { localStorage.setItem("wb.conclusion", on ? "on" : "off"); } catch {}
+    },
     onSend: (text) => send(text),
-    onStop: () => { void stopAgent(); },
     onReset: () => { void resetAgent(); },
     onCancel: () => { void cancelTask(); },
     onMemory: () => {
-      setTab(memoryLoaded ? "memory" : "progress");
-      memoryLoaded = true;
+      if (dockCollapsed) toggleDock();
+      setTab("memory");
       void loadMemory();
     },
     onDockToggle: () => toggleDock(),
@@ -146,7 +177,7 @@ export function startWorkbench(focusWorker = false): () => void {
           render();
           refreshStatus();
         })
-        .catch(() => {});
+        .catch(() => { pushMarker(t("wb.folderError"),"err"); render(); });
     },
     onApprove: (apId, ok, always) => approve(apId, ok, always),
     onToggle: (key) => {
@@ -173,20 +204,20 @@ export function startWorkbench(focusWorker = false): () => void {
         .catch(() => {});
     },
     onTab: (tab) => {
+      if (dockCollapsed) toggleDock();
       setTab(tab);
       renderDock();
       if (tab === "browser") ensureBrowser();
-      if (tab === "memory") { memoryLoaded = true; void loadMemory(); }
+      if (tab === "memory") void loadMemory();
     },
     toolLevel: (name) => toolLevels.get(name) ?? null,
     awaitingTools: () => pendingApprovalViews.filter((a) => !a.plan).map((a) => a.tool),
   });
 
   const actor = makeActor({
+    visualOnly: true,
     L: window.__live2dAgent,
     t,
-    post: (p, b) => postJson(API + p, b),
-    speakAsCharacter,
   });
 
   let destroy = false;
@@ -200,7 +231,6 @@ export function startWorkbench(focusWorker = false): () => void {
   let dockCollapsed = (() => {
     try { return localStorage.getItem("wb.dock.hidden") === "1"; } catch { return false; }
   })();
-  let memoryLoaded = false;
   let memoryEntries: Array<{ key: string; value: string }> = [];
   let lastHistoryCount = -1;
   let liveAsk: { abort: AbortController; receivedAnyEvent: boolean } | null = null;
@@ -367,13 +397,14 @@ export function startWorkbench(focusWorker = false): () => void {
   function scheduleRender(): void {
     if (renderQueued) return;
     renderQueued = true;
-    const run = () => { renderQueued = false; render(); renderDock(); };
+    const run = () => { renderQueued = false; if (!destroy) { render(); renderDock(); } };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
     else setTimeout(run, 32);
   }
 
   function renderDock(): void {
     view.setDock({
+      budget, permissions,
       sv: lastSv,
       plan: planVisible() ? currentPlan : [],
       queue: lastQueue,
@@ -398,8 +429,19 @@ export function startWorkbench(focusWorker = false): () => void {
 
   // ── Stream: ask & approve (protokol dua-kasus) ──────────────────
   function handleSse(ev: AsSseEvent): void {
+    if (destroy || liveAsk?.abort.signal.aborted) return;
+    if (ev.type === "preview") {
+      view.preview(ev.text);
+      return;
+    }
     if (ev.type === "speak") {
-      speakAsCharacter(ev.text, "worker_narration");
+      if (voice) narration = ev.text;
+      return;
+    }
+    if (ev.type === "done") {
+      view.preview("");
+      if (!ev.ok || ev.paused || ev.parked) narration = "";
+      else if(ev.taskId && ev.reply) window.dispatchEvent(new CustomEvent("assistant:completed",{detail:{taskId:ev.taskId,reply:ev.reply}}));
     }
     if (ev.type === "done" && ev.parked) {
       pushMarker(t("as.task.parked", { n: ev.position ?? 1 }), "warn");
@@ -429,9 +471,11 @@ export function startWorkbench(focusWorker = false): () => void {
   function finishLive(): void {
     liveAsk = null;
     if (destroy) return;
+    view.preview("");
     transcript.endLive();
     pushTurnChangesMarker();
     render();
+    afterPaint();
     refreshStatus();
     void syncHistory();
     if (queuedApprovals.length && !liveAsk) {
@@ -468,9 +512,11 @@ export function startWorkbench(focusWorker = false): () => void {
     fallback: { path: string; body: Record<string, unknown> },
   ): Promise<void> {
     const ac = new AbortController();
+    cutVoice();
     liveAsk = { abort: ac, receivedAnyEvent: false };
     snapshotTurnPaths();
     transcript.beginLive();
+    let httpStatus: number | undefined;
     render();
     try {
       const request = fetch(API + path, {
@@ -481,12 +527,20 @@ export function startWorkbench(focusWorker = false): () => void {
       });
       refreshStatus();
       const r = await request;
+      httpStatus = r.status;
+      let complete = false;
       await readSseStream(r, (ev) => {
+        if (ev.type === "done") complete = true;
         if (liveAsk) liveAsk.receivedAnyEvent = true;
         handleSse(ev);
       }, ac.signal);
+      if (!complete) {
+        narration = "";
+        if (!ac.signal.aborted) pushMarker(t("as.stream.dropped"), "warn");
+      }
       finishLive();
     } catch (e) {
+      narration = "";
       const receivedAny = !!liveAsk?.receivedAnyEvent;
       const aborted = ac.signal.aborted;
       if (aborted) { finishLive(); return; }
@@ -503,14 +557,15 @@ export function startWorkbench(focusWorker = false): () => void {
       if (ac.signal.aborted) { finishLive(); return; }
       // Hanya kirim ulang bila slot benar-benar diketahui bebas.
       const busyNow = !status || workerOccupied(status);
-      if (decideFallback({ receivedAnyEvent: false, busyNow }) === "resend") {
+      if (decideFallback({ receivedAnyEvent: false, busyNow, httpStatus }) === "resend") {
         try {
-          const d = await postJson(API + fallback.path, fallback.body);
+          const d = await postJson(API + fallback.path, fallback.body, ac.signal);
           if (d.parked) {
             pushMarker(t("as.task.parked", { n: d.position ?? 1 }), "warn");
           } else if (d.reply) {
             transcript.appendFinal(d.reply);
-            if (d.speak) speakAsCharacter(d.speak, "worker_narration");
+            if(d.taskId && !d.paused) window.dispatchEvent(new CustomEvent("assistant:completed",{detail:{taskId:d.taskId,reply:d.reply}}));
+            if (voice && d.speak && !d.paused && !ac.signal.aborted) narration = d.speak;
           }
         } catch (e2: any) {
           pushMarker("✗ " + (e2?.message || e2), "err");
@@ -538,9 +593,6 @@ export function startWorkbench(focusWorker = false): () => void {
     if (!txt || liveAsk || workerBusy) return;
     snapshotPlan();
     transcript.appendUser(txt);
-    // Konteks input user untuk ack companion (aturan alur respons #2) —
-    // dikonsumsi saat event task_classified tiba dari bus.
-    actor.setTaskInput(txt);
     // Tugas baru: buka giliran (auto-collapse grup selesai sudah di model).
     render();
     view.scrollToBottom();
@@ -571,21 +623,17 @@ export function startWorkbench(focusWorker = false): () => void {
     renderDock();
   }
 
-  async function stopAgent(): Promise<void> {
-    try { await postJson(API + "/api/assistant/stop", {}); } catch {}
-    liveAsk?.abort.abort();
-    refreshStatus();
-    pushMarker(t("as.stopped"), "warn");
-    render();
-  }
-
   async function cancelTask(): Promise<void> {
+    cutVoice();
+    queuedApprovals.length = 0;
+    const target = liveAsk;
+    target?.abort.abort();
     let accepted = false;
     try {
       const d = await postJson(API + "/api/assistant/cancel", {});
       accepted = !!d.accepted;
     } catch {}
-    liveAsk?.abort.abort();
+    if (destroy || (liveAsk && liveAsk !== target)) return;
     pushMarker(accepted ? t("as.cancelSent") : t("as.cancelNone"), "warn");
     render();
     refreshStatus();
@@ -604,7 +652,10 @@ export function startWorkbench(focusWorker = false): () => void {
   }
 
   async function resetAgent(): Promise<void> {
-    try { await postJson(API + "/api/assistant/reset", {}); } catch {}
+    if (workerBusy || liveAsk || !confirm(t("as.resetTip"))) return;
+    cutVoice();
+    try { await postJson(API + "/api/assistant/reset", {}); }
+    catch (e) { pushMarker(String(e),"err"); render(); return; }
     transcript = new Transcript();
     registry.clear();
     termLog.clear();
@@ -612,7 +663,6 @@ export function startWorkbench(focusWorker = false): () => void {
     changesOpen.clear();
     currentPlan = [];
     snapshotPlan();
-    memoryLoaded = false;
     await syncHistory();
     pushMarker(t("as.resetDone"), "ok");
     render();
@@ -653,6 +703,8 @@ export function startWorkbench(focusWorker = false): () => void {
   // ── Polling status (sumber kebenaran approval/plan/busy) ────────
   let lastQueue: Array<{ taskId: string; prompt: string }> = [];
   let lastFilesTouched = 0;
+  let budget: AssistantStatus["budget"];
+  let permissions: string[] = [];
 
   function refreshStatus(): void {
     if (!destroy) void workerStatus.refresh();
@@ -667,6 +719,9 @@ export function startWorkbench(focusWorker = false): () => void {
       return;
     }
     workerBusy = workerOccupied(st);
+    budget = st.budget;
+    // Perintah lengkap dapat memuat rahasia. Tampilkan jenis izin saja.
+    permissions = (st.allowlist || []).map(k=>k.startsWith("run_command:") ? "run_command" : k);
     if (st.busy && !prevBusy) { busySinceMs = Date.now(); snapshotPlan(); }
     if (!st.busy) busySinceMs = 0;
     lastSv = deriveAgentState(st, busySinceMs, Date.now());
@@ -686,7 +741,6 @@ export function startWorkbench(focusWorker = false): () => void {
     registry.mergeTouched(st.notes?.filesTouched || []);
     view.composer.setWorkdir(st.workDir || null);
     view.setControls(pendingApprovalViews);
-    render();
     renderDock();
     // Rekonsiliasi approval: kartu hilang hanya lewat sini / resolve lokal.
     const pendingIds = (st.pendingApprovals || []).map((a) => a.id);
@@ -769,6 +823,7 @@ export function startWorkbench(focusWorker = false): () => void {
   // ── Session rail: ganti sesi → hydrate ulang ────────────────────
   const onSessionChanged = () => {
     if (liveAsk) return;
+    cutVoice();
     transcript = new Transcript();
     registry.clear();
     termLog.clear();
@@ -786,21 +841,14 @@ export function startWorkbench(focusWorker = false): () => void {
 
   // ── Boot ────────────────────────────────────────────────────────
   void bootThenPoll(lifecycle, async (signal) => {
-    let persona = "";
-    try {
-      const prof = await window.__live2dAgent?.getCapabilityProfile?.();
-      persona = String(prof?.userNote || "").slice(0, 800);
-    } catch {}
     try {
       const d = await postJson(API + "/api/assistant/start", {
         workDir: undefined,
-        persona,
         model: window.__live2dAgent?.modelKey?.(),
         roleMap: collectRoleMap(),
       }, signal);
       if (!lifecycle.alive) return;
       if (d?.warning) pushMarker("⚠ " + d.warning, "warn");
-      actor.setPersona(persona);
       await syncHistory();
       if (!lifecycle.alive) return;
       // Biarkan sesi kosong menampilkan contoh tugas. Marker dihitung sebagai
@@ -824,6 +872,8 @@ export function startWorkbench(focusWorker = false): () => void {
   ]);
 
   applyDock();
+  const hideVoice = () => { if (document.hidden) cutVoice(); };
+  document.addEventListener("visibilitychange",hideVoice);
   wireDockDivider();
   if (!focusWorker) view.composer.focus();
   render();
@@ -833,10 +883,12 @@ export function startWorkbench(focusWorker = false): () => void {
   const destroyPanel = () => {
     if (destroy) return;
     destroy = true;
+    cutVoice();
     lifecycle.destroy();
     void workerStatus.refresh();
     view.destroy();
     actor.stop();
+    document.removeEventListener("visibilitychange",hideVoice);
     liveAsk?.abort.abort();
     window.removeEventListener("agent:session-changed", onSessionChanged);
     // mode-agent dipasang/cabut mode-runtime.js — di sini hanya dock lipat.

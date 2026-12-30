@@ -56,6 +56,7 @@
         <button class="drawer-close" data-i18n-aria="cfg.closeTip">×</button>
       </form>
       <button class="tour-start" data-i18n="tour.start">Mulai tur singkat</button>
+      <button class="mini-btn" data-go="app" data-focus="impact-guide" data-i18n="impact.guide">Lumimi terasa berat atau lambat? Cek pengaturan ini</button>
       <section class="guide-setup" aria-labelledby="setup-heading">
         <h3 id="setup-heading" data-i18n="setup.title">Hubungkan AI, suara, dan System One</h3>
         <p data-i18n="setup.intro">AI Chat menulis balasan. Mesin suara membacakannya. System One membantu memilih nada atau kapan menyapa. Kamu bisa mengatur ketiganya secara terpisah.</p>
@@ -84,6 +85,7 @@
             <li data-i18n="setup.download">Di Laya multilingual, pilih Unduh (sekitar 682 MB). Laya berjalan di Lumimi tanpa server atau kunci API.</li>
             <li data-i18n="setup.activate">Setelah unduhan selesai, buka System One di Percakapan. Pilih Laya lalu Simpan pilihan. Tunggu “Laya siap” setelah uji lokal.</li>
           </ol>
+          <p class="hint" data-i18n="impact.layaFile">Pilih System One → Aturan saja untuk berhenti memakai Laya tanpa menghapus model.</p>
           <button class="mini-btn" data-go="ai" data-focus="laya-panel" data-i18n="conn.prov.laya">Laya multilingual</button>
           <button class="mini-btn" data-go="ai" data-focus="decision-panel" data-i18n="decision.title">System One</button>
         </details>
@@ -281,7 +283,8 @@
       </div>
 
       <button id="chat-latest" class="hidden" data-i18n="chat.latest">Pesan terbaru</button>
-      <div id="thinking" class="thinking hidden" data-i18n="chat.thinking">lagi dipikir...</div>
+      <div id="thinking" class="thinking hidden" data-i18n="chat.thinking">Menyusun balasan…</div>
+      <div id="voice-pending" class="thinking hidden" role="status" data-i18n="chat.voicePending">Menyiapkan suara…</div>
 
       <div id="chat-recovery" class="hidden" role="status">
         <span></span>
@@ -581,6 +584,7 @@
               <input id="cfg-idle" type="checkbox" /> <span data-i18n="cfg.idleMotion">Gerak idle otomatis</span>
             </label>
 
+            <p class="hint" data-i18n="impact.idle">Gerak idle bisa meminta keputusan AI secara berkala.</p>
             <div id="cfg-gaze">
               <label class="cfg-row" for="cfg-gaze-head">
                 <span class="cfg-label" data-i18n="cfg.gazeHead">Ekspresif kepala (gaze)</span>
@@ -663,7 +667,7 @@
           <div class="cfg-box">
             <label class="cfg-row" for="cfg-tts-provider">
               <span class="cfg-label" data-i18n="cfg.provider">Provider</span>
-              <select id="cfg-tts-provider">
+              <select id="cfg-tts-provider" aria-describedby="tts-impact">
                 <option value="auto" data-i18n="cfg.prov.auto">Otomatis (SuperTonic bila tersedia)</option>
                 <option value="supertonic" data-i18n="cfg.prov.supertonic">SuperTonic (native, lokal)</option>
                 <option value="browser" data-i18n="cfg.prov.browser">Browser (Web Speech)</option>
@@ -677,6 +681,7 @@
               </select>
             </label>
 
+            <p id="tts-impact" class="setting-impact" aria-live="polite"></p>
             <p class="cfg-activeline" id="tts-active-line" role="status" aria-live="polite" hidden></p>
 
             <!-- Panel Mesin Native: status model lokal + unduhan per-engine
@@ -743,6 +748,7 @@
             <label class="cfg-check tts-remote-row" for="cfg-tts-hemat">
               <input id="cfg-tts-hemat" type="checkbox" data-i18n-title="cfg.hematTip" /> <span data-i18n="cfg.hemat">Mode Hemat Request (gabung kalimat per paket ±800 karakter)</span>
             </label>
+            <p class="hint tts-remote-row" data-i18n="cfg.hematTip">Menggabungkan kalimat mengurangi permintaan, tetapi suara bisa mulai lebih lambat.</p>
             <details class="hint-details tts-remote-row">
               <summary data-i18n="cfg.ttsDetails">Detail provider</summary>
               <p class="hint" id="cfg-tts-hint" data-i18n-html="cfg.ttsHint">
@@ -822,6 +828,7 @@
               <label class="cfg-check" for="cf-enabled"><input type="checkbox" id="cf-enabled" /> <span data-i18n="cf.enabled">Saring komentar penonton</span></label>
               <label class="cfg-check" for="cf-useDecision"><input type="checkbox" id="cf-useDecision" /> <span data-i18n="cf.useDecision">Pakai mesin keputusan (Jev/Laya / role Moderasi)</span></label>
             </div>
+            <p class="hint" data-i18n="impact.moderation">Jika mesin gagal, komentar yang lolos daftar larangan tetap diteruskan.</p>
             <label class="cfg-label" for="cf-words" data-i18n="cf.words">Kata/frasa terlarang</label>
             <textarea id="cf-words" rows="4" data-i18n-ph="cf.wordsPh" placeholder="slot&#10;judol&#10;iklan"></textarea>
             <p class="hint" data-i18n="cf.wordsHint">Satu kata atau frasa per baris.</p>
@@ -841,13 +848,14 @@
           <details class="cfg-fold" id="decision-panel" hidden>
             <summary data-i18n="decision.title">System One · mesin keputusan</summary>
             <p class="hint" data-i18n="decision.about">Pilih mesin keputusan untuk Chat, Pet dan VTuber.</p>
-            <select class="cfg-input" id="decision-mode" data-i18n-aria="decision.title">
+            <select class="cfg-input" id="decision-mode" data-i18n-aria="decision.title" aria-describedby="decision-impact">
               <option value="roles" data-i18n="decision.roles">Ikuti peran koneksi (bawaan)</option>
               <option value="rules" data-i18n="decision.rules">Aturan saja</option>
               <option value="laya">Laya</option>
               <option value="fallback" data-i18n="decision.fallback">Laya → Jev bila Laya gagal</option>
               <option value="jev">Jev</option>
             </select>
+            <p class="setting-impact" id="decision-impact" aria-live="polite"></p>
             <div id="decision-cloud" hidden>
               <select id="decision-id" class="cfg-input" aria-label="Jev"></select>
               <p class="hint" data-i18n="decision.cloud">Pengiriman teks otomatis ke api.typesafe.ai dapat dikenai biaya.</p>
@@ -868,6 +876,7 @@
           <details class="cfg-fold" id="laya-panel">
             <summary data-i18n="conn.prov.laya">Laya multilingual · keputusan lokal</summary>
             <p class="hint" data-i18n="media.layaHint">Unduh model, lalu pilih Laya saat menambahkan koneksi AI. Pilih peran perilaku atau moderasi. Tanpa kunci Jev.</p>
+            <p class="hint" data-i18n="impact.layaFile">Pilih System One → Aturan saja untuk berhenti memakai Laya tanpa menghapus model.</p>
             <div class="media-row">
               <div class="media-info">
                 <div class="media-name">convaiinnovations/laya-multilingual · ONNX Community FP16 · Apache-2.0</div>
@@ -882,6 +891,7 @@
             <label class="cfg-check"><input type="checkbox" id="conversation-vary"><span data-i18n="conversation.vary">Variasikan topik dan sapaan</span></label>
             <label class="cfg-check"><input type="checkbox" id="conversation-emotion"><span data-i18n="conversation.emotion">Selaraskan ekspresi dan suara lewat tag emosi</span></label>
             <label class="cfg-check"><input type="checkbox" id="conversation-liveMic"><span data-i18n="conversation.liveMic">Transkrip sementara lokal dan sela dengan suara saat merekam</span></label>
+            <p class="hint" data-i18n="impact.liveMic">Transkrip sementara menambah kerja perangkat saat merekam.</p>
             <label class="cfg-check"><input type="checkbox" id="conversation-rewrite"><span data-i18n="conversation.rewrite">Tulis ulang balasan klise</span></label>
             <p class="hint" data-i18n="conversation.cost">Chat dan Pet: satu panggilan LLM ekstra untuk balasan klise, dengan biaya tambahan dan waktu tunggu hingga 2,4 detik.</p>
           </details>
@@ -894,6 +904,7 @@
             <p class="hint" data-i18n="beh.hint">Menentukan kapan karakter mulai berinisiatif jadi pendamping —
               setelah masa tenang berlalu, dia bisa bicara sendiri saat kamu diam, pamit saat kamu pergi, dan
               menyapa saat kamu balik. Pilih Mati untuk menonaktifkan semuanya.</p>
+            <p class="hint" data-i18n="impact.initiative">Jeda pendek bisa memicu lebih banyak panggilan AI dan suara berbayar.</p>
             <div class="behaviour-profiles">
               <button class="mini-btn profil" data-profil="mati" data-i18n="beh.profil.mati">Mati</button>
               <button class="mini-btn profil" data-profil="tenang" data-i18n="beh.profil.tenang">Tenang</button>
@@ -1060,6 +1071,19 @@
         <button id="srv-badge" class="srv-badge" type="button" data-i18n-title="cfg.srvTip" title="Server lokal — klik untuk salin URL" hidden></button>
       </div>
       <p class="hint" data-i18n="cfg.langHint">Mengganti bahasa akan memuat ulang aplikasi.</p>
+      <details class="cfg-fold" id="impact-guide">
+        <summary data-i18n="impact.guide">Lumimi terasa berat atau lambat? Cek pengaturan ini</summary>
+        <dl class="impact-list">
+          <dt data-i18n="impact.ram">RAM hampir penuh</dt>
+          <dd data-i18n="impact.ramHelp">Coba System One → Aturan saja dan Suara → Browser.</dd>
+          <dt data-i18n="impact.render">Gerakan tersendat atau kipas berisik</dt>
+          <dd data-i18n="impact.renderHelp">Coba latar statis atau matikan kamera.</dd>
+          <dt data-i18n="impact.delay">Suara lama mulai</dt>
+          <dd data-i18n="impact.delayHelp">Coba ikuti bahasa teks dan matikan penulisan ulang.</dd>
+          <dt data-i18n="impact.privacy">Ingin data tetap di perangkat?</dt>
+          <dd data-i18n="impact.privacyHelp">Periksa AI percakapan, System One, mikrofon, suara dan penerjemah secara terpisah.</dd>
+        </dl>
+      </details>
       <div id="app-settings" class="daily-section"></div>
       </div>
       </div>

@@ -22,6 +22,7 @@ import { CubismBreath, BreathParameterData } from "./cubism/effect/cubismbreath"
 import { CubismBreathUpdater } from "./cubism/motion/cubismbreathupdater";
 import { CubismPhysicsUpdater } from "./cubism/motion/cubismphysicsupdater";
 import { angleDrivers } from "./physics-drivers";
+import { PoseTransition } from "./pose-transition";
 import { CubismPoseUpdater } from "./cubism/motion/cubismposeupdater";
 import type { CubismMotion } from "./cubism/motion/cubismmotion";
 import { ACubismMotion } from "./cubism/motion/acubismmotion";
@@ -108,11 +109,20 @@ export class Live2DUserModel extends CubismUserModel {
   /** Penyedia lipsync: nilai 0..1 saat bicara, null saat tidak — dipasang
    * app.js (analisis audio TTS lokal milik driver). */
   lipsyncProvider: (() => number | null) | null = null;
+  private transition = new PoseTransition();
+  private mouthIndex = -1;
+  readonly steppedIndices = new Set<number>();
+
+  transitionPose(seconds = 0.28): void {
+    const values = this.getModel()?.getModel()?.parameters.values;
+    if (values) this.transition.begin(values, seconds);
+  }
 
   /** Pasang updater lipsync untuk SATU param mulut (role-resolved).
    * Dipanggil renderer setelah role map siap; model tanpa role mulut
    * tidak mendaftar apa pun. */
   registerLipsync(id: CubismIdHandle, min: number, max: number): void {
+    this.mouthIndex = this.getModel().getParameterIndex(id);
     this.updateScheduler.addUpdatableList(
       new LipsyncUpdater(() => this.lipsyncProvider?.() ?? null, id, min, max, 450),
     );
@@ -305,6 +315,7 @@ export class Live2DUserModel extends CubismUserModel {
     }
     model.saveParameters();
     this.updateScheduler.onLateUpdate(model, dtSeconds);
+    this.transition.apply(model.getModel().parameters.values, dtSeconds, this.mouthIndex, this.steppedIndices);
     model.update();
   }
 
@@ -431,6 +442,7 @@ export class Live2DUserModel extends CubismUserModel {
       this._motionCache.set(key, motion);
     }
     const started = this._motionManager.startMotionPriority(motion, false, priority);
+    if (started) this.transitionPose();
     return started ? 1 : -1;
   }
 
@@ -440,6 +452,7 @@ export class Live2DUserModel extends CubismUserModel {
    * sendiri sehingga auto-idle tidak bisa masuk. _currentPriority ikut reset
    * otomatis: updateMotion me-reset saat isFinished setelah antrean kosong. */
   stopNativeMotions(): void {
+    if (!this._motionManager.isFinished()) this.transitionPose();
     this._motionManager.stopAllMotions();
     this._motionManager.setReservePriority(MotionPriority.None);
   }
@@ -475,6 +488,7 @@ export class Live2DUserModel extends CubismUserModel {
     }
     // autoDelete=false: cache milik model, dihapus eksplisit saat dispose.
     this._expressionManager.startMotion(expr, false);
+    this.transitionPose(0.16);
     return true;
   }
 

@@ -21,12 +21,23 @@ import { diffLines, changeFromTool } from "../src/client/agent/panel/diff";
 import { parseMarkdown, parseInlines } from "../src/client/agent/panel/md";
 import { ChangeRegistry, TermLog } from "../src/client/agent/panel/registry";
 import { makeActor } from "../src/client/agent/panel/actor";
+import { allowedNames } from "../src/client/agent/panel/integrations";
 import { toolRunIsTerminal } from "../src/client/agent/panel/workbench-model";
 // ═══════════════════════════════════════════════════════════════
 // Hidrasi: kartu "menunggu izin" yang usang
 // ═══════════════════════════════════════════════════════════════
 
 describe("hidrasi kartu menunggu izin", () => {
+  it("jawaban sama dari dua tugas tetap terpisah dan dilacak sekali setelah restart",()=>{
+    const rows=["run_7","run_8"].flatMap(taskId=>[
+      {role:"user",content:"ulang",taskId},
+      {role:"assistant",content:"selesai",taskId}
+    ]);
+    const tr=new Transcript();
+    expect(tr.syncFromHistory(rows)).toBe(4);
+    expect(tr.syncFromHistory(rows)).toBe(0);
+    expect(tr.blocks.flatMap(b=>b.kind==="final"?[b.taskId]:[])).toEqual(["run_7","run_8"]);
+  });
   it("MENUNGGU PERSETUJUAN dengan hasil di history setelahnya → tanpa kartu berjalan", () => {
     const tr = new Transcript();
     tr.syncFromHistory([
@@ -187,14 +198,33 @@ describe("drainSse", () => {
   });
 });
 
+describe("Asisten teks dan integrasi", () => {
+  it("menolak nama alat tidak valid tanpa memperluas izin", () => {
+    expect(allowedNames("drive, calendar\n drive")).toEqual(["drive","calendar"]);
+    expect(allowedNames("drive, *")).toEqual([]);
+    expect(allowedNames(Array.from({length:65},(_,i)=>"t"+i).join(","))).toEqual([]);
+  });
+
+  it("akting visual tidak memanggil AI tambahan atau TTS", () => {
+    const calls:string[]=[];
+    const actor=makeActor({L:undefined,visualOnly:true,post:async()=>{calls.push("ai");return {};},
+      speakAsCharacter:()=>calls.push("tts")});
+    for (const type of ["task_classified","thinking_start","tool_call_start","final_answer"])
+      actor.onActivity({type,label:"general"});
+    actor.stop();
+    expect(calls).toEqual([]);
+  });
+});
+
 describe("decideFallback (protokol dua-kasus)", () => {
   it("Kasus B: sudah ada event → follow, jangan kirim ulang", () => {
     expect(decideFallback({ receivedAnyEvent: true, busyNow: false })).toBe("follow");
     expect(decideFallback({ receivedAnyEvent: true, busyNow: true })).toBe("follow");
   });
 
-  it("Kasus A: tanpa event + server tidak busy → resend sekali", () => {
-    expect(decideFallback({ receivedAnyEvent: false, busyNow: false })).toBe("resend");
+  it("Kasus A: hanya endpoint yang jelas tidak tersedia boleh dialihkan", () => {
+    expect(decideFallback({ receivedAnyEvent: false, busyNow: false })).toBe("follow");
+    expect(decideFallback({ receivedAnyEvent: false, busyNow: false, httpStatus:404 })).toBe("resend");
   });
 
   it("Kasus A: tanpa event tapi server busy → follow (request sudah sampai)", () => {

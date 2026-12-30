@@ -2,6 +2,9 @@
 
 17 Desember 2026 · Baseline 0.1.3 (`6e81c60`) · Audit interaksi dan rencana produk
 
+> Catatan audit pada baseline tersebut. Untuk alur pengguna dan status
+> platform saat ini, lihat [README](../../README-ID.md) dan [Mode](../MODES.md).
+
 **Keputusan: rombak alur awal, navigasi, dan pengaturan secara bertahap.**
 Prioritas Lumimi adalah teman desktop yang bisa diajak ngobrol dan membantu
 hal kecil sehari-hari. Pengguna baru perlu bisa mencatat sesuatu sekarang,

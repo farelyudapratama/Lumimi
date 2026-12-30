@@ -29,6 +29,8 @@
 export type ActorEvent = { type: string; label?: string };
 
 export type ActorDeps = {
+  /** Panel teks memakai ekspresi saja selama pekerjaan berlangsung. */
+  visualOnly?: boolean;
   /** Karakter Live2D (window.__live2dAgent) — boleh absen. */
   L?: any;
   /** Terjemah string runtime. */
@@ -152,6 +154,7 @@ export function makeActor(deps: ActorDeps = {}) {
    *      menyusul jawaban final.
    */
   function comment(fallbackKey: string, eventLabel: string, allowLLM: boolean): void {
+    if (deps.visualOnly) return;
     // Aturan #1: sebelum jenis tugas diketahui, tidak ada respons apa pun.
     if (!taskKnown) return;
     if (!allowLLM || now() - lastQuip < QUIP_COOLDOWN) return;
@@ -248,7 +251,7 @@ export function makeActor(deps: ActorDeps = {}) {
           // grasi (#2): sapaan → balas sapa; search/coding/general →
           // konfirmasi singkat, eksekusi menyusul di loop.
           taskKnown = true;
-          ack(label || "general");
+          if (!deps.visualOnly) ack(label || "general");
           break;
         case "thinking_start":
           // Mulai mikir: tatap jauh (pose mikir). TANPA komentar — ack
@@ -258,7 +261,7 @@ export function makeActor(deps: ActorDeps = {}) {
           // Filler: kalau lama tak ada kabar, karakter memberi kabar status
           // sendiri — pekerja yang menepati janji "kabar berikutnya
           // sebentar lagi".
-          fillerTimer = setTimeout(() => {
+          if (!deps.visualOnly) fillerTimer = setTimeout(() => {
             speak(t(fb.stillWorking || "as.actor.working"));
           }, 18000);
           break;
@@ -287,7 +290,7 @@ export function makeActor(deps: ActorDeps = {}) {
           // yang diucapkan; jangan ditimpa fallback.
           clearFallback();
           react("done");
-          speak(ev.label || t(fb.done || "as.actor.done"));
+          if (!deps.visualOnly) speak(ev.label || t(fb.done || "as.actor.done"));
           break;
         case "final_answer":
           // Simpulan akhir: laporan lisan datang lewat SSE speak (versi
